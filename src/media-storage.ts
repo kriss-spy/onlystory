@@ -3,6 +3,7 @@ import { withMediaLock } from './media-lock';
 import type { MovieStreams } from './model';
 
 export const MEDIA_CACHE = 'onlystory.media.v1';
+export const MEDIA_DOWNLOAD_CONCURRENCY = 8;
 type Progress = (bytes: number, total: number) => void;
 interface Job {
   controller: AbortController;
@@ -107,7 +108,8 @@ async function migrateMediaCacheLocked() {
   }
 }
 async function slot() {
-  if (active >= 3) await new Promise<void>((resolve) => waiting.push(resolve));
+  if (active >= MEDIA_DOWNLOAD_CONCURRENCY)
+    await new Promise<void>((resolve) => waiting.push(resolve));
   else active++;
   return () => {
     const next = waiting.shift();
@@ -116,7 +118,7 @@ async function slot() {
   };
 }
 
-/** One stream per asset across episode downloads, at most three active fetches.
+/** One stream per asset across episode downloads, bounded concurrency.
  * A subscriber may cancel without cancelling another episode's shared transfer.
  */
 export async function downloadAsset(

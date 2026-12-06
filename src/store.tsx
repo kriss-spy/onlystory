@@ -33,6 +33,7 @@ import type {
 } from './model';
 import {
   downloadAsset,
+  MEDIA_DOWNLOAD_CONCURRENCY,
   selectedSceneFiles,
   migrateMediaCache,
   matchMedia,
@@ -416,35 +417,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
             (movie) => movie.female,
           );
           let lastProgressAt = 0;
-          for (const path of paths) {
-            controller.signal.throwIfAborted();
-            const completed = bytes;
+          const inFlightProgress = new Map<
+            string,
+            { received: number; length: number }
+          >();
+          const publishTransfer = (force = false) => {
+            if (directFiles) return;
+            const now = performance.now();
+            if (!force && now - lastProgressAt < 100) return;
+            lastProgressAt = now;
+            let activeReceived = 0;
+            let activeLength = 0;
+            for (const item of inFlightProgress.values()) {
+              activeReceived += item.received;
+              activeLength += item.length;
+            }
+            setTransfers((old) => ({
+              ...old,
+              [episode.id]: {
+                episodeId: episode.id,
+                status: 'downloading',
+                bytes: bytes + activeReceived,
+                total: total + activeLength,
+                filesDone,
+                filesTotal: paths.length,
+                fileProgress:
+                  activeLength > 0
+                    ? Math.min(activeReceived / activeLength, 1)
+                    : 0,
+              },
+            }));
+          };
+          const processAssetPath = async (
+            path: string,
+            assetSignal: AbortSignal,
+          ) => {
+            assetSignal.throwIfAborted();
             const size = await downloadAsset(
               cache,
               path,
-              controller.signal,
+              assetSignal,
               (received, length) => {
                 if (directFiles) return;
-                // Stream chunks must not redraw the entire download catalog.
-                // File boundaries and completion still publish immediately.
-                const now = performance.now();
-                if (now - lastProgressAt < 100 && received !== length) return;
-                lastProgressAt = now;
-                setTransfers((old) => ({
-                  ...old,
-                  [episode.id]: {
-                    episodeId: episode.id,
-                    status: 'downloading',
-                    bytes: completed + received,
-                    total: total + length,
-                    filesDone,
-                    filesTotal: paths.length,
-                    fileProgress:
-                      length > 0 ? Math.min(received / length, 1) : 0,
-                  },
-                }));
+                inFlightProgress.set(path, { received, length });
+                publishTransfer(received === length);
               },
             );
+            inFlightProgress.delete(path);
             bytes += size;
             total += size;
             filesDone++;
@@ -465,7 +484,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   throw new Error(
                     'This BA scene has an invalid asset inventory. Reimport it before downloading.',
                   );
-                continue;
+                return;
               }
               if (
                 program?.version !== 1 ||
@@ -497,20 +516,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 }
               }
             }
-            if (!directFiles)
-              setTransfers((old) => ({
-                ...old,
-                [episode.id]: {
-                  episodeId: episode.id,
-                  status: 'downloading',
-                  bytes,
-                  total,
-                  filesDone,
-                  filesTotal: paths.length,
-                  fileProgress: 0,
-                },
-              }));
+            publishTransfer(true);
+          };
+
+          const sceneUrl = episode.content?.sceneUrl;
+          if (sceneUrl && queued.has(sceneUrl)) {
+            await processAssetPath(sceneUrl, controller.signal);
           }
+          const remaining = paths.filter((path) => path !== sceneUrl);
+          const failure = new AbortController();
+          const combinedSignal = AbortSignal.any([
+            controller.signal,
+            failure.signal,
+          ]);
+          const concurrency = directFiles ? 16 : MEDIA_DOWNLOAD_CONCURRENCY;
+          let cursor = 0;
+          const workerResults = await Promise.allSettled(
+            Array.from(
+              { length: Math.min(concurrency, remaining.length) },
+              async () => {
+                while (cursor < remaining.length) {
+                  const nextPath = remaining[cursor++];
+                  combinedSignal.throwIfAborted();
+                  try {
+                    await processAssetPath(nextPath, combinedSignal);
+                  } catch (error) {
+                    if (!combinedSignal.aborted) failure.abort(error);
+                    throw error;
+                  }
+                }
+              },
+            ),
+          );
+          controller.signal.throwIfAborted();
+          if (failure.signal.aborted) throw failure.signal.reason;
+          for (const res of workerResults)
+            if (res.status === 'rejected') throw res.reason;
           controller.signal.throwIfAborted();
           const compactInventory =
             episode.game === 'pjsk' && !!episode.acquisition;

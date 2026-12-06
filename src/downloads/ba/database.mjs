@@ -9,22 +9,35 @@ import {
 } from './source-cache.mjs';
 
 const header = new TextEncoder().encode('SQLite format 3\0');
+const utf8Fatal = new TextDecoder('utf-8', { fatal: true });
+const emptyBytes = new Uint8Array(0);
+let sqlJsPromise;
+
+function loadSqlJs() {
+  if (!sqlJsPromise) {
+    sqlJsPromise = initSqlJs({
+      locateFile: () =>
+        new URL('/vendor/sqlite/sql-wasm.wasm', self.location.href).href,
+    }).catch((error) => {
+      sqlJsPromise = undefined;
+      throw error;
+    });
+  }
+  return sqlJsPromise;
+}
+
 export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
   if (header.every((b, i) => bytes[i] === b)) return bytes;
   if (!/^[a-f0-9]{64}$/i.test(keyHex) || !bytes.length || bytes.length % 4096)
     throw Error('Invalid pinned BA database or decryption key');
   const rawKey = Uint8Array.from(keyHex.match(/../g), (s) => parseInt(s, 16));
-  const aes = await crypto.subtle.importKey('raw', rawKey, 'AES-CBC', false, [
-    'encrypt',
-    'decrypt',
+  const [aes, password] = await Promise.all([
+    crypto.subtle.importKey('raw', rawKey, 'AES-CBC', false, [
+      'encrypt',
+      'decrypt',
+    ]),
+    crypto.subtle.importKey('raw', rawKey, 'PBKDF2', false, ['deriveBits']),
   ]);
-  const password = await crypto.subtle.importKey(
-    'raw',
-    rawKey,
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  );
   const macBits = await crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
@@ -48,7 +61,9 @@ export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
   // Each page authenticates its ciphertext, IV, and one-based page number.
   // WebCrypto requires PKCS#7; append a correctly encrypted padding block to
   // the raw SQLCipher CBC stream before decrypting it.
-  for (let pageNo = 1; pageNo <= pages; pageNo++) {
+  // Process independent pages in bounded batches to saturate native WebCrypto.
+  const BATCH_SIZE = 32;
+  const decryptPage = async (pageNo) => {
     const at = (pageNo - 1) * 4096,
       offset = pageNo === 1 ? 16 : 0;
     const page = bytes.subarray(at, at + 4096),
@@ -62,32 +77,42 @@ export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
       pageNo,
       true,
     );
-    if (
-      !(await crypto.subtle.verify(
+    const [ok, paddingBuf] = await Promise.all([
+      crypto.subtle.verify(
         'HMAC',
         mac,
         page.subarray(4032, 4096),
         authenticated,
-      ))
-    )
-      throw Error(`BA database authentication failed at page ${pageNo}`);
-    const padding = new Uint8Array(
-      await crypto.subtle.encrypt(
+      ),
+      crypto.subtle.encrypt(
         { name: 'AES-CBC', iv: ciphertext.subarray(-16) },
         aes,
-        new Uint8Array(),
+        emptyBytes,
       ),
-    );
+    ]);
+    if (!ok) return { pageNo, ok: false };
     const padded = new Uint8Array(ciphertext.length + 16);
     padded.set(ciphertext);
-    padded.set(padding, ciphertext.length);
+    padded.set(new Uint8Array(paddingBuf), ciphertext.length);
     const plain = await crypto.subtle.decrypt(
       { name: 'AES-CBC', iv },
       aes,
       padded,
     );
-    result.set(new Uint8Array(plain), at + offset);
-    if (pageNo % 256 === 0 || pageNo === pages) progress(pageNo, pages);
+    return { pageNo, ok: true, at, offset, plain: new Uint8Array(plain) };
+  };
+  for (let start = 1; start <= pages; start += BATCH_SIZE) {
+    const end = Math.min(pages, start + BATCH_SIZE - 1);
+    const tasks = [];
+    for (let pageNo = start; pageNo <= end; pageNo++)
+      tasks.push(decryptPage(pageNo));
+    const outcomes = await Promise.all(tasks);
+    for (const item of outcomes) {
+      if (!item.ok)
+        throw Error(`BA database authentication failed at page ${item.pageNo}`);
+      result.set(item.plain, item.at + item.offset);
+    }
+    if (end % 256 === 0 || end === pages) progress(end, pages);
   }
   return result;
 }
@@ -122,9 +147,7 @@ export function decodeRow(bytes, typeName, selectedSchema = schema) {
       if (csType === 'System.String' || csType === 'string') {
         const start = p + v.getUint32(p, true),
           length = v.getUint32(start, true);
-        return new TextDecoder('utf-8', { fatal: true }).decode(
-          bytes.subarray(start + 4, start + 4 + length),
-        );
+        return utf8Fatal.decode(bytes.subarray(start + 4, start + 4 + length));
       }
       if (!numeric[csType])
         throw Error(`Unsupported pinned BA scalar ${csType}`);
@@ -163,10 +186,7 @@ export async function exportDatabaseChapter(bytes, config, group, progress) {
   if (cached) return voiceNames(cached, config);
   const plain = await decryptDatabase(bytes, config.key, progress);
   const selectedSchema = baDatabaseSchema(config);
-  const SQL = await initSqlJs({
-    locateFile: () =>
-      new URL('/vendor/sqlite/sql-wasm.wasm', self.location.href).href,
-  });
+  const SQL = await loadSqlJs();
   const db = new SQL.Database(plain);
   try {
     const statement = db.prepare(

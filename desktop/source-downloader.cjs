@@ -1,7 +1,23 @@
 const fs = require('node:fs/promises');
+const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const digest = (body) => createHash('sha256').update(body).digest('hex');
+
+async function hashFile(file, signal) {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  const stream = createReadStream(file);
+  try {
+    for await (const chunk of stream) {
+      signal.throwIfAborted();
+      bytes += chunk.byteLength;
+      hash.update(chunk);
+    }
+  } finally {
+    stream.destroy();
+  }
+  return { bytes, sha256: hash.digest('hex') };
+}
 
 class SourceDownloader {
   constructor(directory, inputs) {
@@ -19,6 +35,7 @@ class SourceDownloader {
       this.inputs.set(input.id, input);
     }
     this.pending = new Map();
+    this.verified = new Map();
     this.controller = new AbortController();
   }
   cancel() {
@@ -26,18 +43,37 @@ class SourceDownloader {
     this.pending.clear();
     this.controller = new AbortController();
   }
-  read(id) {
+  ensure(id) {
     if (!Number.isSafeInteger(id) || !this.inputs.has(id))
       return Promise.reject(Error('Unknown original file.'));
     if (this.pending.has(id)) return this.pending.get(id);
     const signal = this.controller.signal;
-    const job = this.load(this.inputs.get(id), signal).finally(() => {
+    const job = this.loadFile(this.inputs.get(id), signal).finally(() => {
       if (this.pending.get(id) === job) this.pending.delete(id);
     });
     this.pending.set(id, job);
     return job;
   }
-  async load(input, signal) {
+  async read(id) {
+    const signal = this.controller.signal;
+    const ensured = await this.ensure(id);
+    signal.throwIfAborted();
+    const body = await fs.readFile(ensured.file);
+    signal.throwIfAborted();
+    return new Uint8Array(body);
+  }
+  getVerifiedFile(id) {
+    if (!Number.isSafeInteger(id) || !this.inputs.has(id)) return null;
+    const input = this.inputs.get(id);
+    if (!this.verified.has(input.sha256)) return null;
+    return {
+      file: path.join(this.directory, input.sha256),
+      bytes: input.bytes,
+      sha256: input.sha256,
+      filename: input.filename,
+    };
+  }
+  async loadFile(input, signal) {
     signal.throwIfAborted();
     if (
       !/^[a-f0-9]{64}$/.test(input.sha256) ||
@@ -49,13 +85,43 @@ class SourceDownloader {
     await fs.mkdir(this.directory, { recursive: true });
     const file = path.join(this.directory, input.sha256);
     try {
-      const body = await fs.readFile(file);
-      if (body.length === input.bytes && digest(body) === input.sha256) {
-        signal.throwIfAborted();
-        return new Uint8Array(body);
+      const stat = await fs.stat(file);
+      if (stat.isFile() && stat.size === input.bytes) {
+        const cached = this.verified.get(input.sha256);
+        if (
+          cached &&
+          cached.size === stat.size &&
+          cached.mtimeMs === stat.mtimeMs
+        ) {
+          signal.throwIfAborted();
+          return {
+            file,
+            bytes: input.bytes,
+            sha256: input.sha256,
+            filename: input.filename,
+            verified: true,
+          };
+        }
+        const checked = await hashFile(file, signal);
+        if (checked.bytes === input.bytes && checked.sha256 === input.sha256) {
+          this.verified.set(input.sha256, {
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+          });
+          signal.throwIfAborted();
+          return {
+            file,
+            bytes: input.bytes,
+            sha256: input.sha256,
+            filename: input.filename,
+            verified: true,
+          };
+        }
       }
+      this.verified.delete(input.sha256);
     } catch (error) {
       if (error.name === 'AbortError') throw error;
+      this.verified.delete(input.sha256);
     }
     let last;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -89,7 +155,18 @@ class SourceDownloader {
           throw Error('Original checksum mismatch');
         signal.throwIfAborted();
         await fs.rename(partial, file);
-        return new Uint8Array(await fs.readFile(file));
+        const stat = await fs.stat(file);
+        this.verified.set(input.sha256, {
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+        });
+        return {
+          file,
+          bytes: input.bytes,
+          sha256: input.sha256,
+          filename: input.filename,
+          verified: true,
+        };
       } catch (error) {
         last = error;
         await fs.rm(partial, { force: true });

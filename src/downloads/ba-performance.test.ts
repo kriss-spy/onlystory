@@ -1,0 +1,699 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { unzlibSync } from 'fflate';
+import {
+  crc32,
+  encodePng,
+  encodePngFallback,
+  hasZeroAlphaColor,
+} from './ba/png.mjs';
+import { BaWorkerPool, type WorkerLike } from './ba/worker-pool';
+import { run as runBaWorker } from './ba/worker.mjs';
+import {
+  importBaChapter,
+  resetBaWorkerPool,
+  BA_DOWNLOAD_CONCURRENCY,
+  BA_PIPELINE_CHAPTERS,
+} from './ba';
+import type { Episode } from '../model';
+
+function sha256Hex(bytes: Uint8Array) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function decodePngChunks(png: Uint8Array) {
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10];
+  expect(Array.from(png.subarray(0, 8))).toEqual(sig);
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const chunks: { type: string; data: Uint8Array; crcOk: boolean }[] = [];
+  let at = 8;
+  while (at < png.byteLength) {
+    const length = view.getUint32(at);
+    const type = new TextDecoder().decode(png.subarray(at + 4, at + 8));
+    const data = png.subarray(at + 8, at + 8 + length);
+    const storedCrc = view.getUint32(at + 8 + length);
+    const computedCrc = crc32(png, at + 4, at + 8 + length);
+    chunks.push({ type, data, crcOk: storedCrc === computedCrc });
+    at += 12 + length;
+  }
+  return chunks;
+}
+
+function createCachesMock() {
+  const stores = new Map<string, Map<string, Response>>();
+  const createdNames: string[] = [];
+  const putCounts = new Map<string, number>();
+  const mock = {
+    async open(name: string) {
+      if (!stores.has(name)) {
+        stores.set(name, new Map());
+        createdNames.push(name);
+      }
+      const store = stores.get(name)!;
+      return {
+        async put(key: string | Request, value: Response) {
+          const url = typeof key === 'string' ? key : key.url;
+          putCounts.set(url, (putCounts.get(url) ?? 0) + 1);
+          store.set(url, value.clone());
+        },
+        async match(key: string | Request) {
+          const url = typeof key === 'string' ? key : key.url;
+          return store.get(url)?.clone();
+        },
+        async delete(key: string | Request) {
+          const url = typeof key === 'string' ? key : key.url;
+          return store.delete(url);
+        },
+        async keys() {
+          return [...store.keys()].map(
+            (url) => new Request(new URL(url, 'http://localhost')),
+          );
+        },
+      };
+    },
+    async delete(name: string) {
+      return stores.delete(name);
+    },
+    async keys() {
+      return [...stores.keys()];
+    },
+  };
+  return { stores, createdNames, putCounts, mock };
+}
+
+function makeMinimalBaRecipe(
+  group: number,
+  overrides: Record<string, any> = {},
+) {
+  const story = {
+    GroupId: group,
+    content: [
+      {
+        GroupId: group,
+        SelectionGroup: 0,
+        BGMId: 0,
+        Sound: null,
+        Transition: 0,
+        BGName: 0,
+        BGEffect: 0,
+        PopupFileName: null,
+        ScriptKr: '',
+        TextJp: 'こんにちは',
+        VoiceId: 0,
+      },
+    ],
+  };
+  const characters = { DataList: [] };
+  const storyBytes = new TextEncoder().encode(JSON.stringify(story));
+  const charBytes = new TextEncoder().encode(JSON.stringify(characters));
+  const copyBytes = new TextEncoder().encode(`audio-data-${group}`);
+  const storySha = sha256Hex(storyBytes);
+  const charSha = sha256Hex(charBytes);
+  const copySha = sha256Hex(copyBytes);
+  const copyUrl = `/private/ba-jp/${group}/media/voice.ogg`;
+  const recipe = {
+    version: 1,
+    group,
+    story: 1,
+    characters: 2,
+    episode: {
+      id: `ba-jp-${group}`,
+      game: 'ba',
+      title: `Chapter ${group}`,
+      story: 'Test',
+      category: 'Event',
+      order: 1,
+      description: 'Test chapter',
+      date: '2026-01-01',
+      minutes: 1,
+      availability: 'available',
+      capabilities: [],
+      origin: 'game',
+      nodes: [],
+      assets: [copyUrl],
+      content: {
+        url: `/private/ba-jp/${group}/chapter.json`,
+        sceneUrl: `/private/ba-jp/${group}/scene.json`,
+        count: 1,
+        format: 'ba-text-v1',
+      },
+    } as Episode,
+    inputs: [
+      {
+        id: 1,
+        filename: 'source.json',
+        url: 'https://example.test/source.json',
+        bytes: storyBytes.byteLength,
+        sha256: storySha,
+      },
+      {
+        id: 2,
+        filename: 'characters.json',
+        url: 'https://example.test/characters.json',
+        bytes: charBytes.byteLength,
+        sha256: charSha,
+      },
+      {
+        id: 3,
+        filename: 'voice.ogg',
+        url: 'https://example.test/voice.ogg',
+        bytes: copyBytes.byteLength,
+        sha256: copySha,
+      },
+    ],
+    outputs: [
+      {
+        kind: 'copy',
+        input: 3,
+        url: copyUrl,
+        sha256: copySha,
+      },
+    ],
+    assets: {
+      version: 1,
+      region: 'JP',
+      backgrounds: {},
+      bgm: {},
+      sfx: {},
+      voices: {},
+      characters: {},
+      popups: {},
+      files: [],
+    },
+    ...overrides,
+  };
+  return { recipe, storyBytes, charBytes, copyBytes, copyUrl };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  resetBaWorkerPool();
+});
+
+describe('fast BA PNG encoder', () => {
+  it('computes standard IEEE CRC32 accurately via lookup table', () => {
+    const sample = new TextEncoder().encode('123456789');
+    expect(crc32(sample)).toBe(0xcbf43926);
+  });
+
+  it('produces valid RGBA PNGs in fallback mode with exact lossless pixel round-trip', () => {
+    const width = 16;
+    const height = 8;
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0; i < rgba.length; i += 4) {
+      rgba[i] = (i * 3) & 255;
+      rgba[i + 1] = (i * 7) & 255;
+      rgba[i + 2] = (i * 11) & 255;
+      rgba[i + 3] = i % 16 === 0 ? 0 : 255;
+    }
+    const png = encodePngFallback(rgba, width, height);
+    const chunks = decodePngChunks(png);
+    expect(chunks.map((c) => c.type)).toEqual(['IHDR', 'IDAT', 'IEND']);
+    expect(chunks.every((c) => c.crcOk)).toBe(true);
+
+    const ihdr = new DataView(
+      chunks[0].data.buffer,
+      chunks[0].data.byteOffset,
+      chunks[0].data.byteLength,
+    );
+    expect(ihdr.getUint32(0)).toBe(width);
+    expect(ihdr.getUint32(4)).toBe(height);
+    expect(chunks[0].data[8]).toBe(8);
+    expect(chunks[0].data[9]).toBe(6);
+
+    const raw = unzlibSync(chunks[1].data);
+    const stride = width * 4;
+    const decoded = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      expect(raw[y * (stride + 1)]).toBe(0);
+      decoded.set(
+        raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)),
+        y * stride,
+      );
+    }
+    expect(decoded).toEqual(rgba);
+  });
+
+  it('uses OffscreenCanvas fast path when available and falls back for additive PMA pixels', async () => {
+    const fakePng = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 42]);
+    const convertSpy = vi.fn(
+      async (_options?: { type?: string }) => new Blob([fakePng]),
+    );
+    const putImageDataSpy = vi.fn();
+    class FakeImageData {
+      constructor(
+        public data: Uint8ClampedArray,
+        public width: number,
+        public height: number,
+      ) {}
+    }
+    class FakeOffscreenCanvas {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      getContext() {
+        return { putImageData: putImageDataSpy };
+      }
+      convertToBlob(options?: { type?: string }) {
+        return convertSpy(options);
+      }
+    }
+    vi.stubGlobal('ImageData', FakeImageData);
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas);
+
+    // Opaque/normal straight-alpha pixels -> OffscreenCanvas fast path.
+    const normal = new Uint8Array([255, 100, 50, 255, 0, 0, 0, 0]);
+    expect(hasZeroAlphaColor(normal)).toBe(false);
+    const fast = await encodePng(normal, 2, 1);
+    expect(convertSpy).toHaveBeenCalledTimes(1);
+    expect(putImageDataSpy).toHaveBeenCalledTimes(1);
+    expect(fast).toEqual(fakePng);
+
+    // Additive PMA pixel (alpha === 0 with non-zero RGB) -> lossless JS fallback!
+    const additive = new Uint8Array([200, 150, 100, 0, 10, 20, 30, 255]);
+    expect(hasZeroAlphaColor(additive)).toBe(true);
+    const lossless = await encodePng(additive, 2, 1);
+    expect(convertSpy).toHaveBeenCalledTimes(1); // Not called again
+    const chunks = decodePngChunks(lossless);
+    expect(chunks.map((c) => c.type)).toEqual(['IHDR', 'IDAT', 'IEND']);
+    expect(chunks.every((c) => c.crcOk)).toBe(true);
+  });
+});
+
+describe('persistent BA worker pool', () => {
+  it('reuses persistent workers across chapters and parallelizes texture tasks', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const created: WorkerLike[] = [];
+
+    const pool = new BaWorkerPool({
+      maxWorkers: 3,
+      idleMs: 0,
+      createWorker: () => {
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage(msg: any) {
+            if (msg.type === 'run') {
+              queueMicrotask(() => {
+                w.onmessage?.({
+                  data: {
+                    type: 'complete',
+                    jobId: msg.jobId,
+                    result: { installationFiles: [`/done/${msg.chapterId}`] },
+                  },
+                });
+              });
+            } else if (msg.type === 'encode-texture') {
+              inFlight++;
+              peak = Math.max(peak, inFlight);
+              setTimeout(() => {
+                inFlight--;
+                const png = encodePngFallback(msg.rgba, msg.width, msg.height);
+                w.onmessage?.({
+                  data: {
+                    type: 'task-complete',
+                    jobId: msg.jobId,
+                    result: { png, sha256: sha256Hex(png) },
+                  },
+                });
+              }, 15);
+            }
+          },
+        };
+        created.push(w);
+        return w;
+      },
+    });
+
+    try {
+      // Sequential chapters reuse the exact same warm worker!
+      for (let i = 0; i < 3; i++) {
+        const res = await pool.runChapter(
+          { chapterId: i },
+          [],
+          {
+            onProgress: () => {},
+            onConvert: async () => new Uint8Array(),
+          },
+          new AbortController().signal,
+        );
+        expect(res.installationFiles).toEqual([`/done/${i}`]);
+      }
+      expect(pool.stats.spawned).toBe(1);
+      expect(pool.stats.idle).toBe(1);
+
+      // Parallel texture encoding fans out across all 3 workers in the pool!
+      const rgba = new Uint8Array(4 * 4 * 4).fill(180);
+      const tasks = Array.from({ length: 6 }, () =>
+        pool.runTask({
+          type: 'encode-texture',
+          rgba: rgba.slice(),
+          width: 4,
+          height: 4,
+        }),
+      );
+      const results = await Promise.all(tasks);
+      expect(results).toHaveLength(6);
+      expect(peak).toBe(3);
+      expect(pool.stats.spawned).toBe(3);
+      expect(pool.stats.idle).toBe(3);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  it('recovers cleanly from a worker crash and rolls back written keys on abort', async () => {
+    const { stores, mock } = createCachesMock();
+    vi.stubGlobal('caches', mock);
+    let workerIndex = 0;
+
+    const pool = new BaWorkerPool({
+      maxWorkers: 2,
+      idleMs: 0,
+      createWorker: () => {
+        const id = ++workerIndex;
+        const w: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage(msg: any) {
+            if (id === 1) {
+              queueMicrotask(() =>
+                w.onerror?.({ message: 'Simulated WASM trap' }),
+              );
+            } else if (id === 2 && msg.mode === 'abort-test') {
+              queueMicrotask(async () => {
+                const media = await caches.open('onlystory.media.v1');
+                await media.put(
+                  '/private/ba-jp/999/partial.png',
+                  new Response('x'),
+                );
+                w.onmessage?.({
+                  data: {
+                    type: 'written',
+                    jobId: msg.jobId,
+                    url: '/private/ba-jp/999/partial.png',
+                  },
+                });
+              });
+            } else {
+              queueMicrotask(() =>
+                w.onmessage?.({
+                  data: {
+                    type: 'complete',
+                    jobId: msg.jobId,
+                    result: { ok: true },
+                  },
+                }),
+              );
+            }
+          },
+        };
+        return w;
+      },
+    });
+
+    try {
+      // First worker crashes -> rejected and evicted.
+      await expect(
+        pool.runChapter(
+          {},
+          [],
+          { onProgress: () => {}, onConvert: async () => new Uint8Array() },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow('Simulated WASM trap');
+
+      // Second worker writes a partial key, then chapter is aborted -> rolled back!
+      const abort = new AbortController();
+      const writtenPromise = new Promise<void>((resolve) => {
+        const job = pool.runChapter(
+          { mode: 'abort-test' },
+          [],
+          {
+            onProgress: () => {},
+            onConvert: async () => new Uint8Array(),
+            onWritten: () => resolve(),
+          },
+          abort.signal,
+        );
+        void job.catch(() => {});
+      });
+      await writtenPromise;
+      expect(
+        stores.get('onlystory.media.v1')?.has('/private/ba-jp/999/partial.png'),
+      ).toBe(true);
+      abort.abort();
+      await vi.waitFor(() =>
+        expect(
+          stores
+            .get('onlystory.media.v1')
+            ?.has('/private/ba-jp/999/partial.png'),
+        ).toBe(false),
+      );
+
+      // Third job spawns a healthy replacement worker and succeeds.
+      const recovered = await pool.runChapter(
+        {},
+        [],
+        { onProgress: () => {}, onConvert: async () => new Uint8Array() },
+        new AbortController().signal,
+      );
+      expect(recovered).toEqual({ ok: true });
+    } finally {
+      pool.dispose();
+    }
+  });
+});
+
+describe('direct BA media cache writes, rollback, and desktop skip-rehash', () => {
+  it('writes directly to onlystory.media.v1 without staging cache and skips reused outputs', async () => {
+    const { stores, createdNames, putCounts, mock } = createCachesMock();
+    vi.stubGlobal('caches', mock);
+    const { recipe, storyBytes, charBytes, copyBytes, copyUrl } =
+      makeMinimalBaRecipe(9001);
+
+    const files = [
+      new File([storyBytes], 'source.json'),
+      new File([charBytes], 'characters.json'),
+      new File([copyBytes], 'voice.ogg'),
+    ];
+
+    const first = await runBaWorker({ recipe, files });
+    expect(first.outputs).toBe(1);
+    // No staging cache ever created!
+    expect(
+      createdNames.some((name) => name.startsWith('onlystory.ba-staging')),
+    ).toBe(false);
+    // Output written directly once with Content-Length header.
+    expect(putCounts.get(copyUrl)).toBe(1);
+    const cached = await (await mock.open('onlystory.media.v1')).match(copyUrl);
+    expect(cached?.headers.get('Content-Length')).toBe(
+      String(copyBytes.byteLength),
+    );
+    expect(stores.get('onlystory.ba-output.v1')?.size).toBe(1);
+
+    // Second run with reused output does NOT re-write the reused media file!
+    const second = await runBaWorker({
+      recipe,
+      files: [
+        new File([storyBytes], 'source.json'),
+        new File([charBytes], 'characters.json'),
+      ],
+    });
+    expect(second.outputs).toBe(1);
+    expect(putCounts.get(copyUrl)).toBe(1);
+  });
+
+  it('rolls back newly written keys on mid-run error without deleting pre-existing reused outputs', async () => {
+    const { stores, mock } = createCachesMock();
+    vi.stubGlobal('caches', mock);
+    const { recipe, storyBytes, charBytes, copyBytes, copyUrl } =
+      makeMinimalBaRecipe(9002);
+    // Add a second output whose checksum will fail!
+    const badBytes = new TextEncoder().encode('tampered');
+    recipe.inputs.push({
+      id: 4,
+      filename: 'bad.ogg',
+      url: 'https://example.test/bad.ogg',
+      bytes: badBytes.byteLength,
+      sha256: sha256Hex(badBytes),
+    });
+    recipe.outputs.push({
+      kind: 'copy',
+      input: 4,
+      url: '/private/ba-jp/9002/media/bad.ogg',
+      sha256: '0'.repeat(64), // intentionally mismatched output checksum
+    });
+
+    await expect(
+      runBaWorker({
+        recipe,
+        files: [
+          new File([storyBytes], 'source.json'),
+          new File([charBytes], 'characters.json'),
+          new File([copyBytes], 'voice.ogg'),
+          new File([badBytes], 'bad.ogg'),
+        ],
+      }),
+    ).rejects.toThrow('Output checksum mismatch');
+
+    // First output written before the failure must be rolled back!
+    expect(stores.get('onlystory.media.v1')?.has(copyUrl)).toBe(false);
+    expect(
+      stores
+        .get('onlystory.media.v1')
+        ?.has('/private/ba-jp/9002/media/bad.ogg'),
+    ).toBe(false);
+    expect(
+      stores.get('onlystory.media.v1')?.has(recipe.episode.content!.url),
+    ).toBe(false);
+  });
+
+  it('skips redundant input SHA-256 for Desktop-verified inputs while still verifying untrusted File inputs', async () => {
+    const { mock } = createCachesMock();
+    vi.stubGlobal('caches', mock);
+    const { recipe, storyBytes, charBytes, copyBytes } =
+      makeMinimalBaRecipe(9003);
+
+    // Verified Desktop loopback URL + verified transferred Uint8Array:
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/1')) return new Response(storyBytes);
+        if (url.endsWith('/2')) return new Response(charBytes);
+        throw Error('Unexpected URL ' + url);
+      }),
+    );
+
+    const digestSpy = vi.spyOn(crypto.subtle, 'digest');
+    await runBaWorker({
+      recipe,
+      files: [
+        {
+          id: 1,
+          filename: 'source.json',
+          bytes: storyBytes.byteLength,
+          sha256: recipe.inputs[0].sha256,
+          url: 'http://127.0.0.1:9999/__onlystory/originals/token/1',
+          verified: true,
+        },
+        {
+          id: 2,
+          filename: 'characters.json',
+          bytes: charBytes.byteLength,
+          sha256: recipe.inputs[1].sha256,
+          url: 'http://127.0.0.1:9999/__onlystory/originals/token/2',
+          verified: true,
+        },
+        {
+          id: 3,
+          filename: 'voice.ogg',
+          bytes: copyBytes.byteLength,
+          sha256: recipe.inputs[2].sha256,
+          buffer: copyBytes,
+          verified: true,
+        },
+      ],
+    });
+    // Verified Desktop inputs skipped input-stage SHA-256 hashing completely:
+    // only receipt lookup, output verification, and receipt write hashed (3 calls total vs 6 for untrusted Files).
+    const verifiedDigestCount = digestSpy.mock.calls.length;
+    expect(verifiedDigestCount).toBe(3);
+
+    digestSpy.mockClear();
+    const untrusted = makeMinimalBaRecipe(9005);
+    await runBaWorker({
+      recipe: untrusted.recipe,
+      files: [
+        new File([untrusted.storyBytes], 'source.json'),
+        new File([untrusted.charBytes], 'characters.json'),
+        new File([untrusted.copyBytes], 'voice.ogg'),
+      ],
+    });
+    expect(digestSpy.mock.calls.length).toBe(verifiedDigestCount + 3);
+
+    // Untrusted File with same length but corrupted byte MUST fail SHA-256 verification!
+    const corrupt = copyBytes.slice();
+    corrupt[0] ^= 0xff;
+    await expect(
+      runBaWorker({
+        recipe: makeMinimalBaRecipe(9004).recipe,
+        files: [
+          new File([makeMinimalBaRecipe(9004).storyBytes], 'source.json'),
+          new File([makeMinimalBaRecipe(9004).charBytes], 'characters.json'),
+          new File([corrupt], 'voice.ogg'),
+        ],
+      }),
+    ).rejects.toThrow('Original checksum mismatch');
+  });
+
+  it('exposes tuned BA concurrency constants and deduplicates in-flight Desktop downloads', async () => {
+    expect(BA_DOWNLOAD_CONCURRENCY).toBeGreaterThanOrEqual(6);
+    expect(BA_PIPELINE_CHAPTERS).toBeGreaterThanOrEqual(2);
+
+    const { mock } = createCachesMock();
+    vi.stubGlobal('caches', mock);
+    const prepareCalls = new Map<number, number>();
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    vi.stubGlobal('window', {
+      onlystoryDesktop: {
+        platform: 'win32',
+        readOriginal: vi.fn(),
+        prepareOriginal: vi.fn(async (id: number) => {
+          prepareCalls.set(id, (prepareCalls.get(id) ?? 0) + 1);
+          await gate;
+          return {
+            kind: 'bytes' as const,
+            bytes: new Uint8Array(1),
+            sha256: 'a'.repeat(64),
+            verified: true as const,
+          };
+        }),
+        cancelDownloads: vi.fn(async () => {}),
+      },
+    });
+    vi.stubGlobal('navigator', {});
+
+    const prologueEpisode = (await import('./ba/recipe.json'))
+      .episode as Episode;
+    const abortA = new AbortController();
+    const abortB = new AbortController();
+    const jobA = importBaChapter(
+      prologueEpisode,
+      undefined,
+      abortA.signal,
+      () => {},
+    );
+    const jobB = importBaChapter(
+      prologueEpisode,
+      undefined,
+      abortB.signal,
+      () => {},
+    );
+    const rejA = expect(jobA).rejects.toThrow();
+    const rejB = expect(jobB).rejects.toThrow();
+
+    await vi.waitFor(() =>
+      expect(prepareCalls.size).toBeGreaterThanOrEqual(
+        Math.min(BA_DOWNLOAD_CONCURRENCY, 2),
+      ),
+    );
+    // Both chapters share the exact same in-flight Desktop prepareOriginal calls!
+    for (const count of prepareCalls.values()) expect(count).toBe(1);
+
+    abortA.abort();
+    abortB.abort();
+    releaseFirst();
+    await rejA;
+    await rejB;
+  });
+});

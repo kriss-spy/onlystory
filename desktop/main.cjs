@@ -9,6 +9,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const { createServer } = require('node:http');
+const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { SourceDownloader } = require('./source-downloader.cjs');
 const { MediaConverter } = require('./media-converter.cjs');
 
@@ -53,10 +54,44 @@ else {
         '.webmanifest': 'application/manifest+json',
         '.woff2': 'font/woff2',
       };
+      const downloader = new SourceDownloader(
+        path.join(app.getPath('userData'), 'originals'),
+        JSON.parse(
+          fs.readFileSync(path.join(__dirname, 'sources.json'), 'utf8'),
+        ),
+      );
+      const originalsToken = randomBytes(24).toString('hex');
+      const originalsTokenBuf = Buffer.from(originalsToken, 'utf8');
       const server = createServer((request, response) => {
         const url = new URL(request.url, 'http://localhost');
         if (!['GET', 'HEAD'].includes(request.method))
           return response.writeHead(405).end();
+        if (url.pathname.startsWith('/__onlystory/originals/')) {
+          const match =
+            /^\/__onlystory\/originals\/([a-f0-9]{48})\/(\d+)$/.exec(
+              url.pathname,
+            );
+          if (!match) return response.writeHead(404).end();
+          const supplied = Buffer.from(match[1], 'utf8');
+          if (
+            supplied.length !== originalsTokenBuf.length ||
+            !timingSafeEqual(supplied, originalsTokenBuf)
+          )
+            return response.writeHead(403).end();
+          const entry = downloader.getVerifiedFile(Number(match[2]));
+          if (!entry || !fs.existsSync(entry.file))
+            return response.writeHead(404).end();
+          const stat = fs.statSync(entry.file);
+          if (!stat.isFile() || stat.size !== entry.bytes)
+            return response.writeHead(404).end();
+          response.setHeader('Content-Type', 'application/octet-stream');
+          response.setHeader('Content-Length', entry.bytes);
+          response.setHeader('Cache-Control', 'no-store');
+          response.setHeader('X-Content-Type-Options', 'nosniff');
+          if (request.method === 'HEAD') return response.end();
+          fs.createReadStream(entry.file).pipe(response);
+          return;
+        }
         if (url.pathname.startsWith('/private/'))
           return response.writeHead(404).end();
         let relative;
@@ -112,12 +147,6 @@ else {
         server.closeAllConnections();
         server.close();
       });
-      const downloader = new SourceDownloader(
-        path.join(app.getPath('userData'), 'originals'),
-        JSON.parse(
-          fs.readFileSync(path.join(__dirname, 'sources.json'), 'utf8'),
-        ),
-      );
       const converter = new MediaConverter(
         path.join(app.getPath('userData'), 'converted'),
         JSON.parse(
@@ -144,6 +173,26 @@ else {
       ipcMain.handle('onlystory:original', (event, id) => {
         trusted(event);
         return downloader.read(id);
+      });
+      ipcMain.handle('onlystory:prepare-original', async (event, id) => {
+        trusted(event);
+        const ensured = await downloader.ensure(id);
+        if (!developmentUrl) {
+          return {
+            kind: 'url',
+            url: `${ORIGIN}/__onlystory/originals/${originalsToken}/${id}`,
+            bytes: ensured.bytes,
+            sha256: ensured.sha256,
+            verified: true,
+          };
+        }
+        const body = await fs.promises.readFile(ensured.file);
+        return {
+          kind: 'bytes',
+          bytes: new Uint8Array(body),
+          sha256: ensured.sha256,
+          verified: true,
+        };
       });
       ipcMain.handle('onlystory:cancel', (event) => {
         trusted(event);

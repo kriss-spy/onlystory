@@ -13,11 +13,27 @@ const reverseEngineeringBlockers = new Set<string>();
 export const needsFurtherReverseEngineering = (episode: Episode) =>
   reverseEngineeringBlockers.has(episode.id) && !hasOnlineSource(episode);
 
+export type DesktopPreparedOriginal =
+  | {
+      kind: 'url';
+      url: string;
+      bytes: number;
+      sha256: string;
+      verified: true;
+    }
+  | {
+      kind: 'bytes';
+      bytes: Uint8Array<ArrayBuffer>;
+      sha256: string;
+      verified: true;
+    };
+
 declare global {
   interface Window {
     onlystoryDesktop?: {
       platform: 'win32' | 'darwin' | 'linux';
       readOriginal: (id: number) => Promise<Uint8Array<ArrayBuffer>>;
+      prepareOriginal?: (id: number) => Promise<DesktopPreparedOriginal>;
       cancelDownloads: () => Promise<void>;
       convertMedia?: (
         id: string,

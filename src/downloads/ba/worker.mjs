@@ -1,13 +1,12 @@
 // Process only the pinned original files supplied by the user or desktop downloader.
 import {
   ZipReader,
-  BlobReader,
+  Uint8ArrayReader,
   Uint8ArrayWriter,
   configure,
 } from '@zip.js/zip.js';
 import { load } from 'unity-asset-reader';
 import { decodeImage, initTexture } from 'unity-asset-reader-texture';
-import { zlibSync } from 'fflate';
 import { compileStory } from '../../../scripts/ba-story.mjs';
 import { localizeBaChapter } from '../../../scripts/ba-localization.mjs';
 import { compileBaScenes } from '../../../scripts/ba-scenes.mjs';
@@ -16,66 +15,67 @@ import setupsBase64 from './vorbis/setups.json';
 import { fsbAudio } from './fsb-audio.mjs';
 import { exportDatabaseChapter } from './database.mjs';
 import { cachedDatabaseChapter } from './source-cache.mjs';
-import { reusableOutput, recordOutput } from './output-cache.mjs';
+import {
+  inspectBaOutputs,
+  recordOutput,
+  sha256 as sha,
+} from './output-cache.mjs';
+import { encodePng } from './png.mjs';
 
 configure({ useWebWorkers: false });
-const sha = async (b) =>
-  [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))]
-    .map((a) => a.toString(16).padStart(2, '0'))
-    .join('');
-const utf8 = (s) => new TextEncoder().encode(s);
-const report = (message, done, total) =>
-  postMessage({ type: 'progress', message, done, total });
-function png(rgba, width, height) {
-  const chunk = (name, body) => {
-    const result = new Uint8Array(body.length + 12),
-      view = new DataView(result.buffer);
-    view.setUint32(0, body.length);
-    result.set(utf8(name), 4);
-    result.set(body, 8);
-    let crc = 0xffffffff;
-    for (const byte of result.subarray(4, -4)) {
-      crc ^= byte;
-      for (let i = 0; i < 8; i++)
-        crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-    view.setUint32(result.length - 4, (crc ^ 0xffffffff) >>> 0);
-    return result;
-  };
-  const ihdr = new Uint8Array(13),
-    v = new DataView(ihdr.buffer);
-  v.setUint32(0, width);
-  v.setUint32(4, height);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  const rows = new Uint8Array((width * 4 + 1) * height);
-  for (let y = 0; y < height; y++)
-    rows.set(
-      rgba.subarray(y * width * 4, (y + 1) * width * 4),
-      y * (width * 4 + 1) + 1,
+
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+const utf8 = (s) => utf8Encoder.encode(s);
+
+let cachedSetups = null;
+function getVorbisSetups() {
+  if (!cachedSetups) {
+    cachedSetups = Object.fromEntries(
+      Object.entries(setupsBase64).map(([id, base64]) => [
+        id,
+        Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)),
+      ]),
     );
-  const parts = [
-    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', zlibSync(rows, { level: 6 })),
-    chunk('IEND', new Uint8Array()),
-  ];
-  const result = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) {
-    result.set(p, at);
-    at += p.length;
   }
-  return result;
+  return cachedSetups;
 }
+
+let textureInitPromise = null;
+function ensureTextureInit() {
+  if (!textureInitPromise) {
+    const base =
+      typeof self !== 'undefined' && self.location?.href
+        ? self.location.href
+        : 'http://localhost/';
+    textureInitPromise = initTexture({
+      wasmPath: new URL('/vendor/texture2ddecoder', base).href,
+    }).catch((error) => {
+      textureInitPromise = null;
+      throw error;
+    });
+  }
+  return textureInitPromise;
+}
+
+function emit(message, transfer) {
+  if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
+    if (transfer?.length) self.postMessage(message, transfer);
+    else self.postMessage(message);
+  }
+}
+
 const conversions = new Map();
-async function nativeConvert(output, inputs) {
+const poolTasks = new Map();
+
+async function nativeConvert(output, inputs, jobId) {
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     conversions.set(id, { resolve, reject });
-    postMessage(
+    emit(
       {
         type: 'convert',
+        jobId,
         id,
         output: output.url,
         kind: output.kind === 'audio' ? 'concat-audio' : output.kind,
@@ -88,22 +88,304 @@ async function nativeConvert(output, inputs) {
     );
   });
 }
-export async function run({ recipe, files, stagingCacheName }) {
+
+async function dispatchPoolTask(task, transfer, jobId) {
+  const taskId = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    poolTasks.set(taskId, { resolve, reject });
+    emit({ type: 'pool-task', jobId, taskId, task }, transfer);
+  });
+}
+
+async function writeVerifiedOutput(media, output, bytes, type, onWritten) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const hash = await sha(buf);
+  if (
+    ['copy', 'text', 'license'].includes(output.kind) &&
+    hash !== output.sha256
+  )
+    throw Error(`Output checksum mismatch: ${output.url}`);
+  onWritten?.(output.url);
+  await media.put(
+    output.url,
+    new Response(buf, {
+      headers: {
+        'Content-Type': type,
+        'Content-Length': String(buf.byteLength),
+      },
+    }),
+  );
+  return { url: output.url, bytes: buf.byteLength, sha256: hash };
+}
+
+export async function processBundle({
+  payload,
+  targets,
+  encodeTexture,
+  onWritten,
+  onOutputDone,
+}) {
+  const media = await caches.open('onlystory.media.v1');
+  const produced = [];
+  const audio = [];
+  const writtenKeys = [];
+  const trackWritten = (url) => {
+    writtenKeys.push(url);
+    onWritten?.(url);
+  };
+  try {
+    if (targets.every((o) => o.kind === 'copy')) {
+      for (const output of targets) {
+        const file = await writeVerifiedOutput(
+          media,
+          output,
+          payload,
+          output.mime ?? 'audio/ogg',
+          trackWritten,
+        );
+        produced.push(file);
+        onOutputDone?.(file);
+      }
+      return { produced, audio, writtenKeys };
+    }
+
+    const needsTexture = targets.some(
+      (o) => o.kind !== 'text' && o.kind !== 'vorbis',
+    );
+    if (needsTexture) await ensureTextureInit();
+    const setups = targets.some((o) => o.kind === 'vorbis')
+      ? getVorbisSetups()
+      : null;
+
+    const env = load(payload);
+    const decoded = new Map();
+    const textureJobs = [];
+
+    for (const output of targets) {
+      const type =
+        output.kind === 'text'
+          ? 'TextAsset'
+          : output.kind === 'vorbis'
+            ? 'AudioClip'
+            : 'Texture2D';
+      const asset = [...env.assets(type)].find((a) =>
+        output.pathId
+          ? String(a.pathId) === String(output.pathId)
+          : a.name === output.name,
+      );
+      if (!asset) throw Error(`Missing ${type} ${output.name}`);
+      if (output.kind === 'text') {
+        const file = await writeVerifiedOutput(
+          media,
+          output,
+          asset.data.bytes,
+          'application/octet-stream',
+          trackWritten,
+        );
+        produced.push(file);
+        onOutputDone?.(file);
+      } else if (output.kind === 'vorbis') {
+        const converted = fsbAudio(asset.data.audioData, setups);
+        audio.push({
+          url: output.url,
+          frames: converted.frames,
+          channels: converted.channels,
+          frequency: converted.frequency,
+          setupId: converted.setupId,
+        });
+        const file = await writeVerifiedOutput(
+          media,
+          output,
+          converted.bytes,
+          converted.mime,
+          trackWritten,
+        );
+        produced.push(file);
+        onOutputDone?.(file);
+      } else {
+        if (!decoded.has(output.name))
+          decoded.set(output.name, await decodeImage(asset));
+        const image = decoded.get(output.name);
+        let rgba = image.rgba,
+          width = image.width,
+          height = image.height;
+        if (output.crop) {
+          const c = output.crop;
+          width = c.width;
+          height = c.height;
+          rgba = new Uint8Array(width * height * 4);
+          for (let y = 0; y < height; y++)
+            rgba.set(
+              image.rgba.subarray(
+                ((c.y + y) * image.width + c.x) * 4,
+                ((c.y + y) * image.width + c.x + width) * 4,
+              ),
+              y * width * 4,
+            );
+        }
+        if (
+          width !== output.width ||
+          height !== output.height ||
+          (await sha(rgba)) !== output.rgbaSha256
+        )
+          throw Error(`Decoded pixels differ: ${output.url}`);
+        textureJobs.push({ output, rgba, width, height });
+      }
+    }
+
+    if (textureJobs.length) {
+      const canParallelEncode =
+        typeof encodeTexture === 'function' && textureJobs.length > 1;
+      const encodeAndPut = async ({ output, rgba, width, height }) => {
+        let pngBytes;
+        let hash;
+        if (canParallelEncode) {
+          const encoded = await encodeTexture(rgba, width, height);
+          pngBytes = encoded.png;
+          hash = encoded.sha256;
+        } else {
+          pngBytes = await encodePng(rgba, width, height);
+          hash = await sha(pngBytes);
+        }
+        trackWritten(output.url);
+        await media.put(
+          output.url,
+          new Response(pngBytes, {
+            headers: {
+              'Content-Type': 'image/png',
+              'Content-Length': String(pngBytes.byteLength),
+            },
+          }),
+        );
+        const file = {
+          url: output.url,
+          bytes: pngBytes.byteLength,
+          sha256: hash,
+        };
+        produced.push(file);
+        onOutputDone?.(file);
+      };
+      if (canParallelEncode) {
+        await Promise.all(textureJobs.map(encodeAndPut));
+      } else {
+        for (const job of textureJobs) await encodeAndPut(job);
+      }
+    }
+    return { produced, audio, writtenKeys };
+  } catch (error) {
+    if (writtenKeys.length) {
+      await Promise.allSettled(writtenKeys.map((url) => media.delete(url)));
+    }
+    throw error;
+  }
+}
+
+async function resolveInputBytes(entry, spec) {
+  // Trusted Desktop-verified URL input: stream directly from local loopback server.
+  if (
+    entry &&
+    typeof entry === 'object' &&
+    entry.verified === true &&
+    typeof entry.url === 'string'
+  ) {
+    if (entry.sha256 && entry.sha256 !== spec.sha256)
+      throw Error(`Original checksum mismatch: ${spec.filename}`);
+    const response = await fetch(entry.url, { cache: 'no-store' });
+    if (!response.ok)
+      throw Error(`Original file unavailable: ${spec.filename}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength !== spec.bytes)
+      throw Error(`Original checksum mismatch: ${spec.filename}`);
+    return bytes;
+  }
+  // Trusted Desktop-verified Uint8Array transferred over IPC: skip redundant SHA-256.
+  if (
+    entry &&
+    typeof entry === 'object' &&
+    entry.verified === true &&
+    entry.buffer instanceof Uint8Array
+  ) {
+    if (
+      entry.buffer.byteLength !== spec.bytes ||
+      (entry.sha256 && entry.sha256 !== spec.sha256)
+    )
+      throw Error(`Original checksum mismatch: ${spec.filename}`);
+    return entry.buffer;
+  }
+  // Untrusted File/Blob or raw Uint8Array: always verify full SHA-256.
+  const bytes =
+    entry instanceof Uint8Array
+      ? entry
+      : entry?.buffer instanceof Uint8Array
+        ? entry.buffer
+        : new Uint8Array(await entry.arrayBuffer());
+  if (bytes.byteLength !== spec.bytes || (await sha(bytes)) !== spec.sha256)
+    throw Error(`Original checksum mismatch: ${spec.filename}`);
+  return bytes;
+}
+
+function findInputEntry(files, spec) {
+  return files.find((f) => {
+    if (!f) return false;
+    if (typeof f.id === 'number') return f.id === spec.id;
+    const name = f.name ?? f.filename;
+    const size = f.size ?? f.bytes ?? f.buffer?.byteLength;
+    return name === spec.filename && size === spec.bytes;
+  });
+}
+
+async function mapBounded(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await fn(items[index], index);
+      }
+    }),
+  );
+  return results;
+}
+
+export async function run({
+  jobId,
+  recipe,
+  files,
+  preverifiedReused,
+  parallelWorkers = 1,
+  onProgress,
+  onWritten,
+  runPoolTask,
+}) {
   if (![1, 2].includes(recipe.version) || !Number.isSafeInteger(recipe.group))
     throw Error('Unsupported BA import recipe');
-  const started = performance.now(),
-    originals = new Map();
-  const cachedSource = recipe.source
-    ? await cachedDatabaseChapter(recipe.group, recipe.source)
-    : null;
-  const cachedEnglish = recipe.localization
-    ? await cachedDatabaseChapter(recipe.group, recipe.localization)
-    : null;
+  const started = performance.now();
+  const originals = new Map();
+  const report = (message, done, total) => {
+    if (onProgress) onProgress(message, done, total);
+    else emit({ type: 'progress', jobId, message, done, total });
+  };
+  const notifyWritten = (url) => {
+    if (onWritten) onWritten(url);
+    else if (jobId) emit({ type: 'written', jobId, url });
+  };
+
+  const [cachedSource, cachedEnglish] = await Promise.all([
+    recipe.source ? cachedDatabaseChapter(recipe.group, recipe.source) : null,
+    recipe.localization
+      ? cachedDatabaseChapter(recipe.group, recipe.localization)
+      : null,
+  ]);
+
   const reused = new Map();
-  for (const output of recipe.outputs) {
-    const cached = await reusableOutput(recipe, output);
-    if (cached) reused.set(output.url, cached);
+  if (Array.isArray(preverifiedReused)) {
+    for (const file of preverifiedReused) reused.set(file.url, file);
+  } else {
+    const inspected = await inspectBaOutputs(recipe);
+    for (const file of inspected.reusedFiles) reused.set(file.url, file);
   }
+
   const needed = new Set(
     recipe.source
       ? cachedSource
@@ -119,29 +401,41 @@ export async function run({ recipe, files, stagingCacheName }) {
     if (output.soundInput != null) needed.add(output.soundInput);
     for (const part of output.parts ?? []) needed.add(part.input);
   }
-  for (const a of recipe.inputs.filter((i) => needed.has(i.id))) {
-    const file = files.find((f) => f.name === a.filename && f.size === a.bytes);
-    if (!file)
-      throw Error(`Select the original file ${a.filename} (${a.bytes} bytes)`);
-    if ((await sha(await file.arrayBuffer())) !== a.sha256)
-      throw Error(`Original checksum mismatch: ${a.filename}`);
-    originals.set(a.id, file);
-    report(`Checking original files`, originals.size, recipe.inputs.length);
-  }
-  const cacheName = stagingCacheName ?? 'onlystory.ba-staging.v1';
-  await caches.delete(cacheName);
-  const staged = await caches.open(cacheName),
-    produced = [],
-    audio = [];
-  for (const { response, file } of reused.values()) {
-    await staged.put(file.url, response);
-    produced.push(file);
-  }
+
+  const requiredSpecs = recipe.inputs.filter((i) => needed.has(i.id));
+  let checkedCount = 0;
+  await mapBounded(requiredSpecs, 4, async (spec) => {
+    const entry = findInputEntry(files, spec);
+    if (!entry)
+      throw Error(
+        `Select the original file ${spec.filename} (${spec.bytes} bytes)`,
+      );
+    const bytes = await resolveInputBytes(entry, spec);
+    originals.set(spec.id, bytes);
+    checkedCount++;
+    report('Checking original files', checkedCount, recipe.inputs.length);
+  });
+
+  const media = await caches.open('onlystory.media.v1');
+  const produced = [...reused.values()];
+  const audio = [];
+  const writtenKeys = [];
+  const trackWritten = (url) => {
+    writtenKeys.push(url);
+    notifyWritten(url);
+  };
+
+  const poolRunner =
+    runPoolTask ??
+    (parallelWorkers > 1
+      ? (task, transfer) => dispatchPoolTask(task, transfer, jobId)
+      : null);
+
   async function originalBytes(part) {
-    const blob = originals.get(part.input);
-    if (!blob) throw Error(`Missing original input ${part.input}`);
-    if (!part.member) return new Uint8Array(await blob.arrayBuffer());
-    const zip = new ZipReader(new BlobReader(blob));
+    const raw = originals.get(part.input);
+    if (!raw) throw Error(`Missing original input ${part.input}`);
+    if (!part.member) return raw.slice();
+    const zip = new ZipReader(new Uint8ArrayReader(raw));
     try {
       const entry = (await zip.getEntries()).find(
         (e) => e.filename === part.member,
@@ -156,277 +450,404 @@ export async function run({ recipe, files, stagingCacheName }) {
       await zip.close();
     }
   }
-  async function put(output, bytes, type) {
-    const hash = await sha(bytes);
-    if (
-      ['copy', 'text', 'license'].includes(output.kind) &&
-      hash !== output.sha256
-    )
-      throw Error(`Output checksum mismatch: ${output.url}`);
-    await staged.put(
-      output.url,
-      new Response(bytes, { headers: { 'Content-Type': type } }),
+
+  async function putDirect(output, bytes, type) {
+    const file = await writeVerifiedOutput(
+      media,
+      output,
+      bytes,
+      type,
+      trackWritten,
     );
-    produced.push({ url: output.url, bytes: bytes.byteLength, sha256: hash });
+    produced.push(file);
     report('Importing story media', produced.length, recipe.outputs.length);
   }
-  for (const output of pendingOutputs) {
-    if (
-      output.kind === 'video' ||
-      output.kind === 'concat-audio' ||
-      output.kind === 'audio'
-    )
-      await put(
-        output,
-        await nativeConvert(
+
+  try {
+    // 1. Native conversions, direct copies, and license outputs.
+    for (const output of pendingOutputs) {
+      if (
+        output.kind === 'video' ||
+        output.kind === 'concat-audio' ||
+        output.kind === 'audio'
+      )
+        await putDirect(
           output,
-          await Promise.all(
-            (
-              output.parts ?? [
-                { input: output.input },
-                ...(output.soundInput == null
-                  ? []
-                  : [{ input: output.soundInput }]),
-              ]
-            ).map(originalBytes),
+          await nativeConvert(
+            output,
+            await Promise.all(
+              (
+                output.parts ?? [
+                  { input: output.input },
+                  ...(output.soundInput == null
+                    ? []
+                    : [{ input: output.soundInput }]),
+                ]
+              ).map(originalBytes),
+            ),
+            jobId,
           ),
-        ),
-        output.kind === 'video' ? 'video/mp4' : 'audio/ogg',
-      );
-    if (output.kind === 'copy' && !output.member)
-      await put(
-        output,
-        await originals.get(output.input).arrayBuffer(),
-        /\.ogg$/.test(output.url)
-          ? 'audio/ogg'
-          : /\.png$/.test(output.url)
-            ? 'image/png'
-            : 'image/jpeg',
-      );
-    if (output.kind === 'license')
-      await put(output, utf8(recipe.licenseText), 'text/plain');
-  }
-  const setups = Object.fromEntries(
-    Object.entries(setupsBase64).map(([id, base64]) => [
-      id,
-      Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)),
-    ]),
-  );
-  await initTexture({
-    wasmPath: new URL('/vendor/texture2ddecoder', self.location.href).href,
-  });
-  for (const input of recipe.inputs.filter((a) =>
-    pendingOutputs.some((o) => o.input === a.id && o.member),
-  )) {
-    const zip = new ZipReader(new BlobReader(originals.get(input.id)));
-    try {
-      const entries = await zip.getEntries();
-      const members = [
-        ...new Set(
-          pendingOutputs
-            .filter((a) => a.input === input.id && a.member)
-            .map((a) => a.member),
-        ),
-      ];
-      for (const member of members) {
-        const entry = entries.find((a) => a.filename === member);
-        if (!entry) throw Error(`Missing Unity bundle ${member}`);
-        const targets = pendingOutputs.filter(
-          (a) => a.input === input.id && a.member === member,
+          output.kind === 'video' ? 'video/mp4' : 'audio/ogg',
         );
-        const payload = await entry.getData(new Uint8ArrayWriter(), {
-          password: targets.find((o) => o.password)?.password ?? input.password,
-        });
-        if (targets.every((o) => o.kind === 'copy')) {
-          for (const output of targets)
-            await put(output, payload, output.mime ?? 'audio/ogg');
-          continue;
-        }
-        const env = load(payload);
-        const decoded = new Map();
-        for (const output of targets) {
-          const type =
-            output.kind === 'text'
-              ? 'TextAsset'
-              : output.kind === 'vorbis'
-                ? 'AudioClip'
-                : 'Texture2D';
-          const asset = [...env.assets(type)].find((a) =>
-            output.pathId
-              ? String(a.pathId) === String(output.pathId)
-              : a.name === output.name,
+      if (output.kind === 'copy' && !output.member)
+        await putDirect(
+          output,
+          originals.get(output.input),
+          /\.ogg$/.test(output.url)
+            ? 'audio/ogg'
+            : /\.png$/.test(output.url)
+              ? 'image/png'
+              : 'image/jpeg',
+        );
+      if (output.kind === 'license')
+        await putDirect(output, utf8(recipe.licenseText), 'text/plain');
+    }
+
+    // 2. Collect all pending ZIP member bundles and process them in parallel
+    // across the persistent worker pool when available.
+    const bundleInputs = recipe.inputs.filter((a) =>
+      pendingOutputs.some((o) => o.input === a.id && o.member),
+    );
+    const bundleCount = new Set(
+      pendingOutputs
+        .filter((o) => o.member)
+        .map((o) => `${o.input}:${o.member}`),
+    ).size;
+
+    const useBundlePool = !!poolRunner && bundleCount > 1;
+    const useTexturePool = !!poolRunner && !useBundlePool;
+    const encodeTextureViaPool = useTexturePool
+      ? async (rgba, width, height) => {
+          const copy =
+            rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength
+              ? rgba
+              : rgba.slice();
+          return poolRunner(
+            { type: 'encode-texture', rgba: copy, width, height },
+            [copy.buffer],
           );
-          if (!asset) throw Error(`Missing ${type} ${output.name}`);
-          if (output.kind === 'text')
-            await put(output, asset.data.bytes, 'application/octet-stream');
-          else if (output.kind === 'vorbis') {
-            const converted = fsbAudio(asset.data.audioData, setups);
-            audio.push({
-              url: output.url,
-              frames: converted.frames,
-              channels: converted.channels,
-              frequency: converted.frequency,
-              setupId: converted.setupId,
+        }
+      : null;
+
+    if (useBundlePool) {
+      const inFlight = new Set();
+      const maxInFlight = Math.max(2, parallelWorkers);
+      let firstError = null;
+      const runBundle = async (payload, targets) => {
+        const transferPayload =
+          payload.byteOffset === 0 &&
+          payload.byteLength === payload.buffer.byteLength
+            ? payload
+            : payload.slice();
+        const res = await poolRunner(
+          { type: 'process-bundle', payload: transferPayload, targets },
+          [transferPayload.buffer],
+        );
+        for (const key of res.writtenKeys ?? []) trackWritten(key);
+        for (const item of res.audio ?? []) audio.push(item);
+        for (const file of res.produced ?? []) produced.push(file);
+        report('Importing story media', produced.length, recipe.outputs.length);
+      };
+
+      for (const input of bundleInputs) {
+        if (firstError) break;
+        const zip = new ZipReader(
+          new Uint8ArrayReader(originals.get(input.id)),
+        );
+        try {
+          const entries = await zip.getEntries();
+          const entryByName = new Map(entries.map((e) => [e.filename, e]));
+          const members = [
+            ...new Set(
+              pendingOutputs
+                .filter((a) => a.input === input.id && a.member)
+                .map((a) => a.member),
+            ),
+          ];
+          for (const member of members) {
+            if (firstError) break;
+            const entry = entryByName.get(member);
+            if (!entry) throw Error(`Missing Unity bundle ${member}`);
+            const targets = pendingOutputs.filter(
+              (a) => a.input === input.id && a.member === member,
+            );
+            const payload = await entry.getData(new Uint8ArrayWriter(), {
+              password:
+                targets.find((o) => o.password)?.password ?? input.password,
             });
-            await put(output, converted.bytes, converted.mime);
-          } else {
-            if (!decoded.has(output.name))
-              decoded.set(output.name, await decodeImage(asset));
-            const image = decoded.get(output.name);
-            let rgba = image.rgba,
-              width = image.width,
-              height = image.height;
-            if (output.crop) {
-              const c = output.crop;
-              width = c.width;
-              height = c.height;
-              rgba = new Uint8Array(width * height * 4);
-              for (let y = 0; y < height; y++)
-                rgba.set(
-                  image.rgba.subarray(
-                    ((c.y + y) * image.width + c.x) * 4,
-                    ((c.y + y) * image.width + c.x + width) * 4,
-                  ),
-                  y * width * 4,
-                );
+            if (targets.every((o) => o.kind === 'copy')) {
+              for (const output of targets)
+                await putDirect(output, payload, output.mime ?? 'audio/ogg');
+              continue;
             }
-            if (
-              width !== output.width ||
-              height !== output.height ||
-              (await sha(rgba)) !== output.rgbaSha256
-            )
-              throw Error(`Decoded pixels differ: ${output.url}`);
-            await put(output, png(rgba, width, height), 'image/png');
+            while (inFlight.size >= maxInFlight && !firstError)
+              await Promise.race(inFlight);
+            if (firstError) break;
+            const promise = runBundle(payload, targets)
+              .catch((error) => {
+                firstError ??= error;
+              })
+              .finally(() => inFlight.delete(promise));
+            inFlight.add(promise);
           }
+        } finally {
+          await zip.close();
         }
       }
-    } finally {
-      await zip.close();
-    }
-  }
-  if (produced.length !== recipe.outputs.length)
-    throw Error('Incomplete chapter');
-  const { source, names } = recipe.source
-    ? await exportDatabaseChapter(
-        cachedSource
-          ? null
-          : new Uint8Array(
-              await originals.get(recipe.source.input).arrayBuffer(),
+      if (inFlight.size) await Promise.all(inFlight);
+      if (firstError) throw firstError;
+    } else {
+      for (const input of bundleInputs) {
+        const zip = new ZipReader(
+          new Uint8ArrayReader(originals.get(input.id)),
+        );
+        try {
+          const entries = await zip.getEntries();
+          const entryByName = new Map(entries.map((e) => [e.filename, e]));
+          const members = [
+            ...new Set(
+              pendingOutputs
+                .filter((a) => a.input === input.id && a.member)
+                .map((a) => a.member),
             ),
-        recipe.source,
-        recipe.group,
-        (done, total) =>
-          report('Decoding original story database', done, total),
-      )
-    : {
-        source: JSON.parse(await originals.get(recipe.story).text()),
-        names: JSON.parse(await originals.get(recipe.characters).text()),
-      };
-  const chapter = compileStory(source, names),
-    assets = structuredClone(recipe.assets);
-  if (recipe.localization) {
-    const english =
-      cachedEnglish ??
-      (await exportDatabaseChapter(
-        new Uint8Array(
-          await originals.get(recipe.localization.input).arrayBuffer(),
-        ),
-        recipe.localization,
-        recipe.group,
-        (done, total) =>
-          report('Decoding original English story database', done, total),
-      ));
-    localizeBaChapter(chapter, source, english.source, english.names);
-  }
-  assets.files = produced;
-  const program = compileBaScenes(source, chapter, assets);
-  // Match the maintainer importer's shared-reader annotations.
-  for (const node of chapter.nodes) {
-    const row = source.content[node.source?.row];
-    if (row?.VoiceJp) node.voice = assets.voices[row.VoiceJp];
-    if (node.kind === 'video') {
-      const video = /(?:^|\n)#(?:video|videons2);([^\n;]+)/.exec(
-        canonicalBaScript(row?.ScriptKr ?? ''),
-      )?.[1];
-      node.video = assets.videos?.[video];
-      if (!node.video) throw Error(`Missing movie for ${node.id}: ${video}`);
+          ];
+          for (const member of members) {
+            const entry = entryByName.get(member);
+            if (!entry) throw Error(`Missing Unity bundle ${member}`);
+            const targets = pendingOutputs.filter(
+              (a) => a.input === input.id && a.member === member,
+            );
+            const payload = await entry.getData(new Uint8ArrayWriter(), {
+              password:
+                targets.find((o) => o.password)?.password ?? input.password,
+            });
+            const res = await processBundle({
+              payload,
+              targets,
+              encodeTexture: encodeTextureViaPool,
+              onWritten: trackWritten,
+              onOutputDone: () =>
+                report(
+                  'Importing story media',
+                  produced.length + 1,
+                  recipe.outputs.length,
+                ),
+            });
+            for (const item of res.audio) audio.push(item);
+            for (const file of res.produced) produced.push(file);
+            report(
+              'Importing story media',
+              produced.length,
+              recipe.outputs.length,
+            );
+          }
+        } finally {
+          await zip.close();
+        }
+      }
     }
-    if (
-      row &&
-      /#(?:st[mr]?|place|title|continued|Ending|nextepisode)(?:;|$)/.test(
-        canonicalBaScript(row.ScriptKr),
+
+    if (produced.length !== recipe.outputs.length)
+      throw Error('Incomplete chapter');
+
+    const { source, names } = recipe.source
+      ? await exportDatabaseChapter(
+          cachedSource ? null : originals.get(recipe.source.input),
+          recipe.source,
+          recipe.group,
+          (done, total) =>
+            report('Decoding original story database', done, total),
+        )
+      : {
+          source: JSON.parse(utf8Decoder.decode(originals.get(recipe.story))),
+          names: JSON.parse(
+            utf8Decoder.decode(originals.get(recipe.characters)),
+          ),
+        };
+    const chapter = compileStory(source, names);
+    const assets = structuredClone(recipe.assets);
+    if (recipe.localization) {
+      const english =
+        cachedEnglish ??
+        (await exportDatabaseChapter(
+          originals.get(recipe.localization.input),
+          recipe.localization,
+          recipe.group,
+          (done, total) =>
+            report('Decoding original English story database', done, total),
+        ));
+      localizeBaChapter(chapter, source, english.source, english.names);
+    }
+    assets.files = produced;
+    const program = compileBaScenes(source, chapter, assets);
+    // Match the maintainer importer's shared-reader annotations.
+    for (const node of chapter.nodes) {
+      const row = source.content[node.source?.row];
+      if (row?.VoiceJp) node.voice = assets.voices[row.VoiceJp];
+      if (node.kind === 'video') {
+        const video = /(?:^|\n)#(?:video|videons2);([^\n;]+)/.exec(
+          canonicalBaScript(row?.ScriptKr ?? ''),
+        )?.[1];
+        node.video = assets.videos?.[video];
+        if (!node.video) throw Error(`Missing movie for ${node.id}: ${video}`);
+      }
+      if (
+        row &&
+        /#(?:st[mr]?|place|title|continued|Ending|nextepisode)(?:;|$)/.test(
+          canonicalBaScript(row.ScriptKr),
+        )
       )
-    )
-      node.scene.window = 'system';
-    const font = row && /#fontsize;(\d+)/.exec(row.ScriptKr);
-    if (font) node.scene.fontScale = Number(font[1]) / 80;
-  }
-  const prefix = `/private/ba-jp/${recipe.group}`;
-  const metadata = [
-    [recipe.episode.content.url, chapter],
-    [recipe.episode.content.sceneUrl, program],
-    [prefix + '/assets.json', assets],
-    [prefix + '/source.json', source],
-    [prefix + '/characters.json', names],
-    [
-      prefix + '/provenance.json',
-      {
-        importer: `ba-originals-v${recipe.version}`,
-        inputs: recipe.inputs,
-        importedAt: new Date().toISOString(),
-      },
-    ],
-  ];
-  for (const [url, value] of metadata)
-    await staged.put(
-      url,
-      new Response(JSON.stringify(value), {
-        headers: { 'Content-Type': 'application/json' },
+        node.scene.window = 'system';
+      const font = row && /#fontsize;(\d+)/.exec(row.ScriptKr);
+      if (font) node.scene.fontScale = Number(font[1]) / 80;
+    }
+
+    // Commit chapter metadata directly to onlystory.media.v1 only after all
+    // pinned inputs and derived outputs have succeeded.
+    const prefix = `/private/ba-jp/${recipe.group}`;
+    const metadata = [
+      [recipe.episode.content.url, chapter],
+      [recipe.episode.content.sceneUrl, program],
+      [prefix + '/assets.json', assets],
+      [prefix + '/source.json', source],
+      [prefix + '/characters.json', names],
+      [
+        prefix + '/provenance.json',
+        {
+          importer: `ba-originals-v${recipe.version}`,
+          inputs: recipe.inputs,
+          importedAt: new Date().toISOString(),
+        },
+      ],
+    ];
+    await Promise.all(
+      metadata.map(async ([url, value]) => {
+        const bytes = utf8(JSON.stringify(value));
+        trackWritten(url);
+        await media.put(
+          url,
+          new Response(bytes, {
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': String(bytes.byteLength),
+            },
+          }),
+        );
       }),
     );
-  // Publish only after every pinned input and derived output succeeded.
-  const media = await caches.open('onlystory.media.v1');
-  for (const request of await staged.keys())
-    await media.put(request, await staged.match(request));
-  for (const output of pendingOutputs)
-    await recordOutput(
-      recipe,
-      output,
-      produced.find((file) => file.url === output.url),
-    );
-  const installationFiles = (await staged.keys()).map(
-    (r) => new URL(r.url).pathname + new URL(r.url).search,
-  );
-  await caches.delete(cacheName);
-  return {
-    elapsedMs: performance.now() - started,
-    inputs: originals.size,
-    outputs: produced.length,
-    sourceRows: source.content.length,
-    chapterNodes: chapter.nodes.length,
-    choices: chapter.coverage.choices,
-    steps: program.steps.length,
-    models: Object.keys(assets.characters).length,
-    audio,
-    files: produced,
-    installationFiles,
-    coverage: chapter.coverage,
-    warnings: program.warnings,
+
+    if (pendingOutputs.length) {
+      const receipts = await caches.open('onlystory.ba-output.v1');
+      const byUrl = new Map(produced.map((file) => [file.url, file]));
+      await mapBounded(pendingOutputs, 16, async (output) => {
+        await recordOutput(recipe, output, byUrl.get(output.url), receipts);
+      });
+    }
+
+    const normalizePath = (url) => {
+      const parsed = new URL(url, 'http://localhost');
+      return parsed.pathname + parsed.search;
+    };
+    const installationFiles = [
+      ...new Set([
+        ...produced.map((file) => normalizePath(file.url)),
+        ...metadata.map(([url]) => normalizePath(url)),
+      ]),
+    ];
+
+    return {
+      elapsedMs: performance.now() - started,
+      inputs: originals.size,
+      outputs: produced.length,
+      sourceRows: source.content.length,
+      chapterNodes: chapter.nodes.length,
+      choices: chapter.coverage.choices,
+      steps: program.steps.length,
+      models: Object.keys(assets.characters).length,
+      audio,
+      files: produced,
+      installationFiles,
+      coverage: chapter.coverage,
+      warnings: program.warnings,
+    };
+  } catch (error) {
+    if (writtenKeys.length) {
+      await Promise.allSettled(writtenKeys.map((url) => media.delete(url)));
+    }
+    throw error;
+  }
+}
+
+if (typeof self !== 'undefined') {
+  self.onmessage = async ({ data }) => {
+    if (data.type === 'converted') {
+      const pending = conversions.get(data.id);
+      if (pending) {
+        conversions.delete(data.id);
+        if (data.error) pending.reject(Error(data.error));
+        else pending.resolve(data.bytes);
+      }
+      return;
+    }
+    if (data.type === 'pool-result') {
+      const pending = poolTasks.get(data.taskId);
+      if (pending) {
+        poolTasks.delete(data.taskId);
+        if (data.error) pending.reject(Error(data.error));
+        else pending.resolve(data.result);
+      }
+      return;
+    }
+    if (data.type === 'encode-texture') {
+      try {
+        const png = await encodePng(data.rgba, data.width, data.height);
+        const hash = await sha(png);
+        emit(
+          {
+            type: 'task-complete',
+            jobId: data.jobId,
+            result: { png, sha256: hash },
+          },
+          [png.buffer],
+        );
+      } catch (error) {
+        emit({
+          type: 'task-error',
+          jobId: data.jobId,
+          message: error.message || String(error),
+        });
+      }
+      return;
+    }
+    if (data.type === 'process-bundle') {
+      try {
+        const result = await processBundle({
+          payload: data.payload,
+          targets: data.targets,
+          onWritten: (url) => emit({ type: 'written', jobId: data.jobId, url }),
+        });
+        emit({ type: 'task-complete', jobId: data.jobId, result });
+      } catch (error) {
+        emit({
+          type: 'task-error',
+          jobId: data.jobId,
+          message: error.message || String(error),
+        });
+      }
+      return;
+    }
+    try {
+      emit({
+        type: 'complete',
+        jobId: data.jobId,
+        result: await run(data),
+      });
+    } catch (error) {
+      emit({
+        type: 'error',
+        jobId: data.jobId,
+        message: error.message || String(error),
+      });
+    }
   };
 }
-self.onmessage = async ({ data }) => {
-  if (data.type === 'converted') {
-    const pending = conversions.get(data.id);
-    if (pending) {
-      conversions.delete(data.id);
-      if (data.error) pending.reject(Error(data.error));
-      else pending.resolve(data.bytes);
-    }
-    return;
-  }
-  try {
-    postMessage({ type: 'complete', result: await run(data) });
-  } catch (error) {
-    postMessage({ type: 'error', message: error.message || String(error) });
-  }
-};

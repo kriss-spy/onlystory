@@ -4,7 +4,17 @@ import {
   compileChapter,
   recipe,
   verifyPjskFile,
+  PJSK_MAX_CONCURRENT_CHAPTERS,
+  PJSK_MAX_CONCURRENT_FILES,
+  PJSK_PER_HOST_CONCURRENCY,
 } from './pjsk';
+import {
+  clearPjskVerifiedIndex,
+  hydratePjskVerifiedIndex,
+  isCachedPjskFileValid,
+  recordVerifiedPjskFile,
+  flushPjskVerifiedIndex,
+} from './pjsk-verified-index';
 import type { Episode } from '../model';
 import type { PjskRecipe } from './pjsk-recipe';
 import { createHash } from 'node:crypto';
@@ -135,7 +145,7 @@ describe('direct PJSK acquisition', () => {
       false,
     );
   });
-  it('can cancel a queued chapter without canceling the active download', async () => {
+  it('can cancel a queued chapter without canceling active downloads', async () => {
     vi.stubGlobal('navigator', {});
     const fetcher = vi.fn(
       (_url: string, init: RequestInit) =>
@@ -148,33 +158,42 @@ describe('direct PJSK acquisition', () => {
         ),
     );
     vi.stubGlobal('fetch', fetcher);
-    const active = new AbortController(),
-      queued = new AbortController();
-    const first = downloadPjskChapter(
-      episode,
-      emptyCache(),
-      active.signal,
-      () => {},
+    const activeControllers = Array.from(
+      { length: PJSK_MAX_CONCURRENT_CHAPTERS },
+      () => new AbortController(),
     );
-    const firstRejected = expect(first).rejects.toMatchObject({
-      name: 'AbortError',
-    });
-    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
-    const second = downloadPjskChapter(
-      episode,
-      emptyCache(),
-      queued.signal,
-      () => {},
+    const queued = new AbortController();
+    const activeJobs = activeControllers.map((controller) =>
+      downloadPjskChapter(episode, emptyCache(), controller.signal, () => {}),
     );
-    const secondRejected = expect(second).rejects.toMatchObject({
-      name: 'AbortError',
-    });
-    queued.abort();
-    await secondRejected;
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    expect(active.signal.aborted).toBe(false);
-    active.abort();
-    await firstRejected;
+    const activeRejections = activeJobs.map((job) =>
+      expect(job).rejects.toMatchObject({ name: 'AbortError' }),
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(fetcher).toHaveBeenCalledTimes(PJSK_MAX_CONCURRENT_FILES),
+      );
+      const queuedProgress = vi.fn();
+      const extra = downloadPjskChapter(
+        episode,
+        emptyCache(),
+        queued.signal,
+        queuedProgress,
+      );
+      const extraRejected = expect(extra).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(queuedProgress).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Queued for download' }),
+      );
+      queued.abort();
+      await extraRejected;
+      expect(fetcher).toHaveBeenCalledTimes(PJSK_MAX_CONCURRENT_FILES);
+      expect(activeControllers.every((c) => !c.signal.aborted)).toBe(true);
+    } finally {
+      for (const controller of activeControllers) controller.abort();
+      await Promise.all(activeRejections);
+    }
   });
   it('checks available storage before requesting source files', async () => {
     const fetcher = vi.fn();
@@ -252,14 +271,333 @@ describe('direct PJSK acquisition', () => {
       () => {},
     );
     const rejected = expect(job).rejects.toMatchObject({ name: 'AbortError' });
-    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
-    controller.abort();
-    await rejected;
+    try {
+      await vi.waitFor(() => {
+        expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(
+          PJSK_PER_HOST_CONCURRENCY,
+        );
+        expect(fetcher.mock.calls.length).toBeLessThanOrEqual(
+          PJSK_MAX_CONCURRENT_FILES,
+        );
+      });
+    } finally {
+      controller.abort();
+      await rejected;
+    }
     expect(cache.put).not.toHaveBeenCalled();
   });
   it('rejects unreviewed scripts before compilation', () => {
     expect(() => compileChapter({ ScenarioId: 'another-chapter' })).toThrow(
       'another chapter',
     );
+  });
+  it('skips re-reading and re-hashing cached files present in the trusted verified index', async () => {
+    const bytes = new TextEncoder().encode('verified-pjsk-voice-payload');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const file = {
+      url: `/private/pjsk/assets/${sha256}.mp3`,
+      sourceUrl: 'https://storage.sekai.best/sekai-cn-assets/voice.mp3',
+      bytes: bytes.length,
+      sha256,
+    };
+    const arrayBufferSpy = vi.fn(async () => bytes.buffer.slice(0));
+    const store = new Map<string, Response>();
+    const putWithLength = (
+      url: string,
+      body: Uint8Array<ArrayBuffer>,
+      length?: number,
+    ) => {
+      const response = new Response(body, {
+        headers:
+          length !== undefined ? { 'Content-Length': String(length) } : {},
+      });
+      store.set(url, response);
+    };
+    putWithLength(file.url, bytes, bytes.length);
+
+    const cache = {
+      match: async (url: string) => {
+        const res = store.get(url);
+        if (!res) return undefined;
+        const cloned = res.clone();
+        const orig = cloned.arrayBuffer.bind(cloned);
+        cloned.arrayBuffer = async () => {
+          await arrayBufferSpy();
+          return orig();
+        };
+        return cloned;
+      },
+      put: async (url: string, response: Response) => {
+        store.set(url, response);
+      },
+    } as unknown as Cache;
+
+    const verifySpy = vi.fn(verifyPjskFile);
+
+    // 1. Cold check (not yet in index): reads body, verifies hash, and records in index.
+    expect(await isCachedPjskFileValid(cache, file, verifySpy)).toBe(true);
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+    expect(arrayBufferSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Warm check (present in index + Content-Length matches): skips arrayBuffer & hash!
+    expect(await isCachedPjskFileValid(cache, file, verifySpy)).toBe(true);
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+    expect(arrayBufferSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Size mismatch in cached response triggers full re-verification and fails.
+    putWithLength(file.url, new Uint8Array(bytes.length + 1), bytes.length + 1);
+    expect(await isCachedPjskFileValid(cache, file, verifySpy)).toBe(false);
+    expect(verifySpy).toHaveBeenCalledTimes(2);
+
+    // 4. Cache miss returns false and clears index entry.
+    store.delete(file.url);
+    expect(await isCachedPjskFileValid(cache, file, verifySpy)).toBe(false);
+  });
+  it('persists verified index across cache sessions and falls back on missing Content-Length', async () => {
+    const cacheStores = new Map<string, Map<string, Response>>();
+    vi.stubGlobal('caches', {
+      open: async (name: string) => {
+        if (!cacheStores.has(name)) cacheStores.set(name, new Map());
+        const map = cacheStores.get(name)!;
+        return {
+          match: async (url: string) => map.get(url)?.clone(),
+          put: async (url: string, response: Response) => {
+            map.set(url, response.clone());
+          },
+        };
+      },
+      delete: async (name: string) => cacheStores.delete(name),
+    });
+    const bytes = new TextEncoder().encode('persisted-asset');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const file = {
+      url: `/private/pjsk/assets/${sha256}.json`,
+      sourceUrl: 'https://storage.sekai.best/sekai-cn-assets/asset.json',
+      bytes: bytes.length,
+      sha256,
+    };
+    const makeMediaCache = (withLength: boolean) =>
+      ({
+        match: async (url: string) =>
+          url === file.url
+            ? new Response(bytes, {
+                headers: withLength
+                  ? { 'Content-Length': String(bytes.length) }
+                  : {},
+              })
+            : undefined,
+      }) as unknown as Cache;
+
+    const firstCache = makeMediaCache(true);
+    recordVerifiedPjskFile(firstCache, file);
+    await flushPjskVerifiedIndex(firstCache);
+
+    // New Cache instance hydrates persisted index and skips verifyBytes.
+    const secondCache = makeMediaCache(true);
+    await hydratePjskVerifiedIndex(secondCache);
+    const verifySpy = vi.fn(verifyPjskFile);
+    expect(await isCachedPjskFileValid(secondCache, file, verifySpy)).toBe(
+      true,
+    );
+    expect(verifySpy).not.toHaveBeenCalled();
+
+    // Missing Content-Length header falls back to full verification.
+    const noLengthCache = makeMediaCache(false);
+    await hydratePjskVerifiedIndex(noLengthCache);
+    expect(await isCachedPjskFileValid(noLengthCache, file, verifySpy)).toBe(
+      true,
+    );
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+
+    await clearPjskVerifiedIndex(secondCache);
+  });
+  it('deduplicates concurrent in-flight PJSK fetches across chapters and isolates cancellation', async () => {
+    const chapter = recipe as unknown as PjskRecipe;
+    const original = { ...chapter };
+    const digest = (bytes: Uint8Array) =>
+      createHash('sha256').update(bytes).digest('hex');
+    const source = {
+      ScenarioId: chapter.entry.scenarioId,
+      FirstBackground: '',
+      FirstBgm: '',
+      FirstLayout: [],
+      AppearCharacters: [],
+      Snippets: [
+        { Action: 1, ReferenceIndex: 0, Delay: 0, ProgressBehavior: 1 },
+      ],
+      TalkData: [
+        {
+          Body: 'Shared dialogue',
+          WindowDisplayName: 'Speaker',
+          Voices: [],
+          Motions: [],
+        },
+      ],
+      LayoutData: [],
+      SpecialEffectData: [],
+      SoundData: [],
+    };
+    const scenarioBytes = new TextEncoder().encode(JSON.stringify(source));
+    const voiceBytes = new TextEncoder().encode('shared-voice-clip');
+    const voiceHash = digest(voiceBytes);
+    const voiceFile = {
+      url: `/private/pjsk/assets/${voiceHash}.mp3`,
+      sourceUrl: 'https://storage.sekai.best/sekai-cn-assets/shared-voice.mp3',
+      bytes: voiceBytes.length,
+      sha256: voiceHash,
+    };
+
+    const contents = new Map<string, Response>();
+    const cache = {
+      match: async (url: string) => contents.get(url)?.clone(),
+      put: async (url: string, response: Response) => {
+        contents.set(url, response.clone());
+      },
+    } as unknown as Cache;
+
+    let releaseVoice!: () => void;
+    const voiceGate = new Promise<void>((resolve) => {
+      releaseVoice = resolve;
+    });
+    const fetchCounts = new Map<string, number>();
+    const fetcher = vi.fn(async (url: string) => {
+      fetchCounts.set(url, (fetchCounts.get(url) ?? 0) + 1);
+      if (url === voiceFile.sourceUrl) {
+        await voiceGate;
+        return new Response(voiceBytes);
+      }
+      return new Response(scenarioBytes);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    vi.stubGlobal('navigator', {});
+
+    try {
+      Object.assign(chapter, {
+        scenario: {
+          ...chapter.scenario,
+          bytes: scenarioBytes.length,
+          sha256: digest(scenarioBytes),
+          url: `/private/pjsk/assets/${digest(scenarioBytes)}.asset`,
+        },
+        media: {
+          region: 'cn',
+          backgrounds: {},
+          music: {},
+          voices: {},
+          sounds: {},
+          models: {},
+          files: [voiceFile],
+        },
+        models: [],
+      });
+      const generated = compileChapter(source, chapter);
+      chapter.program = {
+        url: `/private/pjsk/assets/${digest(new TextEncoder().encode(JSON.stringify(generated.program)))}.json`,
+      };
+      chapter.text = {
+        url: `/private/pjsk/assets/${digest(new TextEncoder().encode(JSON.stringify(generated.text)))}.json`,
+      };
+
+      const firstAbort = new AbortController();
+      const secondAbort = new AbortController();
+      const first = downloadPjskChapter(
+        episode,
+        cache,
+        firstAbort.signal,
+        () => {},
+      );
+      const second = downloadPjskChapter(
+        episode,
+        cache,
+        secondAbort.signal,
+        () => {},
+      );
+      const firstRejected = expect(first).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+
+      await vi.waitFor(() =>
+        expect(fetchCounts.get(voiceFile.sourceUrl)).toBe(1),
+      );
+      // Cancel first subscriber; shared fetch must continue for second chapter.
+      firstAbort.abort();
+      await firstRejected;
+
+      releaseVoice();
+      const installed = await second;
+      expect(installed).toContain(voiceFile.url);
+      expect(fetchCounts.get(voiceFile.sourceUrl)).toBe(1);
+      expect(fetchCounts.get(chapter.scenario.sourceUrl!)).toBe(1);
+    } finally {
+      Object.assign(chapter, original);
+    }
+  });
+  it('supports multi-host concurrency up to PJSK_MAX_CONCURRENT_FILES', async () => {
+    const chapter = recipe as unknown as PjskRecipe;
+    const original = { ...chapter };
+    const digest = (bytes: Uint8Array) =>
+      createHash('sha256').update(bytes).digest('hex');
+    const makeFile = (host: string, idx: number) => {
+      const body = new TextEncoder().encode(`payload-${host}-${idx}`);
+      const sha256 = digest(body);
+      return {
+        url: `/private/pjsk/assets/${sha256}.mp3`,
+        sourceUrl: `${host}/file-${idx}.mp3`,
+        bytes: body.length,
+        sha256,
+        body,
+      };
+    };
+    const hostA = Array.from({ length: 12 }, (_, i) =>
+      makeFile('https://storage.sekai.best/sekai-cn-assets', i),
+    );
+    const hostB = Array.from({ length: 4 }, (_, i) =>
+      makeFile('https://raw.githubusercontent.com/Sekai-World/assets', i),
+    );
+    const all = [...hostA, ...hostB];
+    let inFlight = 0;
+    let peak = 0;
+    const fetcher = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          inFlight++;
+          peak = Math.max(peak, inFlight);
+          init.signal!.addEventListener(
+            'abort',
+            () => {
+              inFlight--;
+              reject(init.signal!.reason);
+            },
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    vi.stubGlobal('navigator', {});
+    const controller = new AbortController();
+    try {
+      Object.assign(chapter, {
+        scenario: all[0],
+        media: { ...chapter.media, files: all.slice(1) },
+        models: [],
+      });
+      const job = downloadPjskChapter(
+        episode,
+        emptyCache(),
+        controller.signal,
+        () => {},
+      );
+      const rejected = expect(job).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      try {
+        await vi.waitFor(() => expect(peak).toBe(PJSK_MAX_CONCURRENT_FILES));
+      } finally {
+        controller.abort();
+        await rejected;
+      }
+    } finally {
+      Object.assign(chapter, original);
+    }
   });
 });

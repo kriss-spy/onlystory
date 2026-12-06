@@ -1,8 +1,11 @@
 const receiptsName = 'onlystory.ba-output.v1';
+const utf8Encoder = new TextEncoder();
+
 export const sha256 = async (bytes) =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
     .map((v) => v.toString(16).padStart(2, '0'))
     .join('');
+
 async function receiptKey(recipe, output) {
   const ids = new Set([
     output.input,
@@ -14,27 +17,38 @@ async function receiptKey(recipe, output) {
     .map((i) => ({ id: i.id, sha256: i.sha256 }));
   return (
     '/__onlystory/ba-output-v1/' +
-    (await sha256(new TextEncoder().encode(JSON.stringify({ output, inputs }))))
+    (await sha256(utf8Encoder.encode(JSON.stringify({ output, inputs }))))
   );
 }
-export async function reusableOutput(recipe, output) {
-  const receipts = await caches.open(receiptsName),
-    receipt = await receipts.match(await receiptKey(recipe, output));
+
+export async function reusableOutput(
+  recipe,
+  output,
+  { receipts, media, verifyOnly = false } = {},
+) {
+  const receiptsCache = receipts ?? (await caches.open(receiptsName));
+  const receipt = await receiptsCache.match(await receiptKey(recipe, output));
   if (!receipt) return null;
-  const expected = await receipt.json(),
-    media = await caches.open('onlystory.media.v1'),
-    response = await media.match(output.url);
+  const expected = await receipt.json();
+  const mediaCache = media ?? (await caches.open('onlystory.media.v1'));
+  const response = await mediaCache.match(output.url);
   if (!response) return null;
-  const bytes = await response.clone().arrayBuffer();
+  const bytes = verifyOnly
+    ? await response.arrayBuffer()
+    : await response.clone().arrayBuffer();
   if (
     bytes.byteLength !== expected.bytes ||
     (await sha256(bytes)) !== expected.sha256
   )
     return null;
-  return { response, file: { url: output.url, ...expected } };
+  return {
+    response: verifyOnly ? undefined : response,
+    file: { url: output.url, ...expected },
+  };
 }
-export async function recordOutput(recipe, output, file) {
-  const cache = await caches.open(receiptsName);
+
+export async function recordOutput(recipe, output, file, receipts) {
+  const cache = receipts ?? (await caches.open(receiptsName));
   await cache.put(
     await receiptKey(recipe, output),
     new Response(JSON.stringify({ sha256: file.sha256, bytes: file.bytes }), {
@@ -42,23 +56,78 @@ export async function recordOutput(recipe, output, file) {
     }),
   );
 }
-export async function requiredBaInputs(recipe) {
+
+async function mapBounded(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await fn(items[index], index);
+      }
+    }),
+  );
+  return results;
+}
+
+export async function inspectBaOutputs(recipe, alreadyReused = []) {
+  const [receipts, media] = await Promise.all([
+    caches.open(receiptsName),
+    caches.open('onlystory.media.v1'),
+  ]);
+  const knownByUrl = new Map(alreadyReused.map((file) => [file.url, file]));
   const required = new Set([recipe.story, recipe.characters]);
-  if (recipe.source) {
+  const dbChecks = [];
+  if (recipe.source || recipe.localization) {
     const { cachedDatabaseChapter } = await import('./source-cache.mjs');
-    if (!(await cachedDatabaseChapter(recipe.group, recipe.source)))
-      required.add(recipe.source.input);
+    if (recipe.source)
+      dbChecks.push(
+        cachedDatabaseChapter(recipe.group, recipe.source).then((cached) => {
+          if (!cached) required.add(recipe.source.input);
+        }),
+      );
+    if (recipe.localization)
+      dbChecks.push(
+        cachedDatabaseChapter(recipe.group, recipe.localization).then(
+          (cached) => {
+            if (!cached) required.add(recipe.localization.input);
+          },
+        ),
+      );
   }
-  if (recipe.localization) {
-    const { cachedDatabaseChapter } = await import('./source-cache.mjs');
-    if (!(await cachedDatabaseChapter(recipe.group, recipe.localization)))
-      required.add(recipe.localization.input);
-  }
-  for (const output of recipe.outputs) {
-    if (await reusableOutput(recipe, output)) continue;
+  const reusableList = await mapBounded(recipe.outputs, 16, async (output) => {
+    const known = knownByUrl.get(output.url);
+    if (known) return known;
+    return (
+      (
+        await reusableOutput(recipe, output, {
+          receipts,
+          media,
+          verifyOnly: true,
+        })
+      )?.file ?? null
+    );
+  });
+  await Promise.all(dbChecks);
+  const reusedFiles = [];
+  for (let i = 0; i < recipe.outputs.length; i++) {
+    const file = reusableList[i];
+    if (file) {
+      reusedFiles.push(file);
+      continue;
+    }
+    const output = recipe.outputs[i];
     if (output.input != null) required.add(output.input);
     if (output.soundInput != null) required.add(output.soundInput);
     for (const part of output.parts ?? []) required.add(part.input);
   }
-  return recipe.inputs.filter((i) => required.has(i.id));
+  return {
+    requiredInputs: recipe.inputs.filter((i) => required.has(i.id)),
+    reusedFiles,
+  };
+}
+
+export async function requiredBaInputs(recipe) {
+  return (await inspectBaOutputs(recipe)).requiredInputs;
 }

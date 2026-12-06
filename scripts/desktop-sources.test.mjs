@@ -250,3 +250,57 @@ test('desktop source IDs remain stable across chapter subsets and oversized bodi
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+test('SourceDownloader.ensure caches verified disk state and re-verifies if disk file changes', async () => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-source-test-'),
+  );
+  const originalFetch = globalThis.fetch;
+  const body = new TextEncoder().encode('verified-disk-asset-payload');
+  const input = {
+    id: 42,
+    filename: 'pack.zip',
+    url: 'https://source.example/pack.zip',
+    bytes: body.length,
+    sha256: createHash('sha256').update(body).digest('hex'),
+  };
+  try {
+    let fetchCount = 0;
+    globalThis.fetch = async () => {
+      fetchCount++;
+      return new Response(body);
+    };
+    const downloader = new SourceDownloader(directory, [input]);
+    assert.equal(downloader.getVerifiedFile(42), null);
+
+    const first = await downloader.ensure(42);
+    assert.equal(first.verified, true);
+    assert.equal(first.bytes, body.length);
+    assert.equal(first.sha256, input.sha256);
+    assert.equal(fetchCount, 1);
+
+    const meta = downloader.getVerifiedFile(42);
+    assert.ok(meta);
+    assert.equal(meta.file, first.file);
+
+    // Repeat ensure() within the same session uses verified stat cache without network.
+    globalThis.fetch = async () => {
+      throw Error('Offline');
+    };
+    const second = await downloader.ensure(42);
+    assert.equal(second.file, first.file);
+    assert.equal(second.verified, true);
+
+    // Modify the file on disk with a bumped mtime -> must detect modification and re-verify!
+    const corrupt = new Uint8Array(body.length).fill(9);
+    await fs.writeFile(first.file, corrupt);
+    const future = new Date(Date.now() + 10_000);
+    await fs.utimes(first.file, future, future);
+    globalThis.fetch = async () => new Response(corrupt);
+    await assert.rejects(downloader.ensure(42), /checksum mismatch/);
+    assert.equal(downloader.getVerifiedFile(42), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
