@@ -440,4 +440,30 @@ describe('portable progress', () => {
     expect(merged.installed).toEqual({ [episode.id]: false });
     expect(mergeData(merged, imported).bookmarks).toHaveLength(1);
   });
+  it('defaults autoSyncOnStartup to true and preserves it across parseData and mergeData', () => {
+    const fresh = emptyData();
+    expect(fresh.preferences.autoSyncOnStartup).toBe(true);
+
+    // Upgrading an older backup without autoSyncOnStartup keeps the default (true)
+    const upgraded = parseData({
+      version: 1,
+      preferences: { theme: 'dark' },
+    });
+    expect(upgraded.preferences.autoSyncOnStartup).toBe(true);
+
+    // Explicitly disabled persists through serialization, parseData, and mergeData
+    fresh.preferences.autoSyncOnStartup = false;
+    const restored = parseData(JSON.parse(JSON.stringify(fresh)));
+    expect(restored.preferences.autoSyncOnStartup).toBe(false);
+    expect(mergeData(emptyData(), restored).preferences.autoSyncOnStartup).toBe(
+      false,
+    );
+
+    // Invalid non-boolean values fall back to default (true)
+    const invalid = parseData({
+      version: 1,
+      preferences: { autoSyncOnStartup: 'yes' },
+    });
+    expect(invalid.preferences.autoSyncOnStartup).toBe(true);
+  });
 });

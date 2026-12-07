@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   Bookmark,
+  Check,
   ChevronRight,
   Command,
   Download,
@@ -10,9 +12,11 @@ import {
   Library,
   PanelLeft,
   Play,
+  RefreshCw,
   Settings2,
   SkipForward,
   EyeOff,
+  WifiOff,
   X,
   ArrowLeft,
   Maximize,
@@ -47,7 +51,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   const selection = useDownloadSelection();
   const location = useLocation();
   const navigate = useNavigate();
-  const { notice, dismiss, data } = useStore();
+  const { notice, dismiss, data, catalogSync, checkForCatalogUpdates } =
+    useStore();
   const [panel, setPanel] = useState<GlobalPanel | null>(null);
   const [query, setQuery] = useState('');
   const focus = useRef<HTMLElement | null>(null);
@@ -186,6 +191,12 @@ function ShellContent({ children }: { children: ReactNode }) {
           shortcut: '',
         },
         {
+          label: 'Check for story updates',
+          icon: RefreshCw,
+          run: () => void checkForCatalogUpdates(),
+          shortcut: '',
+        },
+        {
           label: inReader ? 'Reader settings' : 'General settings',
           icon: Settings2,
           run: () => open('settings'),
@@ -218,7 +229,7 @@ function ShellContent({ children }: { children: ReactNode }) {
           shortcut: '',
         },
       ].map((command) => ({ ...command, label: t(command.label) })),
-    [inReader, navigate, open, selection.press, t],
+    [checkForCatalogUpdates, inReader, navigate, open, selection.press, t],
   );
   const filtered = commands.filter((c) => {
     let i = 0;
@@ -243,6 +254,13 @@ function ShellContent({ children }: { children: ReactNode }) {
                 <Bookmark size={18} />
               </NavLink>
               <DownloadSelectionButton />
+              {catalogSync.status !== 'idle' ? (
+                <CatalogSyncIndicator
+                  status={catalogSync.status}
+                  addedEpisodes={catalogSync.addedEpisodes}
+                  onCheck={() => void checkForCatalogUpdates()}
+                />
+              ) : null}
               <IconButton
                 label={t('Commands & shortcuts')}
                 shortcut="Ctrl+K"
@@ -263,7 +281,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         {children}
         {notice ? (
           <div className="toast" role="status">
-            <span>{t(notice.message)}</span>
+            <span>{t(notice.message, notice.params)}</span>
             {notice.action ? (
               <button
                 onClick={() => {
@@ -332,6 +350,66 @@ function ShellContent({ children }: { children: ReactNode }) {
         </Panel>
       </div>
     </UiContext.Provider>
+  );
+}
+
+function CatalogSyncIndicator({
+  status,
+  addedEpisodes,
+  onCheck,
+}: {
+  status: 'syncing' | 'up-to-date' | 'updated' | 'offline' | 'error';
+  addedEpisodes: number;
+  onCheck: () => void;
+}) {
+  const { t } = useI18n();
+  let label: string;
+  let shortLabel = '';
+  let icon: ReactNode;
+
+  if (status === 'syncing') {
+    label = t('Syncing story catalog…');
+    shortLabel = t('Syncing…');
+    icon = <RefreshCw size={15} className="sync-spin" aria-hidden="true" />;
+  } else if (status === 'updated') {
+    label =
+      addedEpisodes === 1
+        ? t('Catalog updated: 1 new story discovered. Click to check again.')
+        : t(
+            'Catalog updated: {count} new stories discovered. Click to check again.',
+            { count: addedEpisodes },
+          );
+    shortLabel = `+${addedEpisodes}`;
+    icon = <Check size={15} aria-hidden="true" />;
+  } else if (status === 'offline') {
+    label = t('Offline. Showing cached catalog. Click to retry.');
+    shortLabel = t('Offline');
+    icon = <WifiOff size={15} aria-hidden="true" />;
+  } else if (status === 'error') {
+    label = t('Catalog sync issue. Click to retry.');
+    shortLabel = t('Sync error');
+    icon = <AlertCircle size={15} aria-hidden="true" />;
+  } else {
+    label = t('Story catalog is up to date. Click to check again.');
+    icon = <RefreshCw size={15} aria-hidden="true" />;
+  }
+
+  return (
+    <button
+      type="button"
+      className="sync-status-button"
+      data-sync-status={status}
+      aria-label={label}
+      title={label}
+      aria-busy={status === 'syncing'}
+      disabled={status === 'syncing'}
+      onClick={onCheck}
+    >
+      {icon}
+      {shortLabel ? (
+        <span className="sync-status-label">{shortLabel}</span>
+      ) : null}
+    </button>
   );
 }
 

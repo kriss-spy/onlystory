@@ -4240,3 +4240,98 @@ input[type='file'].sr-only,
 .reader-diagnostics li + li {
   margin-top: 4px;
 }
+
+/* Subtle top-bar catalog sync status indicator and Settings sync summary */
+.sync-status-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.sync-status-button:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--text);
+}
+.sync-status-button:disabled {
+  opacity: 0.78;
+  cursor: default;
+}
+.sync-status-button[data-sync-status='up-to-date'] {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 5px;
+  background: transparent;
+  opacity: 0.72;
+}
+.sync-status-button[data-sync-status='up-to-date']:hover,
+.sync-status-button[data-sync-status='up-to-date']:focus-visible {
+  opacity: 1;
+  background: var(--soft);
+  color: var(--text);
+}
+.sync-status-button[data-sync-status='updated'] {
+  border-color: transparent;
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+.sync-status-button[data-sync-status='offline'] {
+  border-color: transparent;
+  background: var(--download-unavailable-bg);
+  color: var(--download-unavailable);
+}
+.sync-status-button[data-sync-status='error'] {
+  border-color: var(--error);
+  color: var(--error);
+}
+.sync-spin {
+  animation: sync-spin 1s linear infinite;
+}
+@keyframes sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+:root[data-motion='reduced'] .sync-spin {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sync-spin {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .sync-status-button:not([data-sync-status='updated']) {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 5px;
+  }
+  .sync-status-button:not([data-sync-status='updated']) .sync-status-label {
+    display: none;
+  }
+}
+.sync-status-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.sync-status-summary p {
+  margin: 0;
+}

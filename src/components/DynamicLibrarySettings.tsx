@@ -1,15 +1,19 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
-import { FolderOpen, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
+import {
+  FolderOpen,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useI18n } from '../i18n';
 import { useStore } from '../store';
 import { groupStoryEvents, eventUrl } from '../catalog';
 import { gameById } from '../content';
-import { syncPjskLiveCatalog } from '../downloads/pjsk-live';
-import {
-  discoverAndImportBaLocalFolder,
-  syncBaLiveCatalog,
-} from '../downloads/ba-live';
+import { discoverAndImportBaLocalFolder } from '../downloads/ba-live';
+import { cancelCatalogSync } from '../downloads/startup-sync';
 import {
   getActiveBaEndpoint,
   getActiveBaSchema,
@@ -28,16 +32,26 @@ export function DynamicLibrarySettings({
   onNavigate?: () => void;
 }) {
   const { t, locale } = useI18n();
-  const { userCatalog, removeDiscovered, notify } = useStore();
+  const {
+    data,
+    preferences,
+    userCatalog,
+    catalogSync,
+    checkForCatalogUpdates,
+    removeDiscovered,
+    notify,
+  } = useStore();
   useSyncExternalStore(subscribeBaConfig, getBaConfigSnapshot);
 
   const desktop = typeof window !== 'undefined' && !!window.onlystoryDesktop;
 
-  const [pjskBusy, setPjskBusy] = useState(false);
-  const [baBusy, setBaBusy] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
-  const [syncStatus, setSyncStatus] = useState('');
-  const [syncError, setSyncError] = useState('');
+  const [localStatus, setLocalStatus] = useState('');
+  const [localError, setLocalError] = useState('');
+
+  const isSyncing = catalogSync.status === 'syncing';
+  const pjskBusy = catalogSync.games.pjsk.status === 'syncing';
+  const baBusy = catalogSync.games.ba.status === 'syncing';
 
   const [configRegion, setConfigRegion] = useState<BaRegion>('jp');
   const [configUrl, setConfigUrl] = useState('');
@@ -67,74 +81,16 @@ export function DynamicLibrarySettings({
     }
   };
 
-  const runPjskSync = async () => {
-    setPjskBusy(true);
-    setSyncError('');
-    setSyncStatus(t('Checking Project SEKAI catalog…'));
-    try {
-      const result = await syncPjskLiveCatalog({
-        onProgress: (msg) => setSyncStatus(t(msg)),
-      });
-      const message =
-        result.discoveredEpisodes > 0
-          ? t('Project SEKAI sync complete: {count} new stories discovered.', {
-              count: result.discoveredEpisodes,
-            })
-          : t('Project SEKAI catalog is up to date.');
-      setSyncStatus(message);
-      notify(message);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : t('Project SEKAI sync failed.');
-      setSyncError(message);
-      setSyncStatus('');
-    } finally {
-      setPjskBusy(false);
-    }
-  };
-
-  const runBaSync = async () => {
-    setBaBusy(true);
-    setSyncError('');
-    setSyncStatus(t('Checking Blue Archive catalog…'));
-    try {
-      const result = await syncBaLiveCatalog({
-        region: configRegion,
-        onProgress: (msg) => setSyncStatus(t(msg)),
-      });
-      const message = result.skipped
-        ? t('Blue Archive catalog is up to date ({version}).', {
-            version: result.version,
-          })
-        : result.discoveredEpisodes > 0
-          ? t('Blue Archive sync complete: {count} new stories discovered.', {
-              count: result.discoveredEpisodes,
-            })
-          : t('Blue Archive catalog checked: no new stories found.');
-      setSyncStatus(message);
-      notify(message);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : t('Blue Archive sync failed.');
-      setSyncError(message);
-      setSyncStatus('');
-    } finally {
-      setBaBusy(false);
-    }
-  };
-
   const handleBaLocalFiles = async (fileList: FileList | null) => {
     if (!fileList?.length) return;
     const files = Array.from(fileList);
     setLocalBusy(true);
-    setSyncError('');
-    setSyncStatus(t('Scanning selected Blue Archive folder…'));
+    setLocalError('');
+    setLocalStatus(t('Scanning selected Blue Archive folder…'));
     try {
       const result = await discoverAndImportBaLocalFolder(files, {
         region: configRegion,
-        onProgress: (msg) => setSyncStatus(t(msg)),
+        onProgress: (msg) => setLocalStatus(t(msg)),
       });
       const message =
         result.discoveredEpisodes > 0
@@ -142,15 +98,15 @@ export function DynamicLibrarySettings({
               count: result.discoveredEpisodes,
             })
           : t('No new Blue Archive stories found in the selected files.');
-      setSyncStatus(message);
+      setLocalStatus(message);
       notify(message);
     } catch (error) {
       const message =
         error instanceof Error
           ? error.message
           : t('Could not read Blue Archive files.');
-      setSyncError(message);
-      setSyncStatus('');
+      setLocalError(message);
+      setLocalStatus('');
     } finally {
       setLocalBusy(false);
     }
@@ -221,6 +177,39 @@ export function DynamicLibrarySettings({
     }
   };
 
+  const pjskLastSynced =
+    catalogSync.games.pjsk.lastSyncedAt ??
+    userCatalog.syncState.pjsk?.lastSyncedAt;
+  const baLastSynced =
+    catalogSync.games.ba.lastSyncedAt ?? userCatalog.syncState.ba?.lastSyncedAt;
+  const baVersion =
+    catalogSync.games.ba.version ?? userCatalog.syncState.ba?.version;
+
+  const liveSyncSummary = (() => {
+    if (catalogSync.status === 'syncing') {
+      const activeMessage =
+        catalogSync.games.pjsk.message ?? catalogSync.games.ba.message;
+      return activeMessage ? t(activeMessage) : t('Syncing story catalog…');
+    }
+    if (catalogSync.status === 'updated') {
+      return catalogSync.addedEpisodes === 1
+        ? t('Catalog updated: 1 new story discovered.')
+        : t('Catalog updated: {count} new stories discovered.', {
+            count: catalogSync.addedEpisodes,
+          });
+    }
+    if (catalogSync.status === 'up-to-date') {
+      return t('Story catalog is up to date.');
+    }
+    if (catalogSync.status === 'offline') {
+      return t('Offline. Showing cached story catalog.');
+    }
+    if (catalogSync.status === 'error') {
+      return t('Could not check for story updates. Showing cached catalog.');
+    }
+    return '';
+  })();
+
   return (
     <>
       <section aria-labelledby="live-discovery-heading">
@@ -230,18 +219,53 @@ export function DynamicLibrarySettings({
             'Discover newly released stories directly from official catalogs without waiting for an app update.',
           )}
         </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={data.preferences.autoSyncOnStartup !== false}
+            onChange={(e) =>
+              preferences({ autoSyncOnStartup: e.target.checked })
+            }
+          />
+          {t('Sync story catalog on startup')}
+        </label>
         <div className="button-row">
           <button
             type="button"
-            disabled={pjskBusy}
-            onClick={() => void runPjskSync()}
+            className="primary-button"
+            disabled={isSyncing}
+            onClick={() =>
+              void checkForCatalogUpdates({ baRegion: configRegion })
+            }
           >
-            <RefreshCw size={16} aria-hidden="true" />
+            <RefreshCw
+              size={16}
+              className={isSyncing ? 'sync-spin' : undefined}
+              aria-hidden="true"
+            />
+            {isSyncing ? t('Checking for updates…') : t('Check for updates')}
+          </button>
+          {isSyncing ? (
+            <button type="button" onClick={() => cancelCatalogSync()}>
+              <X size={15} aria-hidden="true" />
+              {t('Cancel')}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => void checkForCatalogUpdates({ games: ['pjsk'] })}
+          >
+            <RefreshCw
+              size={15}
+              className={pjskBusy ? 'sync-spin' : undefined}
+              aria-hidden="true"
+            />
             {pjskBusy ? t('Syncing Project SEKAI…') : t('Sync Project SEKAI')}
           </button>
           <button
             type="button"
-            disabled={baBusy || !desktop}
+            disabled={isSyncing || !desktop}
             title={
               desktop
                 ? undefined
@@ -249,12 +273,56 @@ export function DynamicLibrarySettings({
                     'Requires the desktop app. On the web, use Blue Archive local folder import below.',
                   )
             }
-            onClick={() => void runBaSync()}
+            onClick={() =>
+              void checkForCatalogUpdates({
+                games: ['ba'],
+                baRegion: configRegion,
+              })
+            }
           >
-            <RefreshCw size={16} aria-hidden="true" />
+            <RefreshCw
+              size={15}
+              className={baBusy ? 'sync-spin' : undefined}
+              aria-hidden="true"
+            />
             {baBusy ? t('Syncing Blue Archive…') : t('Sync Blue Archive')}
           </button>
         </div>
+        {liveSyncSummary || catalogSync.lastCheckedAt ? (
+          <div className="sync-status-summary" role="status" aria-live="polite">
+            {liveSyncSummary ? (
+              <p className="field-note">{liveSyncSummary}</p>
+            ) : null}
+            {catalogSync.lastCheckedAt ? (
+              <p className="field-note">
+                {t('Last checked: {time}', {
+                  time: formatTimestamp(catalogSync.lastCheckedAt),
+                })}
+              </p>
+            ) : null}
+            {catalogSync.games.ba.skippedUnchanged && baVersion ? (
+              <p className="field-note">
+                {t('Blue Archive unchanged ({version})', {
+                  version: baVersion,
+                })}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        {catalogSync.games.pjsk.error ? (
+          <p role="alert" className="error-text">
+            {t('Project SEKAI sync error: {error}', {
+              error: catalogSync.games.pjsk.error,
+            })}
+          </p>
+        ) : null}
+        {catalogSync.games.ba.error ? (
+          <p role="alert" className="error-text">
+            {t('Blue Archive sync error: {error}', {
+              error: catalogSync.games.ba.error,
+            })}
+          </p>
+        ) : null}
         {!desktop ? (
           <p className="field-note">
             {t(
@@ -262,18 +330,18 @@ export function DynamicLibrarySettings({
             )}
           </p>
         ) : null}
-        {userCatalog.syncState.pjsk?.lastSyncedAt ? (
+        {pjskLastSynced ? (
           <p className="field-note">
             {t('Project SEKAI last synced: {time}', {
-              time: formatTimestamp(userCatalog.syncState.pjsk.lastSyncedAt),
+              time: formatTimestamp(pjskLastSynced),
             })}
           </p>
         ) : null}
-        {userCatalog.syncState.ba?.lastSyncedAt ? (
+        {baLastSynced ? (
           <p className="field-note">
             {t('Blue Archive last synced: {time} ({version})', {
-              time: formatTimestamp(userCatalog.syncState.ba.lastSyncedAt),
-              version: userCatalog.syncState.ba.version ?? '—',
+              time: formatTimestamp(baLastSynced),
+              version: baVersion ?? '—',
             })}
           </p>
         ) : null}
@@ -320,14 +388,14 @@ export function DynamicLibrarySettings({
             e.target.value = '';
           }}
         />
-        {syncStatus ? (
+        {localStatus ? (
           <p role="status" aria-live="polite" className="field-note">
-            {syncStatus}
+            {localStatus}
           </p>
         ) : null}
-        {syncError ? (
+        {localError ? (
           <p role="alert" className="error-text">
-            {syncError}
+            {localError}
           </p>
         ) : null}
       </section>

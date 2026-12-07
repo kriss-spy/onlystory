@@ -220,6 +220,7 @@ export interface Preferences {
   source: 'device' | 'server-preview';
   textVariant: 'male' | 'female';
   playerName: string;
+  autoSyncOnStartup?: boolean;
 }
 export interface AppData {
   version: 1;
@@ -253,6 +254,7 @@ export const defaultPreferences: Preferences = {
   source: 'device',
   textVariant: 'male',
   playerName: '指挥官',
+  autoSyncOnStartup: true,
 };
 export const emptyData = (): AppData => ({
   version: 1,
@@ -795,7 +797,12 @@ export function parseData(input: unknown): AppData {
         Object.assign(data.preferences, {
           [key]: Math.max(min, Math.min(max, p[key])),
         });
-    for (const key of ['waitVoice', 'reducedMotion', 'chaptersOpen'] as const)
+    for (const key of [
+      'waitVoice',
+      'reducedMotion',
+      'chaptersOpen',
+      'autoSyncOnStartup',
+    ] as const)
       if (typeof p[key] === 'boolean') data.preferences[key] = p[key];
     // Migrate the previous sample-voice mute without losing the user's choice.
     if (p.voice === 'off') data.preferences.voiceVolume = 0;

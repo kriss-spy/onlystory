@@ -776,6 +776,8 @@ export async function discoverBaStoriesFromDatabase(
 
 export interface BaLiveSyncOptions extends BaVersionCheckOptions {
   force?: boolean;
+  /** Optional pre-fetched version check result to avoid a duplicate serverInfo request. */
+  versionCheck?: BaCatalogVersionCheck;
   readCatalogAsset?: (
     spec: DesktopCatalogAssetSpec,
   ) => Promise<Uint8Array<ArrayBuffer>>;
@@ -801,8 +803,12 @@ export async function syncBaLiveCatalog(
   options: BaLiveSyncOptions = {},
 ): Promise<BaLiveSyncResult> {
   const region = options.region ?? 'jp';
-  options.onProgress?.('Checking Blue Archive catalog version…');
-  const check = await checkBaCatalogVersion(options);
+  let check = options.versionCheck;
+  if (!check) {
+    options.onProgress?.('Checking Blue Archive catalog version…');
+    check = await checkBaCatalogVersion(options);
+  }
+  options.signal?.throwIfAborted();
   const syncedAt = new Date().toISOString();
   const currentBaCount = getUserCatalogSnapshot().episodes.filter(
     (ep) => ep.game === 'ba',

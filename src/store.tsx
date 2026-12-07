@@ -25,6 +25,15 @@ import {
   subscribeUserCatalog,
   type UserCatalogSnapshot,
 } from './downloads/user-catalog';
+import {
+  getCatalogSyncSnapshot,
+  runCatalogMetadataSync,
+  scheduleStartupMetadataSync,
+  subscribeCatalogSync,
+  type CatalogSyncSnapshot,
+  type SyncGameId,
+} from './downloads/startup-sync';
+import type { BaRegion } from './downloads/ba-config';
 import { loadEpisode } from './content';
 import {
   HISTORY_KEY,
@@ -75,6 +84,7 @@ export const isInstalled = (data: AppData, episode: Episode) => {
 };
 interface Notice {
   message: string;
+  params?: Record<string, string | number>;
   action?: { label: string; run: () => void };
 }
 export interface Transfer {
@@ -96,7 +106,11 @@ interface Store {
   preferences: (patch: Partial<Preferences>) => void;
   save: (save: ReadingSave) => void;
   bookmark: (episode: Episode, save: ReadingSave, label: string) => void;
-  notify: (message: string, action?: Notice['action']) => void;
+  notify: (
+    message: string,
+    action?: Notice['action'],
+    params?: Record<string, string | number>,
+  ) => void;
   notice: Notice | null;
   dismiss: () => void;
   transfers: Record<string, Transfer>;
@@ -107,6 +121,12 @@ interface Store {
     target: { episodeIds: string[] } | { game: GameId; collectionId: string },
   ) => Promise<void>;
   userCatalog: UserCatalogSnapshot;
+  catalogSync: CatalogSyncSnapshot;
+  checkForCatalogUpdates: (options?: {
+    games?: SyncGameId[];
+    force?: boolean;
+    baRegion?: BaRegion;
+  }) => Promise<CatalogSyncSnapshot>;
   importBackup: (file: File) => Promise<void>;
   exportBackup: () => void;
 }
@@ -143,9 +163,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     subscribeUserCatalog,
     getUserCatalogSnapshot,
   );
-  useEffect(() => {
-    void hydrateUserCatalog();
-  }, []);
+  const catalogSync = useSyncExternalStore(
+    subscribeCatalogSync,
+    getCatalogSyncSnapshot,
+  );
   const [data, setData] = useState<AppData>(load);
   const latestData = useRef(data);
   latestData.current = data;
@@ -192,9 +213,82 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.addEventListener('storage', syncHistory);
     return () => window.removeEventListener('storage', syncHistory);
   }, []);
-  const notify = useCallback((message: string, action?: Notice['action']) => {
-    setNotice({ message, action });
-  }, []);
+  const notify = useCallback(
+    (
+      message: string,
+      action?: Notice['action'],
+      params?: Record<string, string | number>,
+    ) => {
+      setNotice({ message, action, params });
+    },
+    [],
+  );
+  const startupSyncStarted = useRef(false);
+  useEffect(() => {
+    let canceled = false;
+    let cancelScheduled: (() => void) | undefined;
+    void hydrateUserCatalog().then(() => {
+      if (canceled || startupSyncStarted.current) return;
+      if (latestData.current.preferences.autoSyncOnStartup === false) return;
+      cancelScheduled = scheduleStartupMetadataSync({
+        enabled: true,
+        onStart: () => {
+          startupSyncStarted.current = true;
+        },
+        onComplete: (result) => {
+          if (result.addedEpisodes > 0) {
+            notify(
+              result.addedEpisodes === 1
+                ? 'Catalog updated: 1 new story discovered.'
+                : 'Catalog updated: {count} new stories discovered.',
+              undefined,
+              result.addedEpisodes === 1
+                ? undefined
+                : { count: result.addedEpisodes },
+            );
+          }
+        },
+      });
+    });
+    return () => {
+      canceled = true;
+      cancelScheduled?.();
+    };
+  }, [notify]);
+  const checkForCatalogUpdates = useCallback(
+    async (options?: {
+      games?: SyncGameId[];
+      force?: boolean;
+      baRegion?: BaRegion;
+    }): Promise<CatalogSyncSnapshot> => {
+      await hydrateUserCatalog();
+      const result = await runCatalogMetadataSync({
+        games: options?.games,
+        force: options?.force,
+        baRegion: options?.baRegion,
+        trigger: 'manual',
+      });
+      if (result.status === 'offline') {
+        notify('Offline. Showing cached story catalog.');
+      } else if (result.addedEpisodes > 0) {
+        notify(
+          result.addedEpisodes === 1
+            ? 'Catalog updated: 1 new story discovered.'
+            : 'Catalog updated: {count} new stories discovered.',
+          undefined,
+          result.addedEpisodes === 1
+            ? undefined
+            : { count: result.addedEpisodes },
+        );
+      } else if (result.status === 'error') {
+        notify('Could not check for story updates. Showing cached catalog.');
+      } else if (result.status === 'up-to-date') {
+        notify('Story catalog is up to date.');
+      }
+      return result;
+    },
+    [notify],
+  );
   useEffect(() => {
     const cleanup = () => {
       void reclaimRemovedMedia(
@@ -876,6 +970,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       remove,
       removeDiscovered,
       userCatalog,
+      catalogSync,
+      checkForCatalogUpdates,
       importBackup,
       exportBackup,
     }),
@@ -892,6 +988,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       remove,
       removeDiscovered,
       userCatalog,
+      catalogSync,
+      checkForCatalogUpdates,
       importBackup,
       exportBackup,
     ],

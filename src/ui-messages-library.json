@@ -1114,5 +1114,85 @@
   "Best-effort compatibility notes ({count})": {
     "zh-CN": "兼容模式说明（{count}）",
     "ja": "互換モードの注記（{count}）"
+  },
+  "Check for story updates": {
+    "zh-CN": "检查故事更新",
+    "ja": "ストーリーの更新を確認"
+  },
+  "Sync story catalog on startup": {
+    "zh-CN": "启动时同步故事目录",
+    "ja": "起動時にストーリーカタログを同期"
+  },
+  "Syncing…": {
+    "zh-CN": "正在同步…",
+    "ja": "同期中…"
+  },
+  "Offline": {
+    "zh-CN": "离线",
+    "ja": "オフライン"
+  },
+  "Sync error": {
+    "zh-CN": "同步出错",
+    "ja": "同期エラー"
+  },
+  "Syncing story catalog…": {
+    "zh-CN": "正在同步故事目录…",
+    "ja": "ストーリーカタログを同期中…"
+  },
+  "Story catalog is up to date.": {
+    "zh-CN": "故事目录已是最新。",
+    "ja": "ストーリーカタログは最新です。"
+  },
+  "Story catalog is up to date. Click to check again.": {
+    "zh-CN": "故事目录已是最新。点击重新检查。",
+    "ja": "ストーリーカタログは最新です。クリックして再確認します。"
+  },
+  "Catalog updated: 1 new story discovered.": {
+    "zh-CN": "目录已更新：发现 1 篇新故事。",
+    "ja": "カタログを更新しました：新しいストーリーを 1 話検出しました。"
+  },
+  "Catalog updated: {count} new stories discovered.": {
+    "zh-CN": "目录已更新：发现 {count} 篇新故事。",
+    "ja": "カタログを更新しました：新しいストーリーを {count} 話検出しました。"
+  },
+  "Catalog updated: 1 new story discovered. Click to check again.": {
+    "zh-CN": "目录已更新：发现 1 篇新故事。点击重新检查。",
+    "ja": "カタログを更新しました：新しいストーリーを 1 話検出しました。クリックして再確認します。"
+  },
+  "Catalog updated: {count} new stories discovered. Click to check again.": {
+    "zh-CN": "目录已更新：发现 {count} 篇新故事。点击重新检查。",
+    "ja": "カタログを更新しました：新しいストーリーを {count} 話検出しました。クリックして再確認します。"
+  },
+  "Offline. Showing cached story catalog.": {
+    "zh-CN": "当前处于离线状态，正在显示已缓存的故事目录。",
+    "ja": "オフラインです。キャッシュ済みのストーリーカタログを表示しています。"
+  },
+  "Offline. Showing cached catalog. Click to retry.": {
+    "zh-CN": "当前离线，正在显示已缓存目录。点击重试。",
+    "ja": "オフラインです。キャッシュ済みのカタログを表示しています。クリックして再試行します。"
+  },
+  "Could not check for story updates. Showing cached catalog.": {
+    "zh-CN": "无法检查故事更新，正在显示已缓存目录。",
+    "ja": "ストーリーの更新を確認できませんでした。キャッシュ済みのカタログを表示しています。"
+  },
+  "Catalog sync issue. Click to retry.": {
+    "zh-CN": "目录同步出现问题。点击重试。",
+    "ja": "カタログの同期で問題が発生しました。クリックして再試行します。"
+  },
+  "Last checked: {time}": {
+    "zh-CN": "上次检查：{time}",
+    "ja": "最終確認：{time}"
+  },
+  "Blue Archive unchanged ({version})": {
+    "zh-CN": "蔚蓝档案版本未变化（{version}）",
+    "ja": "ブルーアーカイブは変更なし（{version}）"
+  },
+  "Project SEKAI sync error: {error}": {
+    "zh-CN": "世界计划同步错误：{error}",
+    "ja": "プロジェクトセカイ同期エラー：{error}"
+  },
+  "Blue Archive sync error: {error}": {
+    "zh-CN": "蔚蓝档案同步错误：{error}",
+    "ja": "ブルーアーカイブ同期エラー：{error}"
   }
 }
