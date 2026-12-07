@@ -97,11 +97,20 @@ async function dispatchPoolTask(task, transfer, jobId) {
   });
 }
 
-async function writeVerifiedOutput(media, output, bytes, type, onWritten) {
+async function writeVerifiedOutput(
+  media,
+  output,
+  bytes,
+  type,
+  onWritten,
+  tolerant = false,
+) {
   const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const hash = await sha(buf);
   if (
     ['copy', 'text', 'license'].includes(output.kind) &&
+    output.sha256 &&
+    !tolerant &&
     hash !== output.sha256
   )
     throw Error(`Output checksum mismatch: ${output.url}`);
@@ -124,11 +133,13 @@ export async function processBundle({
   encodeTexture,
   onWritten,
   onOutputDone,
+  tolerant = false,
 }) {
   const media = await caches.open('onlystory.media.v1');
   const produced = [];
   const audio = [];
   const writtenKeys = [];
+  const diagnostics = [];
   const trackWritten = (url) => {
     writtenKeys.push(url);
     onWritten?.(url);
@@ -142,11 +153,12 @@ export async function processBundle({
           payload,
           output.mime ?? 'audio/ogg',
           trackWritten,
+          tolerant,
         );
         produced.push(file);
         onOutputDone?.(file);
       }
-      return { produced, audio, writtenKeys };
+      return { produced, audio, writtenKeys, diagnostics };
     }
 
     const needsTexture = targets.some(
@@ -173,7 +185,16 @@ export async function processBundle({
           ? String(a.pathId) === String(output.pathId)
           : a.name === output.name,
       );
-      if (!asset) throw Error(`Missing ${type} ${output.name}`);
+      if (!asset) {
+        if (tolerant) {
+          diagnostics.push({
+            code: 'missing-bundle-asset',
+            detail: `Missing ${type} ${output.name}`,
+          });
+          continue;
+        }
+        throw Error(`Missing ${type} ${output.name}`);
+      }
       if (output.kind === 'text') {
         const file = await writeVerifiedOutput(
           media,
@@ -181,6 +202,7 @@ export async function processBundle({
           asset.data.bytes,
           'application/octet-stream',
           trackWritten,
+          tolerant,
         );
         produced.push(file);
         onOutputDone?.(file);
@@ -199,6 +221,7 @@ export async function processBundle({
           converted.bytes,
           converted.mime,
           trackWritten,
+          tolerant,
         );
         produced.push(file);
         onOutputDone?.(file);
@@ -224,9 +247,10 @@ export async function processBundle({
             );
         }
         if (
-          width !== output.width ||
-          height !== output.height ||
-          (await sha(rgba)) !== output.rgbaSha256
+          !tolerant &&
+          (width !== output.width ||
+            height !== output.height ||
+            (await sha(rgba)) !== output.rgbaSha256)
         )
           throw Error(`Decoded pixels differ: ${output.url}`);
         textureJobs.push({ output, rgba, width, height });
@@ -271,7 +295,7 @@ export async function processBundle({
         for (const job of textureJobs) await encodeAndPut(job);
       }
     }
-    return { produced, audio, writtenKeys };
+    return { produced, audio, writtenKeys, diagnostics };
   } catch (error) {
     if (writtenKeys.length) {
       await Promise.allSettled(writtenKeys.map((url) => media.delete(url)));
@@ -280,7 +304,7 @@ export async function processBundle({
   }
 }
 
-async function resolveInputBytes(entry, spec) {
+async function resolveInputBytes(entry, spec, tolerant = false) {
   // Trusted Desktop-verified URL input: stream directly from local loopback server.
   if (
     entry &&
@@ -288,13 +312,13 @@ async function resolveInputBytes(entry, spec) {
     entry.verified === true &&
     typeof entry.url === 'string'
   ) {
-    if (entry.sha256 && entry.sha256 !== spec.sha256)
+    if (spec.sha256 && entry.sha256 && entry.sha256 !== spec.sha256)
       throw Error(`Original checksum mismatch: ${spec.filename}`);
     const response = await fetch(entry.url, { cache: 'no-store' });
     if (!response.ok)
       throw Error(`Original file unavailable: ${spec.filename}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength !== spec.bytes)
+    if (spec.bytes && bytes.byteLength !== spec.bytes)
       throw Error(`Original checksum mismatch: ${spec.filename}`);
     return bytes;
   }
@@ -306,20 +330,24 @@ async function resolveInputBytes(entry, spec) {
     entry.buffer instanceof Uint8Array
   ) {
     if (
-      entry.buffer.byteLength !== spec.bytes ||
-      (entry.sha256 && entry.sha256 !== spec.sha256)
+      (spec.bytes && entry.buffer.byteLength !== spec.bytes) ||
+      (spec.sha256 && entry.sha256 && entry.sha256 !== spec.sha256)
     )
       throw Error(`Original checksum mismatch: ${spec.filename}`);
     return entry.buffer;
   }
-  // Untrusted File/Blob or raw Uint8Array: always verify full SHA-256.
+  // Untrusted File/Blob or raw Uint8Array: always verify full SHA-256 unless dynamic/tolerant without pinned sha256.
   const bytes =
     entry instanceof Uint8Array
       ? entry
       : entry?.buffer instanceof Uint8Array
         ? entry.buffer
         : new Uint8Array(await entry.arrayBuffer());
-  if (bytes.byteLength !== spec.bytes || (await sha(bytes)) !== spec.sha256)
+  if (
+    (!tolerant || spec.sha256) &&
+    ((spec.bytes && bytes.byteLength !== spec.bytes) ||
+      (spec.sha256 && (await sha(bytes)) !== spec.sha256))
+  )
     throw Error(`Original checksum mismatch: ${spec.filename}`);
   return bytes;
 }
@@ -354,10 +382,13 @@ export async function run({
   files,
   preverifiedReused,
   parallelWorkers = 1,
+  tolerant: tolerantOption,
   onProgress,
   onWritten,
   runPoolTask,
 }) {
+  const tolerant = tolerantOption === true || recipe?.tolerant === true;
+  const diagnostics = [];
   if (![1, 2].includes(recipe.version) || !Number.isSafeInteger(recipe.group))
     throw Error('Unsupported BA import recipe');
   const started = performance.now();
@@ -406,11 +437,19 @@ export async function run({
   let checkedCount = 0;
   await mapBounded(requiredSpecs, 4, async (spec) => {
     const entry = findInputEntry(files, spec);
-    if (!entry)
+    if (!entry) {
+      if (tolerant) {
+        diagnostics.push({
+          code: 'missing-input-file',
+          detail: `Missing optional input ${spec.filename}`,
+        });
+        return;
+      }
       throw Error(
         `Select the original file ${spec.filename} (${spec.bytes} bytes)`,
       );
-    const bytes = await resolveInputBytes(entry, spec);
+    }
+    const bytes = await resolveInputBytes(entry, spec, tolerant);
     originals.set(spec.id, bytes);
     checkedCount++;
     report('Checking original files', checkedCount, recipe.inputs.length);
@@ -452,12 +491,23 @@ export async function run({
   }
 
   async function putDirect(output, bytes, type) {
+    if (!bytes) {
+      if (tolerant) {
+        diagnostics.push({
+          code: 'missing-media-output',
+          detail: `Skipped missing media output ${output.url}`,
+        });
+        return;
+      }
+      throw Error(`Missing original input for ${output.url}`);
+    }
     const file = await writeVerifiedOutput(
       media,
       output,
       bytes,
       type,
       trackWritten,
+      tolerant,
     );
     produced.push(file);
     report('Importing story media', produced.length, recipe.outputs.length);
@@ -540,20 +590,35 @@ export async function run({
             ? payload
             : payload.slice();
         const res = await poolRunner(
-          { type: 'process-bundle', payload: transferPayload, targets },
+          {
+            type: 'process-bundle',
+            payload: transferPayload,
+            targets,
+            tolerant,
+          },
           [transferPayload.buffer],
         );
         for (const key of res.writtenKeys ?? []) trackWritten(key);
         for (const item of res.audio ?? []) audio.push(item);
         for (const file of res.produced ?? []) produced.push(file);
+        for (const diag of res.diagnostics ?? []) diagnostics.push(diag);
         report('Importing story media', produced.length, recipe.outputs.length);
       };
 
       for (const input of bundleInputs) {
         if (firstError) break;
-        const zip = new ZipReader(
-          new Uint8ArrayReader(originals.get(input.id)),
-        );
+        const rawArchive = originals.get(input.id);
+        if (!rawArchive) {
+          if (tolerant) {
+            diagnostics.push({
+              code: 'missing-bundle-archive',
+              detail: `Missing bundle archive ${input.filename}`,
+            });
+            continue;
+          }
+          throw Error(`Missing original input ${input.id}`);
+        }
+        const zip = new ZipReader(new Uint8ArrayReader(rawArchive));
         try {
           const entries = await zip.getEntries();
           const entryByName = new Map(entries.map((e) => [e.filename, e]));
@@ -598,9 +663,18 @@ export async function run({
       if (firstError) throw firstError;
     } else {
       for (const input of bundleInputs) {
-        const zip = new ZipReader(
-          new Uint8ArrayReader(originals.get(input.id)),
-        );
+        const rawArchive = originals.get(input.id);
+        if (!rawArchive) {
+          if (tolerant) {
+            diagnostics.push({
+              code: 'missing-bundle-archive',
+              detail: `Missing bundle archive ${input.filename}`,
+            });
+            continue;
+          }
+          throw Error(`Missing original input ${input.id}`);
+        }
+        const zip = new ZipReader(new Uint8ArrayReader(rawArchive));
         try {
           const entries = await zip.getEntries();
           const entryByName = new Map(entries.map((e) => [e.filename, e]));
@@ -613,7 +687,16 @@ export async function run({
           ];
           for (const member of members) {
             const entry = entryByName.get(member);
-            if (!entry) throw Error(`Missing Unity bundle ${member}`);
+            if (!entry) {
+              if (tolerant) {
+                diagnostics.push({
+                  code: 'missing-bundle-member',
+                  detail: `Missing Unity bundle ${member}`,
+                });
+                continue;
+              }
+              throw Error(`Missing Unity bundle ${member}`);
+            }
             const targets = pendingOutputs.filter(
               (a) => a.input === input.id && a.member === member,
             );
@@ -624,6 +707,7 @@ export async function run({
             const res = await processBundle({
               payload,
               targets,
+              tolerant,
               encodeTexture: encodeTextureViaPool,
               onWritten: trackWritten,
               onOutputDone: () =>
@@ -635,6 +719,7 @@ export async function run({
             });
             for (const item of res.audio) audio.push(item);
             for (const file of res.produced) produced.push(file);
+            for (const diag of res.diagnostics ?? []) diagnostics.push(diag);
             report(
               'Importing story media',
               produced.length,
@@ -647,24 +732,26 @@ export async function run({
       }
     }
 
-    if (produced.length !== recipe.outputs.length)
+    if (!tolerant && produced.length !== recipe.outputs.length)
       throw Error('Incomplete chapter');
 
-    const { source, names } = recipe.source
-      ? await exportDatabaseChapter(
-          cachedSource ? null : originals.get(recipe.source.input),
-          recipe.source,
-          recipe.group,
-          (done, total) =>
-            report('Decoding original story database', done, total),
-        )
-      : {
-          source: JSON.parse(utf8Decoder.decode(originals.get(recipe.story))),
-          names: JSON.parse(
-            utf8Decoder.decode(originals.get(recipe.characters)),
-          ),
-        };
-    const chapter = compileStory(source, names);
+    const { source, names } = recipe.inlineSource
+      ? recipe.inlineSource
+      : recipe.source
+        ? await exportDatabaseChapter(
+            cachedSource ? null : originals.get(recipe.source.input),
+            recipe.source,
+            recipe.group,
+            (done, total) =>
+              report('Decoding original story database', done, total),
+          )
+        : {
+            source: JSON.parse(utf8Decoder.decode(originals.get(recipe.story))),
+            names: JSON.parse(
+              utf8Decoder.decode(originals.get(recipe.characters)),
+            ),
+          };
+    const chapter = compileStory(source, names, { tolerant });
     const assets = structuredClone(recipe.assets);
     if (recipe.localization) {
       const english =
@@ -679,17 +766,33 @@ export async function run({
       localizeBaChapter(chapter, source, english.source, english.names);
     }
     assets.files = produced;
-    const program = compileBaScenes(source, chapter, assets);
+    const program = compileBaScenes(source, chapter, assets, { tolerant });
+    const allDiagnostics = [
+      ...diagnostics,
+      ...(chapter.diagnostics ?? []),
+      ...(program.diagnostics ?? []),
+    ];
     // Match the maintainer importer's shared-reader annotations.
     for (const node of chapter.nodes) {
       const row = source.content[node.source?.row];
-      if (row?.VoiceJp) node.voice = assets.voices[row.VoiceJp];
+      if (row?.VoiceJp) node.voice = assets.voices?.[row.VoiceJp];
       if (node.kind === 'video') {
         const video = /(?:^|\n)#(?:video|videons2);([^\n;]+)/.exec(
           canonicalBaScript(row?.ScriptKr ?? ''),
         )?.[1];
         node.video = assets.videos?.[video];
-        if (!node.video) throw Error(`Missing movie for ${node.id}: ${video}`);
+        if (!node.video) {
+          if (tolerant) {
+            allDiagnostics.push({
+              code: 'missing-video',
+              row: node.source?.row,
+              detail: `Missing movie for ${node.id}: ${video}`,
+            });
+            node.kind = 'text';
+          } else {
+            throw Error(`Missing movie for ${node.id}: ${video}`);
+          }
+        }
       }
       if (
         row &&
@@ -701,6 +804,7 @@ export async function run({
       const font = row && /#fontsize;(\d+)/.exec(row.ScriptKr);
       if (font) node.scene.fontScale = Number(font[1]) / 80;
     }
+    if (allDiagnostics.length) program.diagnostics = allDiagnostics;
 
     // Commit chapter metadata directly to onlystory.media.v1 only after all
     // pinned inputs and derived outputs have succeeded.
@@ -769,6 +873,7 @@ export async function run({
       installationFiles,
       coverage: chapter.coverage,
       warnings: program.warnings,
+      ...(allDiagnostics.length ? { diagnostics: allDiagnostics } : {}),
     };
   } catch (error) {
     if (writtenKeys.length) {
@@ -824,6 +929,7 @@ if (typeof self !== 'undefined') {
         const result = await processBundle({
           payload: data.payload,
           targets: data.targets,
+          tolerant: data.tolerant === true,
           onWritten: (url) => emit({ type: 'written', jobId: data.jobId, url }),
         });
         emit({ type: 'task-complete', jobId: data.jobId, result });

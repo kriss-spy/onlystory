@@ -92,6 +92,32 @@ else {
           fs.createReadStream(entry.file).pipe(response);
           return;
         }
+        if (url.pathname.startsWith('/__onlystory/dynamic/')) {
+          const match =
+            /^\/__onlystory\/dynamic\/([a-f0-9]{48})\/([a-f0-9]{64})$/.exec(
+              url.pathname,
+            );
+          if (!match) return response.writeHead(404).end();
+          const supplied = Buffer.from(match[1], 'utf8');
+          if (
+            supplied.length !== originalsTokenBuf.length ||
+            !timingSafeEqual(supplied, originalsTokenBuf)
+          )
+            return response.writeHead(403).end();
+          const entry = downloader.getVerifiedDynamicFile(match[2]);
+          if (!entry || !fs.existsSync(entry.file))
+            return response.writeHead(404).end();
+          const stat = fs.statSync(entry.file);
+          if (!stat.isFile() || stat.size !== entry.bytes)
+            return response.writeHead(404).end();
+          response.setHeader('Content-Type', 'application/octet-stream');
+          response.setHeader('Content-Length', entry.bytes);
+          response.setHeader('Cache-Control', 'no-store');
+          response.setHeader('X-Content-Type-Options', 'nosniff');
+          if (request.method === 'HEAD') return response.end();
+          fs.createReadStream(entry.file).pipe(response);
+          return;
+        }
         if (url.pathname.startsWith('/private/'))
           return response.writeHead(404).end();
         let relative;
@@ -115,7 +141,7 @@ else {
         const codecWorker = /^worker-.*\.js$/.test(path.basename(file));
         response.setHeader(
           'Content-Security-Policy',
-          `default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'${codecWorker ? " 'unsafe-eval'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: blob:; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'`,
+          `default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'${codecWorker ? " 'unsafe-eval'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://storage.sekai.best; media-src 'self' blob:; connect-src 'self' https: blob:; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'`,
         );
         if (request.method === 'HEAD') return response.end();
         fs.createReadStream(file).pipe(response);
@@ -193,6 +219,36 @@ else {
           sha256: ensured.sha256,
           verified: true,
         };
+      });
+      ipcMain.handle('onlystory:fetch-allowlisted', (event, url, options) => {
+        trusted(event);
+        return downloader.fetchAllowlisted(url, options);
+      });
+      ipcMain.handle('onlystory:prepare-catalog-asset', async (event, spec) => {
+        trusted(event);
+        const ensured = await downloader.ensureCatalogAsset(spec);
+        if (!developmentUrl) {
+          return {
+            kind: 'url',
+            url: `${ORIGIN}/__onlystory/dynamic/${originalsToken}/${ensured.key}`,
+            bytes: ensured.bytes,
+            sha256: ensured.sha256,
+            crc: ensured.crc,
+            verified: true,
+          };
+        }
+        const body = await fs.promises.readFile(ensured.file);
+        return {
+          kind: 'bytes',
+          bytes: new Uint8Array(body),
+          sha256: ensured.sha256,
+          crc: ensured.crc,
+          verified: true,
+        };
+      });
+      ipcMain.handle('onlystory:read-catalog-asset', (event, spec) => {
+        trusted(event);
+        return downloader.readCatalogAsset(spec);
       });
       ipcMain.handle('onlystory:cancel', (event) => {
         trusted(event);

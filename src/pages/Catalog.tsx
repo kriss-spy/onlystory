@@ -48,7 +48,7 @@ export function CatalogPage() {
   const game = gameById(id);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const { data } = useStore();
+  const { data, userCatalog } = useStore();
   const titleLocale = game
     ? gamePreferences(data.preferences, game.id).catalogLocale
     : data.preferences.catalogLocale;
@@ -93,7 +93,7 @@ export function CatalogPage() {
   const events = useMemo(
     () =>
       groupStoryEvents(catalogSource(game?.id, { examples, previews, stress })),
-    [game?.id, examples, previews, stress],
+    [game?.id, examples, previews, stress, userCatalog.episodes],
   );
   const eventOrder = useMemo(
     () => new Map(events.map((event, index) => [event.id, index])),

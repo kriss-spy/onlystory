@@ -91,6 +91,7 @@ export interface BaProgram {
     expression?: string;
     behavior?: string;
   }[];
+  diagnostics?: { code: string; row?: number; detail: string }[];
 }
 export interface BaActor {
   name: string;

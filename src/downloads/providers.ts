@@ -2,8 +2,17 @@ import type { Episode } from '../model';
 import { baDownloadById } from './ba-catalog';
 
 export const BA_IMPORT_ID = 'ba-jp-11000';
+export const isDynamicPjsk = (episode: Episode) =>
+  episode.acquisition === 'pjsk-live-v1' ||
+  episode.dynamicSource?.kind === 'pjsk-live';
+export const isDynamicBa = (episode: Episode) =>
+  episode.acquisition === 'ba-live-v1' ||
+  episode.dynamicSource?.kind === 'ba-live' ||
+  episode.dynamicSource?.kind === 'ba-local';
 export const isBaImport = (episode: Episode) =>
-  episode.id === BA_IMPORT_ID || baDownloadById.has(episode.id);
+  episode.id === BA_IMPORT_ID ||
+  baDownloadById.has(episode.id) ||
+  isDynamicBa(episode);
 export const hasOnlineSource = (episode: Episode) =>
   isBaImport(episode) || !!episode.acquisition;
 
@@ -19,14 +28,31 @@ export type DesktopPreparedOriginal =
       url: string;
       bytes: number;
       sha256: string;
+      crc?: string;
       verified: true;
     }
   | {
       kind: 'bytes';
       bytes: Uint8Array<ArrayBuffer>;
       sha256: string;
+      crc?: string;
       verified: true;
     };
+
+export interface DesktopCatalogAssetSpec {
+  url: string;
+  bytes: number;
+  crc?: string | number;
+  sha256?: string;
+  filename?: string;
+  maxBytes?: number;
+}
+
+export interface DesktopAllowlistedFetchResult {
+  bytes: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  status: number;
+}
 
 declare global {
   interface Window {
@@ -34,6 +60,16 @@ declare global {
       platform: 'win32' | 'darwin' | 'linux';
       readOriginal: (id: number) => Promise<Uint8Array<ArrayBuffer>>;
       prepareOriginal?: (id: number) => Promise<DesktopPreparedOriginal>;
+      fetchAllowlisted?: (
+        url: string,
+        options?: { maxBytes?: number },
+      ) => Promise<DesktopAllowlistedFetchResult>;
+      prepareCatalogAsset?: (
+        spec: DesktopCatalogAssetSpec,
+      ) => Promise<DesktopPreparedOriginal>;
+      readCatalogAsset?: (
+        spec: DesktopCatalogAssetSpec,
+      ) => Promise<Uint8Array<ArrayBuffer>>;
       cancelDownloads: () => Promise<void>;
       convertMedia?: (
         id: string,

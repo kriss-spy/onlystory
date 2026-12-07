@@ -1,6 +1,6 @@
-import { episodes } from './content';
+import { allEpisodes } from './content';
 import { stressEpisodes } from './fixtures';
-import type { GameId } from './model';
+import type { Episode, GameId } from './model';
 import { eventUrl, type StoryEvent } from './catalog';
 
 export function catalogMode(params: URLSearchParams) {
@@ -16,11 +16,12 @@ export function catalogMode(params: URLSearchParams) {
 export function catalogSource(
   game: GameId | undefined,
   mode: ReturnType<typeof catalogMode>,
+  sourceEpisodes: readonly Episode[] = allEpisodes(),
 ) {
   if (!game) return [];
   if (mode.stress)
     return stressEpisodes(mode.stress).map((episode) => ({ ...episode, game }));
-  return episodes.filter(
+  return sourceEpisodes.filter(
     (episode) =>
       episode.game === game &&
       (mode.examples

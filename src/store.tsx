@@ -6,11 +6,25 @@ import {
   useMemo,
   useState,
   useRef,
+  useSyncExternalStore,
 } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { emptyData, mergeData, parseData, gamePreferences } from './model';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { isBaImport, hasOnlineSource } from './downloads/providers';
+import {
+  isBaImport,
+  isDynamicBa,
+  isDynamicPjsk,
+  hasOnlineSource,
+} from './downloads/providers';
+import {
+  getUserCatalogSnapshot,
+  hydrateUserCatalog,
+  removeUserCollection,
+  removeUserEpisodes,
+  subscribeUserCatalog,
+  type UserCatalogSnapshot,
+} from './downloads/user-catalog';
 import { loadEpisode } from './content';
 import {
   HISTORY_KEY,
@@ -89,6 +103,10 @@ interface Store {
   download: (episode: Episode, files?: File[]) => void;
   cancel: (id: string) => void;
   remove: (episode: Episode | Episode[]) => void;
+  removeDiscovered: (
+    target: { episodeIds: string[] } | { game: GameId; collectionId: string },
+  ) => Promise<void>;
+  userCatalog: UserCatalogSnapshot;
   importBackup: (file: File) => Promise<void>;
   exportBackup: () => void;
 }
@@ -121,6 +139,13 @@ const controllers = new Map<string, AbortController>();
 export function AppProvider({ children }: { children: ReactNode }) {
   const localLibrary = useLocalLibrary();
   const navigate = useNavigate();
+  const userCatalog = useSyncExternalStore(
+    subscribeUserCatalog,
+    getUserCatalogSnapshot,
+  );
+  useEffect(() => {
+    void hydrateUserCatalog();
+  }, []);
   const [data, setData] = useState<AppData>(load);
   const latestData = useRef(data);
   latestData.current = data;
@@ -343,11 +368,45 @@ export function AppProvider({ children }: { children: ReactNode }) {
           releaseLibrary = await acquireLibraryLock(controller.signal);
           const cache = await caches.open(CACHE_NAME);
           let directFiles: string[] | undefined;
-          if (isBaImport(episode)) {
+          if (isDynamicBa(episode)) {
+            const { importDynamicBaChapter } =
+              await import('./downloads/ba-live');
+            directFiles = await importDynamicBaChapter(
+              episode,
+              originals,
+              controller.signal,
+              (progress) =>
+                setTransfers((old) => ({
+                  ...old,
+                  [episode.id]: {
+                    episodeId: episode.id,
+                    status: 'downloading',
+                    ...progress,
+                  },
+                })),
+            );
+          } else if (isBaImport(episode)) {
             const { importBaChapter } = await import('./downloads/ba');
             directFiles = await importBaChapter(
               episode,
               originals,
+              controller.signal,
+              (progress) =>
+                setTransfers((old) => ({
+                  ...old,
+                  [episode.id]: {
+                    episodeId: episode.id,
+                    status: 'downloading',
+                    ...progress,
+                  },
+                })),
+            );
+          } else if (isDynamicPjsk(episode)) {
+            const { downloadDynamicPjskChapter } =
+              await import('./downloads/pjsk-live');
+            directFiles = await downloadDynamicPjskChapter(
+              episode,
+              cache,
               controller.signal,
               (progress) =>
                 setTransfers((old) => ({
@@ -471,6 +530,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               const response = await cache.match(path);
               const program = await response?.json();
               if (episode.content?.format === 'ba-text-v1') {
+                const dynamicBa = isDynamicBa(episode);
                 if (
                   program?.version !== 1 ||
                   program.id !== episode.id ||
@@ -478,7 +538,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   program.assets.files.some(
                     (f: { url?: unknown }) =>
                       typeof f.url !== 'string' ||
-                      !episode.assets.includes(f.url),
+                      (!dynamicBa && !episode.assets.includes(f.url)),
                   )
                 )
                   throw new Error(
@@ -730,6 +790,54 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [notify],
   );
+  const removeDiscovered = useCallback(
+    async (
+      target: { episodeIds: string[] } | { game: GameId; collectionId: string },
+    ) => {
+      const idsToRemove =
+        'episodeIds' in target
+          ? target.episodeIds
+          : getUserCatalogSnapshot()
+              .episodes.filter(
+                (ep) =>
+                  ep.game === target.game &&
+                  (ep.collectionId ?? ep.story) === target.collectionId,
+              )
+              .map((ep) => ep.id);
+      const removeSet = new Set(idsToRemove);
+      for (const id of idsToRemove) controllers.get(id)?.abort();
+      const keepUrls = new Set<string>();
+      for (const [id, inst] of Object.entries(
+        latestData.current.installations ?? {},
+      )) {
+        if (removeSet.has(id) || !latestData.current.installed[id]) continue;
+        for (const url of inst.files) keepUrls.add(url);
+      }
+      const result =
+        'episodeIds' in target
+          ? await removeUserEpisodes(target.episodeIds, { keepUrls })
+          : await removeUserCollection(target.game, target.collectionId, {
+              keepUrls,
+            });
+      if (result.removedIds.length) {
+        setData((old) => {
+          const installed = { ...old.installed };
+          const installations = { ...old.installations };
+          for (const id of result.removedIds) {
+            delete installed[id];
+            delete installations[id];
+          }
+          return { ...old, installed, installations };
+        });
+        notify(
+          result.removedIds.length === 1
+            ? 'Discovered story removed. Progress and bookmarks are kept.'
+            : `${result.removedIds.length} discovered stories removed. Progress and bookmarks are kept.`,
+        );
+      }
+    },
+    [notify],
+  );
   const importBackup = useCallback(
     async (file: File) => {
       if (file.size > 10_000_000)
@@ -766,6 +874,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       download,
       cancel,
       remove,
+      removeDiscovered,
+      userCatalog,
       importBackup,
       exportBackup,
     }),
@@ -780,6 +890,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       download,
       cancel,
       remove,
+      removeDiscovered,
+      userCatalog,
       importBackup,
       exportBackup,
     ],

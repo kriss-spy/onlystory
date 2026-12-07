@@ -2,16 +2,20 @@ import { useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { Download, Upload } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
-import { games, episodes } from '../content';
+import { games, allEpisodes } from '../content';
 import { gamePreferences } from '../model';
 import { useStore } from '../store';
 import type { GameId, Preferences } from '../model';
 import { AppInstallation } from './AppInstallation';
+import { DynamicLibrarySettings } from './DynamicLibrarySettings';
 import { catalogTitleLocales, originalTitleLocales } from '../localized-titles';
 
 export function Settings({ onNavigate }: { onNavigate?: () => void }) {
   const { t, locale } = useI18n();
-  const { data, preferences, importBackup, exportBackup, notify } = useStore();
+  const { data, userCatalog, preferences, importBackup, exportBackup, notify } =
+    useStore();
+  void userCatalog;
+  const episodes = allEpisodes();
   const location = useLocation();
   const routeGame = location.pathname.split('/')[2];
   const [view, setView] = useState('reading');
@@ -484,6 +488,9 @@ export function Settings({ onNavigate }: { onNavigate?: () => void }) {
               {t('Manage episode downloads')}
             </Link>
           </section>
+        ) : null}
+        {view === 'library' ? (
+          <DynamicLibrarySettings onNavigate={onNavigate} />
         ) : null}
         {view === 'library' ? (
           <section>

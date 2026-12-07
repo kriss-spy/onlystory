@@ -17,20 +17,27 @@ import {
   isDotEmotion,
 } from '../src/playback/ba/emotion-composition.ts';
 
-export function compileBaScenes(source, chapter, assets) {
+export function compileBaScenes(source, chapter, assets, options = {}) {
+  const tolerant = options?.tolerant === true;
+  const diagnostics = [];
+  const recordDiagnostic = (code, row, detail) => {
+    diagnostics.push(
+      row === undefined ? { code, detail } : { code, row, detail },
+    );
+  };
   source = applyBaSourceCorrections(source);
-  if (assets.version !== 1 || assets.region !== 'JP')
+  if (assets.version !== 1 || (assets.region !== 'JP' && !tolerant))
     throw new Error('Invalid JP asset manifest.');
-  const characters = assets.characters;
+  const characters = assets.characters ?? {};
   const warnings = [];
-  validateBaSourceGaps(source, assets.sourceGaps);
+  if (!tolerant) validateBaSourceGaps(source, assets.sourceGaps);
   for (const [index, row] of source.content.entries()) {
     for (const gap of assets.sourceGaps ?? [])
       if (gap.row === index) warnings.push({ ...gap, type: 'source-gap' });
     for (const [key, collection] of [
-      ['BGName', assets.backgrounds],
-      ['Sound', assets.sounds],
-      ['VoiceJp', assets.voices],
+      ['BGName', assets.backgrounds ?? {}],
+      ['Sound', assets.sounds ?? {}],
+      ['VoiceJp', assets.voices ?? {}],
     ]) {
       if (
         row[key] &&
@@ -42,14 +49,41 @@ export function compileBaScenes(source, chapter, assets) {
           key,
           row[key],
         )
-      )
-        throw new Error(`Missing BA ${key} at row ${index}: ${row[key]}`);
+      ) {
+        if (tolerant) {
+          recordDiagnostic(
+            `missing-${key.toLowerCase()}`,
+            index,
+            `Missing BA ${key}: ${row[key]}`,
+          );
+        } else {
+          throw new Error(`Missing BA ${key} at row ${index}: ${row[key]}`);
+        }
+      }
     }
-    if (row.BGMId && row.BGMId !== 999 && !assets.music[row.BGMId])
-      throw new Error(`Missing BA music at ${index}`);
-    if (row.Transition && !assets.transitions[row.Transition])
-      throw new Error(`Missing BA transition at ${index}`);
-    if (row.Transition) {
+    if (row.BGMId && row.BGMId !== 999 && !assets.music?.[row.BGMId]) {
+      if (tolerant) {
+        recordDiagnostic(
+          'missing-bgm',
+          index,
+          `Missing BA music: ${row.BGMId}`,
+        );
+      } else {
+        throw new Error(`Missing BA music at ${index}`);
+      }
+    }
+    if (row.Transition && !assets.transitions?.[row.Transition]) {
+      if (tolerant) {
+        recordDiagnostic(
+          'missing-transition',
+          index,
+          `Missing BA transition: ${row.Transition}`,
+        );
+      } else {
+        throw new Error(`Missing BA transition at ${index}`);
+      }
+    }
+    if (row.Transition && assets.transitions?.[row.Transition]) {
       const transition = assets.transitions[row.Transition];
       for (const key of ['TransitionIn', 'TransitionOut'])
         if (
@@ -60,15 +94,33 @@ export function compileBaScenes(source, chapter, assets) {
               transition[key + 'Resource'] ?? '',
             )
           )
-        )
-          throw new Error(
-            `Unsupported BA ${key} at ${index}: ${transition[key]}`,
-          );
+        ) {
+          if (tolerant) {
+            recordDiagnostic(
+              'unsupported-transition',
+              index,
+              `Unsupported BA ${key}: ${transition[key]}`,
+            );
+          } else {
+            throw new Error(
+              `Unsupported BA ${key} at ${index}: ${transition[key]}`,
+            );
+          }
+        }
     }
-    if (row.PopupFileName && !assets.popups?.[row.PopupFileName])
-      throw new Error(
-        `Missing BA popup image at ${index}: ${row.PopupFileName}`,
-      );
+    if (row.PopupFileName && !assets.popups?.[row.PopupFileName]) {
+      if (tolerant) {
+        recordDiagnostic(
+          'missing-popup',
+          index,
+          `Missing BA popup image: ${row.PopupFileName}`,
+        );
+      } else {
+        throw new Error(
+          `Missing BA popup image at ${index}: ${row.PopupFileName}`,
+        );
+      }
+    }
     if (
       row.BGEffect &&
       !(row.BGEffect in backgroundEffects) &&
@@ -79,10 +131,19 @@ export function compileBaScenes(source, chapter, assets) {
         'BGEffect',
         row.BGEffect,
       )
-    )
-      throw new Error(
-        `Unsupported BA background effect at ${index}: ${row.BGEffect}`,
-      );
+    ) {
+      if (tolerant) {
+        recordDiagnostic(
+          'unsupported-bg-effect',
+          index,
+          `Unsupported BA background effect: ${row.BGEffect}`,
+        );
+      } else {
+        throw new Error(
+          `Unsupported BA background effect at ${index}: ${row.BGEffect}`,
+        );
+      }
+    }
     if (row.BGEffect === 3134544579)
       for (const name of [
         'FX_TEX_Smoke_17',
@@ -91,28 +152,72 @@ export function compileBaScenes(source, chapter, assets) {
         'BA_UnderFire_Fire3',
         'BA_UnderFire_HardRain',
       ])
-        if (!assets.effects[name])
-          throw new Error(`Missing UnderFire texture at ${index}: ${name}`);
-    if (row.BGEffect === 3134544579 && !assets.sounds.UI_FX_BG_UnderFire)
-      throw new Error(`Missing UnderFire sound at ${index}`);
+        if (!assets.effects?.[name]) {
+          if (tolerant) {
+            recordDiagnostic(
+              'missing-effect-texture',
+              index,
+              `Missing UnderFire texture: ${name}`,
+            );
+          } else {
+            throw new Error(`Missing UnderFire texture at ${index}: ${name}`);
+          }
+        }
+    if (row.BGEffect === 3134544579 && !assets.sounds?.UI_FX_BG_UnderFire) {
+      if (tolerant) {
+        recordDiagnostic(
+          'missing-effect-sound',
+          index,
+          'Missing UnderFire sound: UI_FX_BG_UnderFire',
+        );
+      } else {
+        throw new Error(`Missing UnderFire sound at ${index}`);
+      }
+    }
     const video = /(?:^|\n)#(?:video|videons2);([^\n;]+)/i.exec(
       row.ScriptKr,
     )?.[1];
-    if (video && !assets.videos?.[video])
-      throw new Error(`Missing BA video at ${index}: ${video}`);
+    if (video && !assets.videos?.[video]) {
+      if (tolerant) {
+        recordDiagnostic('missing-video', index, `Missing BA video: ${video}`);
+      } else {
+        throw new Error(`Missing BA video at ${index}: ${video}`);
+      }
+    }
     const cutscene = /(?:^|\n)#timelineNS;([^\n;]+)/i.exec(row.ScriptKr)?.[1];
     if (cutscene) {
       const declared = assets.cutscenes?.[cutscene];
-      if (!declared || declared.supported !== false || !declared.reason?.trim())
-        throw new Error(
-          `Missing BA cutscene capability declaration at ${index}: ${cutscene}`,
-        );
-      warnings.push({
-        type: 'unsupported-cutscene',
-        row: index,
-        path: cutscene,
-        reason: declared.reason,
-      });
+      if (
+        !declared ||
+        declared.supported !== false ||
+        !declared.reason?.trim()
+      ) {
+        if (tolerant) {
+          recordDiagnostic(
+            'unsupported-cutscene',
+            index,
+            `Undeclared BA 3D cutscene: ${cutscene}`,
+          );
+          warnings.push({
+            type: 'unsupported-cutscene',
+            row: index,
+            path: cutscene,
+            reason:
+              'Native 3D cutscene is unavailable in dynamic best-effort playback.',
+          });
+        } else {
+          throw new Error(
+            `Missing BA cutscene capability declaration at ${index}: ${cutscene}`,
+          );
+        }
+      } else {
+        warnings.push({
+          type: 'unsupported-cutscene',
+          row: index,
+          path: cutscene,
+          reason: declared.reason,
+        });
+      }
     }
     for (const line of row.ScriptKr.split('\n').map(canonicalBaScriptLine)) {
       if (/^[1-5];/.test(line)) {
@@ -126,15 +231,33 @@ export function compileBaScenes(source, chapter, assets) {
             'Character',
             actor,
           )
-        )
-          throw new Error(`Missing BA character at ${index}`);
+        ) {
+          if (tolerant) {
+            recordDiagnostic(
+              'missing-character',
+              index,
+              `Missing BA character asset: ${actor}`,
+            );
+          } else {
+            throw new Error(`Missing BA character at ${index}`);
+          }
+        }
       }
       const [command, action, value] = line.trim().split(';');
       if (
         command === '#fx' &&
         !['Shot_Center', 'AronaTouch', 'PlanaTouch'].includes(action)
-      )
-        throw new Error(`Unsupported BA scene effect at ${index}: ${action}`);
+      ) {
+        if (tolerant) {
+          recordDiagnostic(
+            'unsupported-scene-effect',
+            index,
+            `Unsupported BA scene effect: ${action}`,
+          );
+        } else {
+          throw new Error(`Unsupported BA scene effect at ${index}: ${action}`);
+        }
+      }
       const effectKeys =
         command === '#fx' && action === 'Shot_Center'
           ? ['FX_TEX_Hit_01']
@@ -150,10 +273,19 @@ export function compileBaScenes(source, chapter, assets) {
                 ]
               : [];
       for (const key of effectKeys)
-        if (!assets.effects?.[key])
-          throw new Error(
-            `Missing BA native effect texture at ${index}: ${key}`,
-          );
+        if (!assets.effects?.[key]) {
+          if (tolerant) {
+            recordDiagnostic(
+              'missing-effect-texture',
+              index,
+              `Missing BA effect texture: ${key}`,
+            );
+          } else {
+            throw new Error(
+              `Missing BA native effect texture at ${index}: ${key}`,
+            );
+          }
+        }
       if (
         /^[1-5]$/.test(command) &&
         characters[action]?.expressionNames &&
@@ -162,18 +294,24 @@ export function compileBaScenes(source, chapter, assets) {
         const asset = characters[action];
         const resolution = resolveBaExpression(value, asset.expressionNames);
         if (resolution.mode === 'hold') {
-          if (
-            !expressionGaps.some(
-              (gap) =>
-                gap.group === source.GroupId &&
-                gap.row === index &&
-                gap.model === asset.model &&
-                gap.face === value,
-            )
-          )
+          const isDeclaredGap = expressionGaps.some(
+            (gap) =>
+              gap.group === source.GroupId &&
+              gap.row === index &&
+              gap.model === asset.model &&
+              gap.face === value,
+          );
+          if (!isDeclaredGap && !tolerant)
             throw new Error(
               `Unsupported BA expression at ${index}: ${action} ${value}`,
             );
+          if (!isDeclaredGap && tolerant) {
+            recordDiagnostic(
+              'unknown-expression',
+              index,
+              `Unknown BA expression for ${action}: ${value} (keeping previous expression)`,
+            );
+          }
           warnings.push({
             row: index,
             character: action,
@@ -189,15 +327,21 @@ export function compileBaScenes(source, chapter, assets) {
         if (action === 'em' && !isDotEmotion(value)) {
           const sprite = emotionNames[value];
           if (!sprite) {
-            if (
-              !emotionGaps.some(
-                (gap) =>
-                  gap.group === source.GroupId &&
-                  gap.row === index &&
-                  gap.value === value,
-              )
-            )
+            const isDeclaredGap = emotionGaps.some(
+              (gap) =>
+                gap.group === source.GroupId &&
+                gap.row === index &&
+                gap.value === value,
+            );
+            if (!isDeclaredGap && !tolerant)
               throw new Error(`Unsupported BA emotion at ${index}: ${value}`);
+            if (!isDeclaredGap && tolerant) {
+              recordDiagnostic(
+                'unknown-emotion',
+                index,
+                `Unknown BA emotion: ${value} (omitted)`,
+              );
+            }
             warnings.push({
               row: index,
               character: action,
@@ -208,27 +352,42 @@ export function compileBaScenes(source, chapter, assets) {
             });
           } else
             for (const piece of emotionComposition(sprite).pieces)
-              if (!assets.emotions?.[piece.sprite])
-                throw new Error(
-                  `Missing BA emotion at ${index}: ${piece.sprite}`,
-                );
+              if (!assets.emotions?.[piece.sprite]) {
+                if (tolerant) {
+                  recordDiagnostic(
+                    'missing-emotion-sprite',
+                    index,
+                    `Missing BA emotion sprite: ${piece.sprite}`,
+                  );
+                } else {
+                  throw new Error(
+                    `Missing BA emotion at ${index}: ${piece.sprite}`,
+                  );
+                }
+              }
         }
         if (
           action === 'fx' &&
           !['{shot}', 'nkultra', 'nkultrabreak'].includes(value)
         ) {
-          if (
-            !matchingBaSourceGap(
-              assets.sourceGaps,
-              source.GroupId,
-              index,
-              'ActorEffect',
-              value,
-            )
-          )
+          const isDeclaredGap = matchingBaSourceGap(
+            assets.sourceGaps,
+            source.GroupId,
+            index,
+            'ActorEffect',
+            value,
+          );
+          if (!isDeclaredGap && !tolerant)
             throw new Error(
               `Unsupported BA actor effect at ${index}: ${value}`,
             );
+          if (!isDeclaredGap && tolerant) {
+            recordDiagnostic(
+              'unsupported-actor-effect',
+              index,
+              `Unsupported BA actor effect: ${value} (omitted)`,
+            );
+          }
           warnings.push({
             row: index,
             character: action,
@@ -241,7 +400,7 @@ export function compileBaScenes(source, chapter, assets) {
       }
     }
   }
-  const steps = compileBaSceneSteps(source, chapter);
+  const steps = compileBaSceneSteps(source, chapter, { tolerant });
   return {
     version: 1,
     id: chapter.id,
@@ -252,10 +411,12 @@ export function compileBaScenes(source, chapter, assets) {
       ? { sourceCorrections: baSourceCorrections(source.GroupId) }
       : {}),
     ...(warnings.length ? { warnings } : {}),
+    ...(diagnostics.length ? { diagnostics } : {}),
   };
 }
 
-export function compileBaSceneSteps(source, chapter) {
+export function compileBaSceneSteps(source, chapter, options = {}) {
+  const tolerant = options?.tolerant === true;
   source = applyBaSourceCorrections(source);
   let previous = -1;
   const steps = chapter.nodes.map((node) => {
@@ -296,8 +457,9 @@ export function compileBaSceneSteps(source, chapter) {
     .flatMap((step) => [...step.rows, ...(step.afterRows ?? [])])
     .map((row) => row.row);
   if (
-    accounted.length !== source.content.length ||
-    new Set(accounted).size !== accounted.length
+    !tolerant &&
+    (accounted.length !== source.content.length ||
+      new Set(accounted).size !== accounted.length)
   )
     throw new Error('BA scene/source alignment failed.');
   return steps;

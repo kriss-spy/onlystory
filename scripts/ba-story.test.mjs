@@ -231,3 +231,54 @@ test('rejects missing translations, unknown flow, unknown speakers and orphan gr
     assert.throws(() => compileStory(data, names), message);
   }
 });
+
+test('compileStory tolerant mode collects structured diagnostics and preserves dialogue/choices', () => {
+  const input = {
+    GroupId: 990100,
+    content: [
+      {
+        GroupId: 990100,
+        SelectionGroup: 0,
+        ScriptKr: '#futureCmd;42\n#goto;10\n1;UnknownHero;01;Hi',
+        TextJp: 'こんにちは、先生！',
+      },
+      {
+        GroupId: 990100,
+        SelectionGroup: 0,
+        ScriptKr: '[s1] Choice A\n[s2] Choice B',
+        TextJp: '[s1] 選択肢A\n[s2] 選択肢B',
+      },
+      {
+        GroupId: 990100,
+        SelectionGroup: 1,
+        ScriptKr: '',
+        TextJp: 'Aの返答です。',
+      },
+      // SelectionGroup 2 intentionally omitted to test missing-response-branch degradation
+      {
+        GroupId: 990100,
+        SelectionGroup: 0,
+        ScriptKr: '',
+        TextJp: '合流しました。',
+      },
+    ],
+  };
+  const emptyNames = { DataList: [] };
+  assert.throws(() => compileStory(input, emptyNames));
+
+  const chapter = compileStory(input, emptyNames, { tolerant: true });
+  assert.equal(chapter.nodes[0].speaker, 'UnknownHero');
+  assert.equal(chapter.nodes[0].text.ja, 'こんにちは、先生！');
+  assert.equal(chapter.nodes[1].kind, 'choice');
+  assert.equal(chapter.nodes[1].choices.length, 2);
+  // Missing branch s2 degrades gracefully by jumping to the join node
+  assert.equal(chapter.nodes[1].choices[1].next, '990100:3');
+  assert.ok(
+    Array.isArray(chapter.diagnostics) && chapter.diagnostics.length >= 4,
+  );
+  const codes = new Set(chapter.diagnostics.map((d) => d.code));
+  assert.ok(codes.has('unsupported-command'));
+  assert.ok(codes.has('unsupported-control-flow'));
+  assert.ok(codes.has('unresolved-speaker'));
+  assert.ok(codes.has('missing-response-branch'));
+});

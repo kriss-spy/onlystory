@@ -27,7 +27,20 @@ export async function estimateDownloads(
   let originals = false;
   for (const episode of episodes) {
     signal.throwIfAborted();
-    if (isBaImport(episode)) {
+    const dynamicBa =
+      episode.acquisition === 'ba-live-v1' ||
+      episode.dynamicSource?.kind === 'ba-live' ||
+      episode.dynamicSource?.kind === 'ba-local';
+    const dynamicPjsk =
+      episode.acquisition === 'pjsk-live-v1' ||
+      episode.dynamicSource?.kind === 'pjsk-live';
+    if (dynamicBa || dynamicPjsk) {
+      if (dynamicBa) originals = true;
+      unique.set(`dynamic:${episode.id}`, {
+        bytes: undefined,
+        reused: false,
+      });
+    } else if (isBaImport(episode)) {
       originals = true;
       const { loadBaRecipe } = await import('./ba-catalog');
       const { requiredBaInputs } = await import('./ba/output-cache.mjs');

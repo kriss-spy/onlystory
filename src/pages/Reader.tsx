@@ -88,6 +88,8 @@ type FastForwardControl = {
 };
 export function ReaderRoute() {
   const { t } = useI18n();
+  const { userCatalog } = useStore();
+  void userCatalog;
   const [skipping, setSkipping] = useState(false);
   const { game, episode: id } = useParams();
   const episode = episodeById(id);
@@ -1933,6 +1935,40 @@ function Reader({
                 {t('Download original script data')}
               </a>
             ) : null}
+            {(() => {
+              const payloadDiags = (
+                episode.renderer?.payload as {
+                  diagnostics?: {
+                    code: string;
+                    row?: number;
+                    detail: string;
+                  }[];
+                } | null
+              )?.diagnostics;
+              const diagnostics = payloadDiags?.length
+                ? payloadDiags
+                : episode.dynamicSource?.diagnostics;
+              if (!diagnostics?.length) return null;
+              return (
+                <details className="reader-diagnostics">
+                  <summary>
+                    {t('Best-effort compatibility notes ({count})', {
+                      count: diagnostics.length,
+                    })}
+                  </summary>
+                  <ul>
+                    {diagnostics.slice(0, 50).map((item, idx) => (
+                      <li key={`${item.code}-${item.row ?? idx}`}>
+                        <code>{item.code}</code>
+                        {item.row !== undefined
+                          ? ` (row ${item.row})`
+                          : ''}: {item.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              );
+            })()}
           </div>
         ) : null}
       </Panel>

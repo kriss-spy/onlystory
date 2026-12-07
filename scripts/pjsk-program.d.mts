@@ -1,5 +1,5 @@
 import type { Program } from '../src/playback/pjsk/types';
-import type { StoryNode } from '../src/model';
+import type { CompilerDiagnostic, StoryNode } from '../src/model';
 export function compilePjskDownloadText(
   program: ReturnType<typeof compilePjskEpisode>,
   programUrl?: string,
@@ -10,6 +10,15 @@ export function compilePjskDownloadText(
   assets: string[];
 };
 
+export function collectPjskCostumes(source: unknown): Map<
+  string,
+  {
+    motions: Set<string>;
+    expressions: Set<string>;
+    characterIds: Set<number>;
+  }
+>;
+
 export function compilePjskEpisode(
   pkg: {
     entry: { id: string; title: string; region: string; scenarioId: string };
@@ -17,6 +26,8 @@ export function compilePjskEpisode(
     report: { sourceIdentity: { sourceSha256: string } };
   },
   media: Program['media'],
+  options?: { tolerant?: boolean },
 ): Omit<Program, 'steps'> & {
   steps: (Program['steps'][number] & { voices: { VoiceId: string }[] })[];
+  diagnostics?: CompilerDiagnostic[];
 };

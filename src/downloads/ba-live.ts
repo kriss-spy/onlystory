@@ -1,0 +1,1564 @@
+import type { CompilerDiagnostic, Episode } from '../model';
+import { builtInEpisodeIds } from '../content';
+import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
+import { decodeRow, decryptDatabase, loadSqlJs } from './ba/database.mjs';
+import { getBaWorkerPool } from './ba/worker-pool';
+import { convertBaMedia, type MediaConversion } from './ba/convert';
+import { withMediaLock } from '../media-lock';
+import {
+  getActiveBaEndpoint,
+  getActiveBaSchema,
+  isAllowlistedBaUrl,
+  type BaEndpointConfig,
+  type BaRegion,
+  type BaSchema,
+} from './ba-config';
+import {
+  getDynamicRecipe,
+  getUserCatalogSnapshot,
+  setGameSyncState,
+  updateEpisodeDiagnostics,
+  upsertUserCatalog,
+  type BaLiveRecipe,
+} from './user-catalog';
+import type {
+  DesktopAllowlistedFetchResult,
+  DesktopCatalogAssetSpec,
+  DesktopPreparedOriginal,
+} from './providers';
+import type { ImportProgress } from './ba';
+
+export interface BaCatalogVersionCheck {
+  upToDate: boolean;
+  currentVersion: string | null;
+  latestVersion: string;
+  resourceBaseUrl: string;
+  tableCatalogUrl: string;
+  mediaCatalogUrl: string;
+  bundleCatalogUrl: string;
+}
+
+export interface BaCatalogEntry {
+  path: string;
+  name: string;
+  url: string;
+  bytes: number;
+  crc: string;
+  assetType: 'table' | 'media' | 'bundle';
+  memberPaths?: string[];
+}
+
+export interface BaAssetPlanInput {
+  id: number;
+  filename: string;
+  path: string;
+  url: string;
+  bytes: number;
+  crc: string;
+  role: 'background' | 'bgm' | 'sound' | 'voice' | 'character-bundle';
+}
+
+export interface BaAssetPlan {
+  inputs: BaAssetPlanInput[];
+  outputs: {
+    kind: 'copy' | 'text' | 'texture';
+    url: string;
+    input: number;
+    member?: string;
+    name?: string;
+    mime?: string;
+  }[];
+  assets: {
+    version: 1;
+    region: 'JP' | 'GL';
+    gameVersion: string;
+    backgrounds: Record<
+      string,
+      { renderer: 'image'; name: string; url: string }
+    >;
+    characters: Record<string, unknown>;
+    music: Record<
+      string,
+      { url: string; gain: number; loopStart: number; loopEnd: number }
+    >;
+    sounds: Record<string, string>;
+    voices: Record<string, string>;
+    emotions: Record<string, string>;
+    effects: Record<string, string>;
+    transitions: Record<string, Record<string, unknown>>;
+    files: { url: string; bytes: number; sha256: string }[];
+  };
+  missing: { kind: string; reference: string }[];
+}
+
+function joinCatalogUrl(base: string, relative: string): string {
+  if (/^https:\/\//i.test(relative)) return relative;
+  const normalizedBase = base.replace(/\/+$/, '');
+  const normalizedRel = relative.replace(/^\/+/, '');
+  return `${normalizedBase}/${normalizedRel}`;
+}
+
+export function extractBaServerInfo(
+  serverInfo: unknown,
+  endpoint: BaEndpointConfig,
+): { resourceBaseUrl: string; version: string } {
+  const obj = serverInfo as Record<string, any> | null;
+  let resourceBaseUrl = endpoint.resourceBaseUrl ?? '';
+  let version = '';
+
+  // Official Yostar JP ConnectionGroups layout
+  const groups = obj?.ConnectionGroups;
+  if (Array.isArray(groups) && groups.length) {
+    const first = groups[0];
+    const overrides = first?.OverrideConnectionGroups;
+    if (Array.isArray(overrides) && overrides.length) {
+      const latest = overrides[overrides.length - 1];
+      if (typeof latest?.AddressablesCatalogUrlRoot === 'string') {
+        resourceBaseUrl = latest.AddressablesCatalogUrlRoot;
+      }
+      if (typeof latest?.Name === 'string' && latest.Name) {
+        version = latest.Name;
+      }
+    }
+    if (
+      !resourceBaseUrl &&
+      typeof first?.AddressablesCatalogUrlRoot === 'string'
+    ) {
+      resourceBaseUrl = first.AddressablesCatalogUrlRoot;
+    }
+  }
+
+  // Flat or GL server info formats
+  if (!resourceBaseUrl && typeof obj?.AddressablesCatalogUrlRoot === 'string') {
+    resourceBaseUrl = obj.AddressablesCatalogUrlRoot;
+  }
+  if (!resourceBaseUrl && typeof obj?.resourceBaseUrl === 'string') {
+    resourceBaseUrl = obj.resourceBaseUrl;
+  }
+  if (!version) {
+    const candidate =
+      obj?.version ??
+      obj?.resourceVersion ??
+      obj?.gameVersion ??
+      obj?.PatchVersion ??
+      obj?.patchVersion;
+    if (typeof candidate === 'string' && candidate.trim()) {
+      version = candidate.trim();
+    }
+  }
+  if (!resourceBaseUrl) {
+    throw new Error(
+      'Could not resolve Blue Archive resource base URL from server info.',
+    );
+  }
+  if (!isAllowlistedBaUrl(resourceBaseUrl)) {
+    throw new Error(
+      `Resolved Blue Archive resource URL is not allowlisted: ${resourceBaseUrl}`,
+    );
+  }
+  if (!version) {
+    // Derive stable version tag from the resource root path segment (e.g. r96_...)
+    const segments = new URL(resourceBaseUrl).pathname
+      .split('/')
+      .filter(Boolean);
+    version = segments.at(-1) || resourceBaseUrl;
+  }
+  return { resourceBaseUrl: resourceBaseUrl.replace(/\/+$/, ''), version };
+}
+
+async function fetchAllowlistedJson(
+  url: string,
+  fetchImpl?: typeof fetch,
+  desktopFetch?: (
+    url: string,
+    options?: { maxBytes?: number },
+  ) => Promise<DesktopAllowlistedFetchResult>,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  if (!isAllowlistedBaUrl(url)) {
+    throw new Error(`Blue Archive URL is not allowlisted: ${url}`);
+  }
+  const desktop =
+    desktopFetch ??
+    (typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.fetchAllowlisted
+      : undefined);
+  if (!fetchImpl && desktop) {
+    const result = await desktop(url, { maxBytes: 32 * 1024 * 1024 });
+    return JSON.parse(new TextDecoder().decode(result.bytes));
+  }
+  if (!fetchImpl && typeof window !== 'undefined' && !window.onlystoryDesktop) {
+    throw new Error(
+      'Live Blue Archive sync requires the desktop app. On the web, use Local Folder Import below.',
+    );
+  }
+  const fn = fetchImpl ?? globalThis.fetch;
+  const response = await fn(url, { credentials: 'omit', signal });
+  if (!response.ok)
+    throw new Error(`Blue Archive catalog request failed (${response.status})`);
+  return response.json();
+}
+
+export interface BaVersionCheckOptions {
+  region?: BaRegion;
+  fetchImpl?: typeof fetch;
+  desktopFetch?: (
+    url: string,
+    options?: { maxBytes?: number },
+  ) => Promise<DesktopAllowlistedFetchResult>;
+  signal?: AbortSignal;
+}
+
+/**
+ * Fast version check against BA server info. Compares latest catalog version
+ * against persisted syncState.ba.version so callers (including Issue #28 startup
+ * sync) can skip re-downloading ExcelDB.db when unchanged.
+ */
+export async function checkBaCatalogVersion(
+  options: BaVersionCheckOptions = {},
+): Promise<BaCatalogVersionCheck> {
+  const region = options.region ?? 'jp';
+  const { config: endpoint } = getActiveBaEndpoint(region);
+  const serverInfo = await fetchAllowlistedJson(
+    endpoint.serverInfoUrl,
+    options.fetchImpl,
+    options.desktopFetch,
+    options.signal,
+  );
+  const { resourceBaseUrl, version: latestVersion } = extractBaServerInfo(
+    serverInfo,
+    endpoint,
+  );
+  const currentVersion = getUserCatalogSnapshot().syncState.ba?.version ?? null;
+  return {
+    upToDate: currentVersion === latestVersion,
+    currentVersion,
+    latestVersion,
+    resourceBaseUrl,
+    tableCatalogUrl: joinCatalogUrl(resourceBaseUrl, endpoint.tableCatalogPath),
+    mediaCatalogUrl: joinCatalogUrl(resourceBaseUrl, endpoint.mediaCatalogPath),
+    bundleCatalogUrl: joinCatalogUrl(
+      resourceBaseUrl,
+      endpoint.bundleCatalogPath,
+    ),
+  };
+}
+
+export function parseBaTableCatalog(
+  input: unknown,
+  resourceBaseUrl: string,
+): BaCatalogEntry[] {
+  const obj = input as Record<string, any> | null;
+  const entries: BaCatalogEntry[] = [];
+  if (obj?.Table && typeof obj.Table === 'object') {
+    for (const [key, value] of Object.entries(
+      obj.Table as Record<string, any>,
+    )) {
+      const name = String(value?.Name ?? key);
+      const bytes = Number(value?.Size ?? value?.size ?? 0);
+      const crc = String(value?.Crc ?? value?.crc ?? '');
+      if (!name || !bytes || !crc) continue;
+      const relPath = name.startsWith('TableBundles/')
+        ? name
+        : `TableBundles/${name}`;
+      entries.push({
+        path: `Table/${name}`,
+        name,
+        url: joinCatalogUrl(resourceBaseUrl, relPath),
+        bytes,
+        crc,
+        assetType: 'table',
+      });
+    }
+  } else if (Array.isArray(obj?.assets)) {
+    for (const item of obj.assets) {
+      if (
+        item.asset_type !== 'table' &&
+        !String(item.path ?? '').startsWith('Table/')
+      )
+        continue;
+      entries.push({
+        path: String(item.path),
+        name: String(item.path).split('/').at(-1) || '',
+        url: String(item.url),
+        bytes: Number(item.size ?? item.bytes ?? 0),
+        crc: String(item.checksum?.value ?? item.crc ?? ''),
+        assetType: 'table',
+      });
+    }
+  }
+  return entries;
+}
+
+export function parseBaMediaCatalog(
+  input: unknown,
+  resourceBaseUrl: string,
+): BaCatalogEntry[] {
+  const obj = input as Record<string, any> | null;
+  const entries: BaCatalogEntry[] = [];
+  if (obj?.Table && typeof obj.Table === 'object') {
+    for (const [key, value] of Object.entries(
+      obj.Table as Record<string, any>,
+    )) {
+      const rawPath = String(value?.Path ?? key).replace(/\\/g, '/');
+      const fileName = String(
+        value?.FileName ?? rawPath.split('/').at(-1) ?? key,
+      );
+      const bytes = Number(value?.Bytes ?? value?.Size ?? value?.bytes ?? 0);
+      const crc = String(value?.Crc ?? value?.crc ?? '');
+      if (!rawPath || !bytes || !crc) continue;
+      const urlPath = rawPath.startsWith('MediaResources/')
+        ? rawPath
+        : `MediaResources/${rawPath.replace(/^Media\//, '')}`;
+      entries.push({
+        path: rawPath.startsWith('Media/') ? rawPath : `Media/${rawPath}`,
+        name: fileName,
+        url: joinCatalogUrl(resourceBaseUrl, urlPath),
+        bytes,
+        crc,
+        assetType: 'media',
+      });
+    }
+  } else if (Array.isArray(obj?.assets)) {
+    for (const item of obj.assets) {
+      if (
+        item.asset_type !== 'media' &&
+        !String(item.path ?? '').startsWith('Media/')
+      )
+        continue;
+      entries.push({
+        path: String(item.path),
+        name: String(item.path).split('/').at(-1) || '',
+        url: String(item.url),
+        bytes: Number(item.size ?? item.bytes ?? 0),
+        crc: String(item.checksum?.value ?? item.crc ?? ''),
+        assetType: 'media',
+      });
+    }
+  }
+  return entries;
+}
+
+export function parseBaBundleCatalog(
+  input: unknown,
+  resourceBaseUrl: string,
+): BaCatalogEntry[] {
+  const obj = input as Record<string, any> | null;
+  const entries: BaCatalogEntry[] = [];
+  const list = Array.isArray(obj?.BundleFiles)
+    ? obj.BundleFiles
+    : Array.isArray(obj?.assets)
+      ? obj.assets
+      : [];
+  for (const item of list) {
+    const name = String(
+      item?.Name ??
+        item?.name ??
+        String(item?.path ?? '')
+          .split('/')
+          .at(-1) ??
+        '',
+    );
+    const bytes = Number(item?.Size ?? item?.size ?? item?.bytes ?? 0);
+    const crc = String(item?.Crc ?? item?.crc ?? item?.checksum?.value ?? '');
+    if (!name || !bytes || !crc) continue;
+    const url =
+      typeof item?.url === 'string' && item.url
+        ? item.url
+        : joinCatalogUrl(resourceBaseUrl, `Android/${name}`);
+    entries.push({
+      path: String(item?.path ?? `Bundle/${name}`),
+      name,
+      url,
+      bytes,
+      crc,
+      assetType: 'bundle',
+      ...(Array.isArray(item?.member_paths)
+        ? { memberPaths: item.member_paths.map(String) }
+        : {}),
+    });
+  }
+  return entries;
+}
+
+function safeExecTable(
+  db: { exec(sql: string): { columns: string[]; values: unknown[][] }[] },
+  tableName: string,
+  typeName: string,
+  schema: BaSchema,
+): Record<string, any>[] {
+  if (!schema.types[typeName]) return [];
+  try {
+    const res = db.exec(`SELECT Bytes FROM "${tableName}" ORDER BY rowid`);
+    if (!res.length) return [];
+    return res[0].values.map(([blob]) =>
+      decodeRow(blob as Uint8Array, typeName, schema),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function cleanRuby(text: string): string {
+  return text
+    .replace(/\[ruby=[^\]]*\](.*?)\[/g, '$1')
+    .replace(/\[\/ruby\]/g, '');
+}
+
+function titleFromRows(rows: Record<string, any>[], fallback: string): string {
+  for (const row of rows) {
+    const script = String(row.ScriptKr ?? '');
+    if (
+      script.includes('#title;') &&
+      typeof row.TextJp === 'string' &&
+      row.TextJp.trim()
+    ) {
+      return cleanRuby(row.TextJp.trim()).replace(/;/g, ' · ');
+    }
+  }
+  return fallback;
+}
+
+export interface BaDatabaseDiscoveryOptions {
+  region?: BaRegion;
+  schema?: BaSchema;
+  keyHex?: string;
+  gameVersion?: string;
+  existingIds?: ReadonlySet<string>;
+  sourceKind?: 'ba-live' | 'ba-local';
+  catalogUrls?: {
+    resourceBaseUrl?: string;
+    mediaCatalogUrl?: string;
+    bundleCatalogUrl?: string;
+    excelDbUrl?: string;
+    excelDbBytes?: number;
+    excelDbCrc?: string;
+  };
+  onProgress?: (message: string) => void;
+}
+
+export interface BaDatabaseDiscoveryResult {
+  episodes: Episode[];
+  recipes: Record<string, BaLiveRecipe>;
+  totalGroupsInDb: number;
+  newEventCount: number;
+}
+
+/**
+ * Decrypt (if SQLCipher-encrypted) and inspect a BA `ExcelDB.db` locally to
+ * discover new Main, Group, and Event stories, returning Episode records and
+ * dynamic recipes ready to merge into the Dynamic User Catalog.
+ */
+export async function discoverBaStoriesFromDatabase(
+  rawBytes: Uint8Array,
+  options: BaDatabaseDiscoveryOptions = {},
+): Promise<BaDatabaseDiscoveryResult> {
+  const region = options.region ?? 'jp';
+  const schema = options.schema ?? getActiveBaSchema(region).schema;
+  const endpoint = getActiveBaEndpoint(region).config;
+  const keyHex = options.keyHex ?? endpoint.excelDbKey;
+  const sourceKind = options.sourceKind ?? 'ba-live';
+  const existingIds = options.existingIds ?? builtInEpisodeIds;
+  const discoveredAt = new Date().toISOString();
+
+  options.onProgress?.('Decrypting Blue Archive database…');
+  const plain = await decryptDatabase(rawBytes, keyHex);
+  const SQL = await loadSqlJs();
+  const db = new SQL.Database(plain);
+
+  try {
+    options.onProgress?.('Scanning stories in ExcelDB…');
+    // Read all ScenarioScript groups and rows
+    const groupRows = new Map<number, Record<string, any>[]>();
+    const stmt = db.prepare(
+      'SELECT GroupId, Bytes FROM ScenarioScriptDBSchema ORDER BY GroupId, rowid',
+    );
+    try {
+      while (stmt.step()) {
+        const [groupIdRaw, blob] = stmt.get();
+        const groupId = Number(groupIdRaw);
+        const row = decodeRow(
+          blob as Uint8Array,
+          'ScenarioScriptExcel',
+          schema,
+        );
+        if (row.TeenMode) continue;
+        let list = groupRows.get(groupId);
+        if (!list) {
+          list = [];
+          groupRows.set(groupId, list);
+        }
+        list.push(row);
+      }
+    } finally {
+      stmt.free();
+    }
+
+    const characters = safeExecTable(
+      db,
+      'ScenarioCharacterNameDBSchema',
+      'ScenarioCharacterNameExcel',
+      schema,
+    );
+    const localizeRows = safeExecTable(
+      db,
+      'LocalizeDBSchema',
+      'LocalizeExcel',
+      schema,
+    );
+    const localize = new Map<number, string>();
+    for (const row of localizeRows) {
+      if (typeof row.Key === 'number' && typeof row.Jp === 'string') {
+        localize.set(row.Key, row.Jp);
+      }
+    }
+    const loc = (key: string) => localize.get(scriptNameHash(key)) ?? '';
+
+    const modes = safeExecTable(
+      db,
+      'ScenarioModeDBSchema',
+      'ScenarioModeExcel',
+      schema,
+    );
+    const eventSeasons = safeExecTable(
+      db,
+      'EventContentSeasonDBSchema',
+      'EventContentSeasonExcel',
+      schema,
+    );
+    const eventScenarios = safeExecTable(
+      db,
+      'EventContentScenarioDBSchema',
+      'EventContentScenarioExcel',
+      schema,
+    );
+    const backgrounds = safeExecTable(
+      db,
+      'ScenarioBGNameDBSchema',
+      'ScenarioBGNameExcel',
+      schema,
+    );
+    const bgm = safeExecTable(db, 'BGMDBSchema', 'BGMExcel', schema);
+    const transitions = safeExecTable(
+      db,
+      'ScenarioTransitionDBSchema',
+      'ScenarioTransitionExcel',
+      schema,
+    );
+
+    const discovered = new Map<
+      number,
+      {
+        group: number;
+        collectionId: string;
+        story: string;
+        title: string;
+        category: Episode['category'];
+        order: number;
+        date: string;
+      }
+    >();
+
+    // 1. Main & Group stories from ScenarioModeDBSchema
+    for (const mode of modes) {
+      if (mode.Hide || !mode.Open) continue;
+      const modeType = String(mode.ModeType ?? '');
+      const subType = String(mode.SubType ?? '');
+      const front: number[] = Array.isArray(mode.FrontScenarioGroupId)
+        ? mode.FrontScenarioGroupId.map(Number)
+        : [];
+      const back: number[] = Array.isArray(mode.BackScenarioGroupId)
+        ? mode.BackScenarioGroupId.map(Number)
+        : [];
+      const groups = [...front, ...back].filter(
+        (g) => g > 0 && groupRows.has(g),
+      );
+      if (!groups.length) continue;
+
+      let category: Episode['category'] | null = null;
+      let collectionId = '';
+      let storyTitle = '';
+      let episodeTitle = '';
+      if (modeType === 'Main' || modeType === 'Prologue') {
+        category = 'Main story';
+        collectionId = `ba-${region}-main-vol-${mode.VolumeId ?? 0}-ch-${mode.ChapterId ?? 0}`;
+        storyTitle =
+          loc(`Main_Chapter_Title_${mode.VolumeId}_${mode.ChapterId}`) ||
+          loc(`Main_Volume_Title_${mode.VolumeId}`) ||
+          `Main Vol.${mode.VolumeId ?? 0} Ch.${mode.ChapterId ?? 0}`;
+        episodeTitle =
+          loc(
+            `Main_Episode_Title_${mode.VolumeId}_${mode.ChapterId}_${mode.EpisodeId}`,
+          ) || `Episode ${mode.EpisodeId ?? 1}`;
+      } else if (modeType === 'Sub' && subType === 'Club') {
+        category = 'Group story';
+        collectionId = `ba-${region}-group-${mode.VolumeId ?? 0}`;
+        storyTitle =
+          loc(`Sub_Volume_Title_${mode.VolumeId}`) ||
+          `Group Story ${mode.VolumeId ?? 0}`;
+        episodeTitle =
+          loc(
+            `Sub_Episode_Title_${mode.VolumeId}_${mode.ChapterId}_${mode.EpisodeId}`,
+          ) || `Episode ${mode.EpisodeId ?? 1}`;
+      }
+      if (!category) continue;
+      const date =
+        typeof mode.ExposedTime === 'string' && mode.ExposedTime.length >= 10
+          ? mode.ExposedTime.slice(0, 10)
+          : '';
+      groups.forEach((group, idx) => {
+        if (discovered.has(group)) return;
+        const rows = groupRows.get(group)!;
+        discovered.set(group, {
+          group,
+          collectionId,
+          story: storyTitle,
+          title: titleFromRows(
+            rows,
+            groups.length > 1 ? `${episodeTitle} (${idx + 1})` : episodeTitle,
+          ),
+          category: category!,
+          order: Number(mode.EpisodeId ?? idx + 1) * 10 + idx,
+          date,
+        });
+      });
+    }
+
+    // 2. Event stories from EventContentScenarioDBSchema + EventContentSeasonDBSchema
+    const seasonById = new Map<number, Record<string, any>>();
+    for (const season of eventSeasons) {
+      const id = Number(season.EventContentId);
+      if (id && !seasonById.has(id)) seasonById.set(id, season);
+    }
+    const eventOrderCounters = new Map<number, number>();
+    for (const sc of eventScenarios) {
+      const eventId = Number(sc.EventContentId);
+      const groupIds: number[] = Array.isArray(sc.ScenarioGroupId)
+        ? sc.ScenarioGroupId.map(Number)
+        : Number(sc.ScenarioGroupId)
+          ? [Number(sc.ScenarioGroupId)]
+          : [];
+      const season = seasonById.get(eventId);
+      const date =
+        typeof season?.EventContentOpenTime === 'string' &&
+        season.EventContentOpenTime.length >= 10
+          ? season.EventContentOpenTime.slice(0, 10)
+          : '';
+      const eventTitle =
+        loc(`EventContent_Name_${eventId}`) || `Event ${eventId}`;
+      for (const group of groupIds) {
+        if (!group || !groupRows.has(group) || discovered.has(group)) continue;
+        const nextOrder = (eventOrderCounters.get(eventId) ?? 0) + 1;
+        eventOrderCounters.set(eventId, nextOrder);
+        const rows = groupRows.get(group)!;
+        discovered.set(group, {
+          group,
+          collectionId: `ba-${region}-event-${eventId}`,
+          story: eventTitle,
+          title: titleFromRows(rows, `Episode ${nextOrder}`),
+          category: 'Event',
+          order: nextOrder,
+          date,
+        });
+      }
+    }
+
+    // 3. Fallback: any remaining ScenarioScript groups not yet mapped by metadata tables
+    for (const [group, rows] of groupRows) {
+      if (discovered.has(group)) continue;
+      const collectionBucket = Math.floor(group / 1000);
+      discovered.set(group, {
+        group,
+        collectionId: `ba-${region}-discovered-${collectionBucket}`,
+        story: `Blue Archive Collection ${collectionBucket}`,
+        title: titleFromRows(rows, `Story ${group}`),
+        category: 'Event',
+        order: group % 1000,
+        date: '',
+      });
+    }
+
+    const episodes: Episode[] = [];
+    const recipes: Record<string, BaLiveRecipe> = {};
+    const newCollections = new Set<string>();
+
+    for (const item of discovered.values()) {
+      const episodeId = `ba-${region}-${item.group}`;
+      if (existingIds.has(episodeId)) continue;
+      const rows = groupRows.get(item.group)!;
+      const textRows = rows.filter(
+        (r) => typeof r.TextJp === 'string' && r.TextJp.trim().length > 0,
+      ).length;
+      const contentUrl = `/private/ba-live/${item.group}/chapter.json`;
+      const sceneUrl = `/private/ba-live/${item.group}/scene.json`;
+      const episode: Episode = {
+        id: episodeId,
+        game: 'ba',
+        story: item.story,
+        title: item.title,
+        description: `${textRows} passages · ${sourceKind === 'ba-local' ? 'Local folder import' : 'Live catalog discovery'}`,
+        category: item.category,
+        order: item.order,
+        date: item.date,
+        minutes: Math.max(1, Math.ceil(textRows / 25)),
+        availability: 'remote',
+        capabilities: [
+          'Original Japanese text',
+          'Original backgrounds',
+          'BGM & sound effects',
+        ],
+        origin: 'game',
+        acquisition: 'ba-live-v1',
+        userDiscovered: true,
+        dynamicSource: {
+          kind: sourceKind,
+          discoveredAt,
+          version: options.gameVersion ?? schema.gameVersion,
+        },
+        textLocales: ['ja'],
+        collectionId: item.collectionId,
+        entryNodeId: `${item.group}:0`,
+        content: {
+          url: contentUrl,
+          count: textRows,
+          format: 'ba-text-v1',
+          sceneUrl,
+        },
+        renderer: {
+          id: 'ba-scene',
+          payload: null,
+        },
+        assets: [contentUrl, sceneUrl],
+        nodes: [],
+      };
+      episodes.push(episode);
+      newCollections.add(item.collectionId);
+      recipes[episodeId] = {
+        kind: sourceKind,
+        episodeId,
+        group: item.group,
+        region,
+        gameVersion: options.gameVersion ?? schema.gameVersion,
+        resourceBaseUrl: options.catalogUrls?.resourceBaseUrl,
+        mediaCatalogUrl: options.catalogUrls?.mediaCatalogUrl,
+        bundleCatalogUrl: options.catalogUrls?.bundleCatalogUrl,
+        excelDbUrl: options.catalogUrls?.excelDbUrl,
+        excelDbBytes: options.catalogUrls?.excelDbBytes,
+        excelDbCrc: options.catalogUrls?.excelDbCrc,
+        schemaVersion: schema.gameVersion,
+        contentUrl,
+        sceneUrl,
+        cachedSource: {
+          GroupId: item.group,
+          content: rows,
+        },
+        cachedCharacters: {
+          DataList: characters,
+        },
+        cachedTables: {
+          backgrounds,
+          bgm,
+          transitions,
+        },
+      };
+    }
+
+    return {
+      episodes,
+      recipes,
+      totalGroupsInDb: groupRows.size,
+      newEventCount: newCollections.size,
+    };
+  } finally {
+    db.close();
+  }
+}
+
+export interface BaLiveSyncOptions extends BaVersionCheckOptions {
+  force?: boolean;
+  readCatalogAsset?: (
+    spec: DesktopCatalogAssetSpec,
+  ) => Promise<Uint8Array<ArrayBuffer>>;
+  onProgress?: (message: string) => void;
+}
+
+export interface BaLiveSyncResult {
+  skipped: boolean;
+  upToDate: boolean;
+  version: string;
+  discoveredEpisodes: number;
+  discoveredEvents: number;
+  totalUserEpisodes: number;
+  syncedAt: string;
+}
+
+/**
+ * Headless Blue Archive live discovery (Desktop).
+ * Checks version first via checkBaCatalogVersion() and skips re-downloading
+ * ExcelDB.db when unchanged unless `force: true`.
+ */
+export async function syncBaLiveCatalog(
+  options: BaLiveSyncOptions = {},
+): Promise<BaLiveSyncResult> {
+  const region = options.region ?? 'jp';
+  options.onProgress?.('Checking Blue Archive catalog version…');
+  const check = await checkBaCatalogVersion(options);
+  const syncedAt = new Date().toISOString();
+  const currentBaCount = getUserCatalogSnapshot().episodes.filter(
+    (ep) => ep.game === 'ba',
+  ).length;
+
+  if (check.upToDate && !options.force) {
+    return {
+      skipped: true,
+      upToDate: true,
+      version: check.latestVersion,
+      discoveredEpisodes: 0,
+      discoveredEvents: 0,
+      totalUserEpisodes: currentBaCount,
+      syncedAt,
+    };
+  }
+
+  options.onProgress?.('Fetching Blue Archive TableCatalog…');
+  const tableCatalogJson = await fetchAllowlistedJson(
+    check.tableCatalogUrl,
+    options.fetchImpl,
+    options.desktopFetch,
+    options.signal,
+  );
+  const tableEntries = parseBaTableCatalog(
+    tableCatalogJson,
+    check.resourceBaseUrl,
+  );
+  const excelEntry = tableEntries.find(
+    (entry) =>
+      entry.name.toLowerCase() === 'exceldb.db' ||
+      entry.path.toLowerCase().endsWith('/exceldb.db'),
+  );
+  if (!excelEntry) {
+    throw new Error('TableCatalog does not contain ExcelDB.db.');
+  }
+
+  options.onProgress?.('Downloading verified ExcelDB.db…');
+  const reader =
+    options.readCatalogAsset ??
+    (typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.readCatalogAsset
+      : undefined);
+  let excelBytes: Uint8Array;
+  if (reader) {
+    excelBytes = await reader({
+      url: excelEntry.url,
+      bytes: excelEntry.bytes,
+      crc: excelEntry.crc,
+      filename: 'ExcelDB.db',
+    });
+  } else if (options.fetchImpl) {
+    const res = await options.fetchImpl(excelEntry.url, {
+      credentials: 'omit',
+      signal: options.signal,
+    });
+    if (!res.ok) throw new Error(`ExcelDB fetch failed (${res.status})`);
+    excelBytes = new Uint8Array(await res.arrayBuffer());
+  } else {
+    throw new Error(
+      'Desktop verified catalog downloader is required to download ExcelDB.db.',
+    );
+  }
+
+  const existingIds = new Set<string>([
+    ...builtInEpisodeIds,
+    ...getUserCatalogSnapshot().episodes.map((ep) => ep.id),
+  ]);
+
+  const discovered = await discoverBaStoriesFromDatabase(excelBytes, {
+    region,
+    gameVersion: check.latestVersion,
+    existingIds,
+    sourceKind: 'ba-live',
+    catalogUrls: {
+      resourceBaseUrl: check.resourceBaseUrl,
+      mediaCatalogUrl: check.mediaCatalogUrl,
+      bundleCatalogUrl: check.bundleCatalogUrl,
+      excelDbUrl: excelEntry.url,
+      excelDbBytes: excelEntry.bytes,
+      excelDbCrc: excelEntry.crc,
+    },
+    onProgress: options.onProgress,
+  });
+
+  if (discovered.episodes.length) {
+    await upsertUserCatalog({
+      episodes: discovered.episodes,
+      recipes: discovered.recipes,
+      builtInIds: builtInEpisodeIds,
+    });
+  }
+
+  const totalUserEpisodes = getUserCatalogSnapshot().episodes.filter(
+    (ep) => ep.game === 'ba',
+  ).length;
+  await setGameSyncState('ba', {
+    lastSyncedAt: syncedAt,
+    version: check.latestVersion,
+    catalogUrl: check.tableCatalogUrl,
+    discoveredCount: totalUserEpisodes,
+    schemaVersion: getActiveBaSchema(region).schema.gameVersion,
+    resourceBaseUrl: check.resourceBaseUrl,
+    tableCatalogUrl: check.tableCatalogUrl,
+    mediaCatalogUrl: check.mediaCatalogUrl,
+    bundleCatalogUrl: check.bundleCatalogUrl,
+  });
+
+  return {
+    skipped: false,
+    upToDate: false,
+    version: check.latestVersion,
+    discoveredEpisodes: discovered.episodes.length,
+    discoveredEvents: discovered.newEventCount,
+    totalUserEpisodes,
+    syncedAt,
+  };
+}
+
+// --- On-Demand BA Asset Planner ---
+
+function normalizeAssetKey(value: string): string {
+  return value.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+}
+
+function findMediaEntry(
+  byPath: Map<string, BaCatalogEntry>,
+  byName: Map<string, BaCatalogEntry>,
+  candidates: string[],
+): BaCatalogEntry | undefined {
+  for (const candidate of candidates) {
+    const norm = normalizeAssetKey(candidate);
+    if (byPath.has(norm)) return byPath.get(norm);
+    if (byPath.has(`media/${norm}`)) return byPath.get(`media/${norm}`);
+    if (byPath.has(`media/gamedata/${norm}`))
+      return byPath.get(`media/gamedata/${norm}`);
+    if (byPath.has(`media/prologue/${norm}`))
+      return byPath.get(`media/prologue/${norm}`);
+    const base = norm.split('/').at(-1);
+    if (base && byName.has(base)) return byName.get(base);
+  }
+  return undefined;
+}
+
+function characterModelFromPrefab(prefabPath: string): string | null {
+  if (!prefabPath) return null;
+  const base = prefabPath.replace(/\\/g, '/').split('/').at(-1) ?? '';
+  const stripped = base.replace(/^CharacterSpine_/, '').replace(/ND$/, '');
+  if (!stripped) return null;
+  return stripped.toLowerCase().endsWith('spr') ? stripped : `${stripped}_spr`;
+}
+
+/**
+ * Pure on-demand BA asset planner. Resolves a discovered chapter's referenced
+ * backgrounds, Spine character bundles, BGM, SE, and voice packs dynamically
+ * from MediaCatalog + bundleDownloadInfo by Unity asset path/name.
+ */
+export function planBaChapterAssets(params: {
+  group: number;
+  region?: BaRegion;
+  gameVersion?: string;
+  rows: Record<string, any>[];
+  characters: Record<string, any>[];
+  tables?: {
+    backgrounds?: Record<string, any>[];
+    bgm?: Record<string, any>[];
+    transitions?: Record<string, any>[];
+  };
+  mediaCatalog: BaCatalogEntry[];
+  bundleCatalog: BaCatalogEntry[];
+}): BaAssetPlan {
+  const { group, rows, characters, mediaCatalog, bundleCatalog } = params;
+  const region = params.region ?? 'jp';
+  const mediaByPath = new Map<string, BaCatalogEntry>();
+  const mediaByName = new Map<string, BaCatalogEntry>();
+  for (const entry of mediaCatalog) {
+    mediaByPath.set(normalizeAssetKey(entry.path), entry);
+    mediaByName.set(entry.name.toLowerCase(), entry);
+  }
+
+  const bgTable = new Map<number, Record<string, any>>();
+  for (const row of params.tables?.backgrounds ?? []) {
+    if (typeof row.Name === 'number') bgTable.set(row.Name, row);
+  }
+  const bgmTable = new Map<number, Record<string, any>>();
+  for (const row of params.tables?.bgm ?? []) {
+    if (typeof row.Id === 'number') bgmTable.set(row.Id, row);
+  }
+  const transTable = new Map<number, Record<string, any>>();
+  for (const row of params.tables?.transitions ?? []) {
+    if (typeof row.Name === 'number') transTable.set(row.Name, row);
+  }
+
+  const inputs: BaAssetPlanInput[] = [];
+  const inputByUrl = new Map<string, number>();
+  const addInput = (
+    entry: BaCatalogEntry,
+    role: BaAssetPlanInput['role'],
+  ): number => {
+    const existing = inputByUrl.get(entry.url);
+    if (existing !== undefined) return existing;
+    const id = inputs.length;
+    inputs.push({
+      id,
+      filename: entry.name,
+      path: entry.path,
+      url: entry.url,
+      bytes: entry.bytes,
+      crc: entry.crc,
+      role,
+    });
+    inputByUrl.set(entry.url, id);
+    return id;
+  };
+
+  const outputs: BaAssetPlan['outputs'] = [];
+  const missing: BaAssetPlan['missing'] = [];
+  const assets: BaAssetPlan['assets'] = {
+    version: 1,
+    region: region === 'gl' ? 'GL' : 'JP',
+    gameVersion: params.gameVersion ?? 'live',
+    backgrounds: {},
+    characters: {},
+    music: {},
+    sounds: {},
+    voices: {},
+    emotions: {},
+    effects: {},
+    transitions: {},
+    files: [],
+  };
+
+  const prefix = `/private/ba-live/${group}/media`;
+  const seenBg = new Set<number>();
+  const seenBgm = new Set<number>();
+  const seenSound = new Set<string>();
+  const seenVoice = new Set<string>();
+  const seenActors = new Set<string>();
+
+  for (const row of rows) {
+    // Backgrounds
+    const bgId = Number(row.BGName ?? 0);
+    if (bgId && !seenBg.has(bgId)) {
+      seenBg.add(bgId);
+      const bgRow = bgTable.get(bgId);
+      const fileName = String(bgRow?.BGFileName ?? '').replace(/\\/g, '/');
+      if (fileName) {
+        const entry = findMediaEntry(mediaByPath, mediaByName, [
+          `${fileName}.jpg`,
+          `${fileName}.png`,
+          fileName,
+        ]);
+        if (entry) {
+          const inputId = addInput(entry, 'background');
+          const ext = entry.name.toLowerCase().endsWith('.png')
+            ? '.png'
+            : '.jpg';
+          const outUrl = `${prefix}/bg_${bgId}${ext}`;
+          outputs.push({
+            kind: 'copy',
+            url: outUrl,
+            input: inputId,
+            mime: ext === '.png' ? 'image/png' : 'image/jpeg',
+          });
+          assets.backgrounds[String(bgId)] = {
+            renderer: 'image',
+            name: entry.name,
+            url: outUrl,
+          };
+        } else {
+          missing.push({ kind: 'background', reference: fileName });
+        }
+      } else {
+        missing.push({ kind: 'background', reference: String(bgId) });
+      }
+    }
+
+    // BGM
+    const bgmId = Number(row.BGMId ?? 0);
+    if (bgmId && bgmId !== 999 && !seenBgm.has(bgmId)) {
+      seenBgm.add(bgmId);
+      const bgmRow = bgmTable.get(bgmId);
+      const bgmPath = String(bgmRow?.Path ?? '').replace(/\\/g, '/');
+      if (bgmPath) {
+        const entry = findMediaEntry(mediaByPath, mediaByName, [
+          `${bgmPath}.ogg`,
+          bgmPath,
+        ]);
+        if (entry) {
+          const inputId = addInput(entry, 'bgm');
+          const outUrl = `${prefix}/bgm_${bgmId}.ogg`;
+          outputs.push({
+            kind: 'copy',
+            url: outUrl,
+            input: inputId,
+            mime: 'audio/ogg',
+          });
+          assets.music[String(bgmId)] = {
+            url: outUrl,
+            gain: 1,
+            loopStart: Number(bgmRow?.LoopStartTime ?? 0),
+            loopEnd: Number(bgmRow?.LoopEndTime ?? 0),
+          };
+        } else {
+          missing.push({ kind: 'bgm', reference: bgmPath });
+        }
+      } else {
+        missing.push({ kind: 'bgm', reference: String(bgmId) });
+      }
+    }
+
+    // Sound effects
+    const soundName = typeof row.Sound === 'string' ? row.Sound.trim() : '';
+    if (soundName && !seenSound.has(soundName)) {
+      seenSound.add(soundName);
+      const entry = findMediaEntry(mediaByPath, mediaByName, [
+        `Audio/SFX/${soundName}.ogg`,
+        `Audio/SFX/${soundName}.wav`,
+        `${soundName}.ogg`,
+      ]);
+      if (entry) {
+        const inputId = addInput(entry, 'sound');
+        const outUrl = `${prefix}/sfx_${encodeURIComponent(soundName)}.ogg`;
+        outputs.push({
+          kind: 'copy',
+          url: outUrl,
+          input: inputId,
+          mime: 'audio/ogg',
+        });
+        assets.sounds[soundName] = outUrl;
+      } else {
+        missing.push({ kind: 'sound', reference: soundName });
+      }
+    }
+
+    // Voices
+    const voiceName = typeof row.VoiceJp === 'string' ? row.VoiceJp.trim() : '';
+    if (voiceName && !seenVoice.has(voiceName)) {
+      seenVoice.add(voiceName);
+      const entry = findMediaEntry(mediaByPath, mediaByName, [
+        `Audio/VOC_JP/${voiceName}.ogg`,
+        `${voiceName}.ogg`,
+      ]);
+      if (entry) {
+        const inputId = addInput(entry, 'voice');
+        const outUrl = `${prefix}/voice_${encodeURIComponent(voiceName)}.ogg`;
+        outputs.push({
+          kind: 'copy',
+          url: outUrl,
+          input: inputId,
+          mime: 'audio/ogg',
+        });
+        assets.voices[voiceName] = outUrl;
+      } else {
+        missing.push({ kind: 'voice', reference: voiceName });
+      }
+    }
+
+    // Transitions
+    const transId = Number(row.Transition ?? 0);
+    if (transId && !assets.transitions[String(transId)]) {
+      const transRow = transTable.get(transId);
+      if (transRow) {
+        assets.transitions[String(transId)] = {
+          TransitionOut: String(transRow.TransitionOut ?? ''),
+          TransitionIn: String(transRow.TransitionIn ?? ''),
+          TransitionOutResource: String(transRow.TransitionOutResource ?? ''),
+          TransitionInResource: String(transRow.TransitionInResource ?? ''),
+          TransitionOutDuration: Number(transRow.TransitionOutDuration ?? 0),
+          TransitionInDuration: Number(transRow.TransitionInDuration ?? 0),
+        };
+      }
+    }
+
+    // Character actors in ScriptKr
+    const script = String(row.ScriptKr ?? '');
+    for (const line of script.split('\n')) {
+      const trimmed = line.trim();
+      if (/^[1-5];/.test(trimmed)) {
+        const actor = trimmed.split(';')[1];
+        if (actor) seenActors.add(actor);
+      }
+    }
+  }
+
+  // Resolve Spine character bundles from bundleCatalog
+  const charByHash = new Map<number, Record<string, any>>();
+  const charByKr = new Map<string, Record<string, any>>();
+  for (const c of characters) {
+    if (typeof c.CharacterName === 'number') charByHash.set(c.CharacterName, c);
+    if (typeof c.NameKR === 'string') charByKr.set(c.NameKR, c);
+  }
+  for (const actor of seenActors) {
+    const charRow =
+      charByHash.get(scriptNameHash(actor)) ??
+      charByKr.get(actor) ??
+      (actor.startsWith('통신') ? charByKr.get(actor.slice(2)) : undefined);
+    const model = characterModelFromPrefab(
+      String(charRow?.SpinePrefabName ?? ''),
+    );
+    if (!model) {
+      missing.push({ kind: 'character', reference: actor });
+      continue;
+    }
+    const needle = model.toLowerCase();
+    const matchedBundles = bundleCatalog.filter(
+      (b) =>
+        b.name.toLowerCase().includes(needle) ||
+        (b.memberPaths?.some((m) => m.toLowerCase().includes(needle)) ?? false),
+    );
+    if (!matchedBundles.length) {
+      missing.push({ kind: 'character-bundle', reference: model });
+      continue;
+    }
+    for (const bundle of matchedBundles) {
+      addInput(bundle, 'character-bundle');
+    }
+  }
+
+  return { inputs, outputs, assets, missing };
+}
+
+export interface DynamicBaImportOptions {
+  fetchImpl?: typeof fetch;
+  desktopFetch?: (
+    url: string,
+    options?: { maxBytes?: number },
+  ) => Promise<DesktopAllowlistedFetchResult>;
+  prepareCatalogAsset?: (
+    spec: DesktopCatalogAssetSpec,
+  ) => Promise<DesktopPreparedOriginal>;
+}
+
+/**
+ * Download (Desktop) or extract (Web local files) a dynamically discovered BA
+ * chapter using the persistent BaWorkerPool in tolerant mode.
+ */
+export async function importDynamicBaChapter(
+  episode: Episode,
+  localFiles: File[] | undefined,
+  signal: AbortSignal,
+  report: (value: ImportProgress) => void,
+  options: DynamicBaImportOptions = {},
+): Promise<string[]> {
+  const recipe = getDynamicRecipe(episode.id);
+  if (!recipe || (recipe.kind !== 'ba-live' && recipe.kind !== 'ba-local')) {
+    throw new Error('Missing dynamic recipe for this Blue Archive chapter.');
+  }
+  signal.throwIfAborted();
+  report({
+    bytes: 0,
+    total: 0,
+    filesDone: 0,
+    filesTotal: 1,
+    fraction: 0.05,
+    message: 'Planning Blue Archive chapter assets',
+  });
+
+  if (!recipe.cachedSource || !recipe.cachedCharacters) {
+    throw new Error(
+      'Dynamic chapter source rows are unavailable. Re-sync or re-import ExcelDB.db.',
+    );
+  }
+
+  // Resolve media + bundle catalogs when online on Desktop, or match local files
+  let mediaCatalog: BaCatalogEntry[] = [];
+  let bundleCatalog: BaCatalogEntry[] = [];
+  const desktopPrepare =
+    options.prepareCatalogAsset ??
+    (typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.prepareCatalogAsset
+      : undefined);
+
+  if (localFiles?.length) {
+    // Build synthetic catalogs directly from user-supplied local files!
+    for (const file of localFiles) {
+      const rel = (
+        (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+        file.name
+      ).replace(/\\/g, '/');
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.bundle') || lower.endsWith('.zip')) {
+        bundleCatalog.push({
+          path: `Bundle/${rel}`,
+          name: file.name,
+          url: `local://${rel}`,
+          bytes: file.size,
+          crc: '0',
+          assetType: 'bundle',
+        });
+      } else if (/\.(jpg|jpeg|png|ogg|mp3|wav|mp4)$/i.test(lower)) {
+        mediaCatalog.push({
+          path: `Media/${rel}`,
+          name: file.name,
+          url: `local://${rel}`,
+          bytes: file.size,
+          crc: '0',
+          assetType: 'media',
+        });
+      }
+    }
+  } else if (
+    recipe.resourceBaseUrl &&
+    recipe.mediaCatalogUrl &&
+    (desktopPrepare || options.fetchImpl)
+  ) {
+    try {
+      const [mediaJson, bundleJson] = await Promise.all([
+        fetchAllowlistedJson(
+          recipe.mediaCatalogUrl,
+          options.fetchImpl,
+          options.desktopFetch,
+          signal,
+        ).catch(() => null),
+        recipe.bundleCatalogUrl
+          ? fetchAllowlistedJson(
+              recipe.bundleCatalogUrl,
+              options.fetchImpl,
+              options.desktopFetch,
+              signal,
+            ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (mediaJson)
+        mediaCatalog = parseBaMediaCatalog(mediaJson, recipe.resourceBaseUrl);
+      if (bundleJson)
+        bundleCatalog = parseBaBundleCatalog(
+          bundleJson,
+          recipe.resourceBaseUrl,
+        );
+    } catch {
+      // Proceed in best-effort tolerant mode even if optional catalog fetch fails
+    }
+  }
+
+  const plan = planBaChapterAssets({
+    group: recipe.group,
+    region: recipe.region,
+    gameVersion: recipe.gameVersion,
+    rows: recipe.cachedSource.content,
+    characters: recipe.cachedCharacters.DataList,
+    tables: recipe.cachedTables,
+    mediaCatalog,
+    bundleCatalog,
+  });
+
+  // Download or bind planned media inputs (copy outputs; character bundles are optional)
+  const copyInputIds = new Set(plan.outputs.map((o) => o.input));
+  const activeInputs = plan.inputs.filter((inp) => copyInputIds.has(inp.id));
+  const totalBytes = activeInputs.reduce((n, inp) => n + inp.bytes, 0);
+  let downloadedBytes = 0;
+  let filesDone = 0;
+  const workerFiles: unknown[] = [];
+  const transfer: Transferable[] = [];
+  const downloadDiagnostics: CompilerDiagnostic[] = plan.missing.map((m) => ({
+    code: `missing-${m.kind}`,
+    detail: `Unresolved ${m.kind}: ${m.reference}`,
+  }));
+
+  if (localFiles?.length) {
+    for (const inp of activeInputs) {
+      const matched = localFiles.find(
+        (f) => f.name.toLowerCase() === inp.filename.toLowerCase(),
+      );
+      if (matched) {
+        const buf = new Uint8Array(await matched.arrayBuffer());
+        workerFiles.push({
+          id: inp.id,
+          filename: inp.filename,
+          bytes: buf.byteLength,
+          buffer: buf,
+          verified: false,
+        });
+        transfer.push(buf.buffer);
+        downloadedBytes += buf.byteLength;
+        filesDone++;
+      }
+    }
+  } else if (activeInputs.length && desktopPrepare) {
+    for (const inp of activeInputs) {
+      signal.throwIfAborted();
+      try {
+        const prepared = await desktopPrepare({
+          url: inp.url,
+          bytes: inp.bytes,
+          crc: inp.crc,
+          filename: inp.filename,
+        });
+        if (prepared.kind === 'url') {
+          workerFiles.push({
+            id: inp.id,
+            filename: inp.filename,
+            bytes: prepared.bytes,
+            sha256: prepared.sha256,
+            url: prepared.url,
+            verified: true,
+          });
+        } else {
+          const buf =
+            prepared.bytes instanceof Uint8Array
+              ? prepared.bytes
+              : new Uint8Array(prepared.bytes);
+          workerFiles.push({
+            id: inp.id,
+            filename: inp.filename,
+            bytes: buf.byteLength,
+            sha256: prepared.sha256,
+            buffer: buf,
+            verified: true,
+          });
+          transfer.push(buf.buffer);
+        }
+        downloadedBytes += inp.bytes;
+        filesDone++;
+        report({
+          bytes: downloadedBytes,
+          total: totalBytes,
+          filesDone,
+          filesTotal: activeInputs.length,
+          fraction: 0.1 + 0.5 * (downloadedBytes / Math.max(1, totalBytes)),
+          message: 'Downloading verified BA assets',
+        });
+      } catch (error) {
+        downloadDiagnostics.push({
+          code: 'asset-download-failed',
+          detail: `Skipped ${inp.filename}: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+  }
+
+  const workerRecipe = {
+    version: 2,
+    group: recipe.group,
+    tolerant: true,
+    episode,
+    inputs: activeInputs,
+    outputs: plan.outputs,
+    assets: plan.assets,
+    inlineSource: {
+      source: recipe.cachedSource,
+      names: recipe.cachedCharacters,
+    },
+  };
+
+  return withMediaLock('onlystory:ba-import', signal, async () => {
+    const pool = getBaWorkerPool();
+    const result = await pool.runChapter<{
+      installationFiles: string[];
+      diagnostics?: CompilerDiagnostic[];
+    }>(
+      {
+        recipe: workerRecipe,
+        files: workerFiles,
+        tolerant: true,
+      },
+      transfer,
+      {
+        onProgress: (data) =>
+          report({
+            bytes: totalBytes,
+            total: totalBytes,
+            filesDone: data.done,
+            filesTotal: data.total,
+            fraction: 0.65 + 0.3 * (data.done / Math.max(1, data.total)),
+            message: data.message,
+          }),
+        onConvert: (conversion) =>
+          convertBaMedia(conversion as MediaConversion, signal),
+      },
+      signal,
+    );
+
+    const allDiagnostics = [
+      ...downloadDiagnostics,
+      ...(result.diagnostics ?? []),
+    ];
+    await updateEpisodeDiagnostics(episode.id, allDiagnostics);
+    return result.installationFiles;
+  });
+}
+
+export interface LocalBaFolderResult {
+  discoveredEpisodes: number;
+  discoveredEvents: number;
+  importedEpisodes: string[];
+  episodes: Episode[];
+}
+
+/**
+ * Web/PWA (and Desktop) local-folder discovery & optional import for user-supplied
+ * BA original packs (ExcelDB.db + optional media/bundle files) without hitting
+ * CORS-blocked official CDNs.
+ */
+export async function discoverAndImportBaLocalFolder(
+  files: File[],
+  options: {
+    region?: BaRegion;
+    importImmediately?: boolean;
+    signal?: AbortSignal;
+    onProgress?: (message: string) => void;
+  } = {},
+): Promise<LocalBaFolderResult> {
+  const region = options.region ?? 'jp';
+  const dbFile = files.find((file) => file.name.toLowerCase() === 'exceldb.db');
+  if (!dbFile) {
+    throw new Error(
+      'No ExcelDB.db file found in the selected folder or files.',
+    );
+  }
+  const dbBytes = new Uint8Array(await dbFile.arrayBuffer());
+  const existingIds = new Set<string>([
+    ...builtInEpisodeIds,
+    ...getUserCatalogSnapshot().episodes.map((ep) => ep.id),
+  ]);
+
+  const discovered = await discoverBaStoriesFromDatabase(dbBytes, {
+    region,
+    existingIds,
+    sourceKind: 'ba-local',
+    onProgress: options.onProgress,
+  });
+
+  if (discovered.episodes.length) {
+    await upsertUserCatalog({
+      episodes: discovered.episodes,
+      recipes: discovered.recipes,
+      builtInIds: builtInEpisodeIds,
+    });
+  }
+
+  const importedEpisodes: string[] = [];
+  if (options.importImmediately && discovered.episodes.length) {
+    const signal = options.signal ?? new AbortController().signal;
+    for (const episode of discovered.episodes) {
+      signal.throwIfAborted();
+      options.onProgress?.(`Importing ${episode.title}…`);
+      await importDynamicBaChapter(episode, files, signal, () => {});
+      importedEpisodes.push(episode.id);
+    }
+  }
+
+  const totalBa = getUserCatalogSnapshot().episodes.filter(
+    (ep) => ep.game === 'ba',
+  ).length;
+  await setGameSyncState('ba', {
+    lastSyncedAt: new Date().toISOString(),
+    version: `local-${getActiveBaSchema(region).schema.gameVersion}`,
+    discoveredCount: totalBa,
+    schemaVersion: getActiveBaSchema(region).schema.gameVersion,
+  });
+
+  return {
+    discoveredEpisodes: discovered.episodes.length,
+    discoveredEvents: discovered.newEventCount,
+    importedEpisodes,
+    episodes: discovered.episodes,
+  };
+}

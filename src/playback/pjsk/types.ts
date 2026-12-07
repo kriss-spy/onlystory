@@ -85,6 +85,7 @@ export interface Program {
   sourceCommands: number;
   sourceHash: string;
   steps: Step[];
+  diagnostics?: { code: string; row?: number; detail: string }[];
   media: {
     region: string;
     backgrounds: Record<string, string>;

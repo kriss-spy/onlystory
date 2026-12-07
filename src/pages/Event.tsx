@@ -31,7 +31,7 @@ export function EventPage() {
   const { t } = useI18n();
   const { game: id, event: eventId } = useParams();
   const game = gameById(id);
-  const { data } = useStore();
+  const { data, userCatalog } = useStore();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const scroll = useRef<HTMLDivElement>(null);
@@ -39,7 +39,7 @@ export function EventPage() {
   const events = useMemo(
     () =>
       groupStoryEvents(catalogSource(game?.id, { examples, previews, stress })),
-    [game?.id, examples, previews, stress],
+    [game?.id, examples, previews, stress, userCatalog.episodes],
   );
   const event = events.find((event) => event.id === eventId);
   const cover = event ? eventArtwork(event) : undefined;

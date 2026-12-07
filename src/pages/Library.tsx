@@ -2,10 +2,10 @@ import { useI18n } from '../i18n';
 import { ArrowUpRight, ArrowRight, Play } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
+  allEpisodes,
   episodeById,
   games,
   realEpisodes as importedEpisodes,
-  episodes,
   fullEvent,
   eventForEpisode,
 } from '../content';
@@ -18,14 +18,15 @@ import { useLocalLibrary } from '../hooks';
 import { eventArtwork, gameArtwork, artworkStyle } from '../covers';
 
 const importedIds = new Set(importedEpisodes.map((episode) => episode.id));
-const libraryEpisodes = [
-  ...importedEpisodes,
-  ...episodes.filter((episode) => !importedIds.has(episode.id)),
-];
 
 export function LibraryPage() {
   const { t } = useI18n();
-  const { data } = useStore();
+  const { data, userCatalog } = useStore();
+  void userCatalog;
+  const libraryEpisodes = [
+    ...importedEpisodes,
+    ...allEpisodes().filter((episode) => !importedIds.has(episode.id)),
+  ];
   const localLibrary = useLocalLibrary();
   const realEpisodes = libraryEpisodes.filter(
     (episode) =>

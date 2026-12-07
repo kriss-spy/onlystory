@@ -87,10 +87,25 @@ export interface Game {
   accent: string;
   cover: Scene['background'];
 }
+export interface CompilerDiagnostic {
+  code: string;
+  row?: number;
+  detail: string;
+}
+export interface DynamicSourceMeta {
+  kind: 'pjsk-live' | 'ba-live' | 'ba-local';
+  discoveredAt: string;
+  version?: string;
+  coverUrl?: string;
+  diagnostics?: CompilerDiagnostic[];
+}
 export interface Episode {
   titleLocales?: TitleLocales;
   collectionLocales?: TitleLocales;
-  acquisition?: 'pjsk-mmj-01-01-v1';
+  acquisition?:
+    'pjsk-mmj-01-01-v1' | 'pjsk-live-v1' | 'ba-live-v1' | (string & {});
+  userDiscovered?: boolean;
+  dynamicSource?: DynamicSourceMeta;
   titleAliases?: string[];
   collectionAliases?: string[];
   id: string;

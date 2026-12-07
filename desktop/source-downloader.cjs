@@ -3,8 +3,153 @@ const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 
-async function hashFile(file, signal) {
+const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
+  'storage.sekai.best',
+  'raw.githubusercontent.com',
+  'prod-clientpatch.bluearchiveyostar.com',
+  'yostar-serverinfo.bluearchiveyostar.com',
+  'ba.dn.nexoncdn.co.kr',
+  'yuuka.cdn.diyigemt.com',
+  'nxm-eu-bagl.nexon.com',
+  'nxm-us-bagl.nexon.com',
+  'nxm-kr-bagl.nexon.com',
+  'nxm-tw-bagl.nexon.com',
+  'pub-api.bluearchive.jp',
+]);
+
+const ALLOWED_HOST_SET = new Set(ALLOWED_UPSTREAM_HOSTS);
+
+const GITHUB_RAW_ALLOWED_PREFIXES = ['/Sekai-World/', '/ba-archive/'];
+
+const DEFAULT_FETCH_MAX_BYTES = 64 * 1024 * 1024;
+const DEFAULT_ASSET_MAX_BYTES = 512 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Update(crc, chunk) {
+  let c = (crc ^ 0xffffffff) >>> 0;
+  for (let i = 0; i < chunk.length; i++) {
+    c = CRC_TABLE[(c ^ chunk[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function computeCrc32(bytes) {
+  return crc32Update(0, bytes);
+}
+
+function isIpOrLocalHostname(hostname) {
+  const lower = hostname.toLowerCase().replace(/\.$/, '');
+  if (!lower) return true;
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  )
+    return true;
+  // IPv6 literal (bracketed or raw)
+  if (lower.includes(':') || lower.startsWith('[') || lower.endsWith(']'))
+    return true;
+  // IPv4 dotted quad or numeric/hex/octal single-integer IP literal
+  if (/^(?:\d+\.){1,3}\d+$/.test(lower)) return true;
+  if (/^(?:0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(lower)) return true;
+  return false;
+}
+
+function validateAllowlistedUrl(urlString, allowedHosts = ALLOWED_HOST_SET) {
+  if (typeof urlString !== 'string' || !urlString.trim())
+    throw Error('Invalid upstream URL.');
+  if (/[\x00-\x1f\x7f\\]/.test(urlString))
+    throw Error('Upstream URL contains forbidden characters.');
+  // Reject dot-segment traversal and encoded traversal before WHATWG URL normalizes them away.
+  const rawAfterAuthority = urlString.replace(
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*/,
+    '',
+  );
+  const rawPathBeforeQuery = rawAfterAuthority.split(/[?#]/, 1)[0];
+  if (/(?:%2e|%2f|%5c|%00)/i.test(rawPathBeforeQuery))
+    throw Error('Upstream URL path contains forbidden encoded traversal.');
+  if (rawPathBeforeQuery.split('/').some((seg) => seg === '.' || seg === '..'))
+    throw Error('Upstream URL path traversal is not allowed.');
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    throw Error('Malformed upstream URL.');
+  }
+  if (parsed.protocol !== 'https:') throw Error('Upstream URL must use HTTPS.');
+  if (parsed.username || parsed.password)
+    throw Error('Upstream URL must not include credentials.');
+  if (parsed.port && parsed.port !== '443')
+    throw Error('Upstream URL must use standard HTTPS port.');
+  const hostname = parsed.hostname.toLowerCase();
+  if (isIpOrLocalHostname(hostname))
+    throw Error('Upstream URL must not target local or IP addresses.');
+  if (!allowedHosts.has(hostname))
+    throw Error(`Upstream host is not allowlisted: ${hostname}`);
+
+  // Reject path traversal in raw or percent-encoded path segments
+  const rawPath = parsed.pathname;
+  if (/(?:%2e|%2f|%5c|%00)/i.test(rawPath))
+    throw Error('Upstream URL path contains forbidden encoded traversal.');
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    throw Error('Upstream URL path has invalid percent-encoding.');
+  }
+  if (decodedPath.includes('\\') || decodedPath.includes('\0'))
+    throw Error('Upstream URL path contains forbidden characters.');
+  for (const segment of decodedPath.split('/')) {
+    if (segment === '.' || segment === '..')
+      throw Error('Upstream URL path traversal is not allowed.');
+  }
+  if (hostname === 'raw.githubusercontent.com') {
+    const allowedPrefix = GITHUB_RAW_ALLOWED_PREFIXES.some((prefix) =>
+      decodedPath.startsWith(prefix),
+    );
+    if (!allowedPrefix)
+      throw Error(
+        `GitHub raw repository path is not allowlisted: ${decodedPath}`,
+      );
+  }
+  return parsed;
+}
+
+async function fetchAllowlistedResponse(urlString, signal, timeoutMs = 120000) {
+  let currentUrl = validateAllowlistedUrl(urlString).href;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    signal.throwIfAborted();
+    const response = await fetch(currentUrl, {
+      redirect: 'manual',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location');
+      if (!location || hop === MAX_REDIRECTS)
+        throw Error('Too many or invalid redirects from upstream host.');
+      const next = new URL(location, currentUrl).href;
+      currentUrl = validateAllowlistedUrl(next).href;
+      continue;
+    }
+    return response;
+  }
+  throw Error('Upstream redirect limit exceeded.');
+}
+
+async function hashAndCrcFile(file, signal) {
   const hash = createHash('sha256');
+  let crc = 0;
   let bytes = 0;
   const stream = createReadStream(file);
   try {
@@ -12,16 +157,36 @@ async function hashFile(file, signal) {
       signal.throwIfAborted();
       bytes += chunk.byteLength;
       hash.update(chunk);
+      crc = crc32Update(crc, chunk);
     }
   } finally {
     stream.destroy();
   }
-  return { bytes, sha256: hash.digest('hex') };
+  return { bytes, sha256: hash.digest('hex'), crc };
+}
+
+async function hashFile(file, signal) {
+  const checked = await hashAndCrcFile(file, signal);
+  return { bytes: checked.bytes, sha256: checked.sha256 };
+}
+
+function parseExpectedCrc(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : /^\d+$/.test(String(value))
+        ? Number(value)
+        : NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 0xffffffff)
+    throw Error('Invalid catalog CRC32 checksum.');
+  return parsed >>> 0;
 }
 
 class SourceDownloader {
   constructor(directory, inputs) {
     this.directory = directory;
+    this.dynamicDirectory = path.join(directory, 'dynamic');
     // Chapter recipes use a subset of one shared source manifest. IDs must not
     // depend on a source's position inside the selected chapter's input list.
     this.inputs = new Map();
@@ -36,11 +201,14 @@ class SourceDownloader {
     }
     this.pending = new Map();
     this.verified = new Map();
+    this.dynamicPending = new Map();
+    this.dynamicVerified = new Map();
     this.controller = new AbortController();
   }
   cancel() {
     this.controller.abort();
     this.pending.clear();
+    this.dynamicPending.clear();
     this.controller = new AbortController();
   }
   ensure(id) {
@@ -72,6 +240,253 @@ class SourceDownloader {
       sha256: input.sha256,
       filename: input.filename,
     };
+  }
+  getVerifiedDynamicFile(key) {
+    if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) return null;
+    const meta = this.dynamicVerified.get(key);
+    if (!meta) return null;
+    return {
+      file: path.join(this.dynamicDirectory, key),
+      bytes: meta.size,
+      sha256: meta.sha256,
+      crc: String(meta.crc),
+      filename: meta.filename,
+    };
+  }
+  async fetchAllowlisted(urlString, options = {}) {
+    const signal = this.controller.signal;
+    signal.throwIfAborted();
+    validateAllowlistedUrl(urlString);
+    const maxBytes =
+      options.maxBytes !== undefined
+        ? Number(options.maxBytes)
+        : DEFAULT_FETCH_MAX_BYTES;
+    if (
+      !Number.isSafeInteger(maxBytes) ||
+      maxBytes <= 0 ||
+      maxBytes > DEFAULT_ASSET_MAX_BYTES
+    )
+      throw Error('Invalid maxBytes limit for allowlisted fetch.');
+
+    const response = await fetchAllowlistedResponse(urlString, signal, 60000);
+    if (!response.ok)
+      throw Error(`Upstream source returned HTTP ${response.status}`);
+    if (!response.body) throw Error('Upstream source returned an empty body');
+    const contentLength = Number(response.headers.get('content-length') || 0);
+    if (contentLength > maxBytes)
+      throw Error('Upstream response exceeds maximum allowed size.');
+
+    const chunks = [];
+    let received = 0;
+    for await (const chunk of response.body) {
+      signal.throwIfAborted();
+      received += chunk.byteLength;
+      if (received > maxBytes)
+        throw Error('Upstream response exceeds maximum allowed size.');
+      chunks.push(chunk);
+    }
+    const bytes = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return {
+      bytes,
+      contentType:
+        response.headers.get('content-type') || 'application/octet-stream',
+      status: response.status,
+    };
+  }
+  ensureCatalogAsset(spec) {
+    if (!spec || typeof spec !== 'object')
+      return Promise.reject(Error('Invalid catalog asset specification.'));
+    let parsed;
+    try {
+      parsed = validateAllowlistedUrl(spec.url);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const expectedBytes = spec.bytes;
+    const maxBytes = spec.maxBytes ?? DEFAULT_ASSET_MAX_BYTES;
+    if (
+      !Number.isSafeInteger(expectedBytes) ||
+      expectedBytes <= 0 ||
+      !Number.isSafeInteger(maxBytes) ||
+      expectedBytes > maxBytes ||
+      maxBytes > DEFAULT_ASSET_MAX_BYTES
+    )
+      return Promise.reject(Error('Invalid catalog asset byte size.'));
+    let expectedCrc = null;
+    try {
+      expectedCrc = parseExpectedCrc(spec.crc);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const expectedSha256 =
+      typeof spec.sha256 === 'string' && spec.sha256
+        ? spec.sha256.toLowerCase()
+        : null;
+    if (expectedSha256 && !/^[a-f0-9]{64}$/.test(expectedSha256))
+      return Promise.reject(Error('Invalid catalog SHA-256 checksum.'));
+    if (expectedCrc === null && !expectedSha256)
+      return Promise.reject(
+        Error('Catalog asset requires CRC32 or SHA-256 verification.'),
+      );
+
+    const cacheKey =
+      expectedSha256 ??
+      createHash('sha256')
+        .update(`${parsed.href}|${expectedBytes}|${expectedCrc}`)
+        .digest('hex');
+
+    if (this.dynamicPending.has(cacheKey))
+      return this.dynamicPending.get(cacheKey);
+    const signal = this.controller.signal;
+    const normalizedSpec = {
+      key: cacheKey,
+      url: parsed.href,
+      bytes: expectedBytes,
+      crc: expectedCrc,
+      sha256: expectedSha256,
+      filename:
+        typeof spec.filename === 'string' && spec.filename
+          ? path.basename(spec.filename)
+          : path.basename(parsed.pathname) || 'asset.bin',
+    };
+    const job = this.loadDynamicAsset(normalizedSpec, signal).finally(() => {
+      if (this.dynamicPending.get(cacheKey) === job)
+        this.dynamicPending.delete(cacheKey);
+    });
+    this.dynamicPending.set(cacheKey, job);
+    return job;
+  }
+  async readCatalogAsset(spec) {
+    const signal = this.controller.signal;
+    const ensured = await this.ensureCatalogAsset(spec);
+    signal.throwIfAborted();
+    const body = await fs.readFile(ensured.file);
+    signal.throwIfAborted();
+    return new Uint8Array(body);
+  }
+  async loadDynamicAsset(spec, signal) {
+    signal.throwIfAborted();
+    await fs.mkdir(this.dynamicDirectory, { recursive: true });
+    const file = path.join(this.dynamicDirectory, spec.key);
+    try {
+      const stat = await fs.stat(file);
+      if (stat.isFile() && stat.size === spec.bytes) {
+        const cached = this.dynamicVerified.get(spec.key);
+        if (
+          cached &&
+          cached.size === stat.size &&
+          cached.mtimeMs === stat.mtimeMs
+        ) {
+          signal.throwIfAborted();
+          return {
+            key: spec.key,
+            file,
+            bytes: spec.bytes,
+            sha256: cached.sha256,
+            crc: String(cached.crc),
+            filename: spec.filename,
+            verified: true,
+          };
+        }
+        const checked = await hashAndCrcFile(file, signal);
+        const crcOk = spec.crc === null || checked.crc === spec.crc;
+        const shaOk = !spec.sha256 || checked.sha256 === spec.sha256;
+        if (checked.bytes === spec.bytes && crcOk && shaOk) {
+          this.dynamicVerified.set(spec.key, {
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+            sha256: checked.sha256,
+            crc: checked.crc,
+            filename: spec.filename,
+          });
+          signal.throwIfAborted();
+          return {
+            key: spec.key,
+            file,
+            bytes: spec.bytes,
+            sha256: checked.sha256,
+            crc: String(checked.crc),
+            filename: spec.filename,
+            verified: true,
+          };
+        }
+      }
+      this.dynamicVerified.delete(spec.key);
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+      this.dynamicVerified.delete(spec.key);
+    }
+
+    let last;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal.throwIfAborted();
+      const partial = file + '.' + randomUUID() + '.part';
+      try {
+        const response = await fetchAllowlistedResponse(
+          spec.url,
+          signal,
+          180000,
+        );
+        if (!response.ok)
+          throw Error(`Source returned HTTP ${response.status}`);
+        if (!response.body) throw Error('Source returned an empty body');
+        const handle = await fs.open(partial, 'wx');
+        const hash = createHash('sha256');
+        let crc = 0;
+        let bytes = 0;
+        try {
+          for await (const chunk of response.body) {
+            signal.throwIfAborted();
+            bytes += chunk.byteLength;
+            if (bytes > spec.bytes) throw Error('Catalog checksum mismatch');
+            hash.update(chunk);
+            crc = crc32Update(crc, chunk);
+            await handle.writeFile(chunk);
+          }
+        } finally {
+          await handle.close();
+        }
+        signal.throwIfAborted();
+        const sha256 = hash.digest('hex');
+        if (
+          bytes !== spec.bytes ||
+          (spec.crc !== null && crc !== spec.crc) ||
+          (spec.sha256 && sha256 !== spec.sha256)
+        )
+          throw Error('Catalog checksum mismatch');
+        signal.throwIfAborted();
+        await fs.rename(partial, file);
+        const stat = await fs.stat(file);
+        this.dynamicVerified.set(spec.key, {
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+          sha256,
+          crc,
+          filename: spec.filename,
+        });
+        return {
+          key: spec.key,
+          file,
+          bytes: spec.bytes,
+          sha256,
+          crc: String(crc),
+          filename: spec.filename,
+          verified: true,
+        };
+      } catch (error) {
+        last = error;
+        await fs.rm(partial, { force: true });
+        signal.throwIfAborted();
+      }
+    }
+    throw Error(
+      `${spec.filename}: ${last?.message || 'Download failed'}. Retry to reuse verified files.`,
+    );
   }
   async loadFile(input, signal) {
     signal.throwIfAborted();
@@ -178,4 +593,10 @@ class SourceDownloader {
     );
   }
 }
-module.exports = { SourceDownloader };
+
+module.exports = {
+  SourceDownloader,
+  ALLOWED_UPSTREAM_HOSTS,
+  validateAllowlistedUrl,
+  computeCrc32,
+};

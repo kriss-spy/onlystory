@@ -3,13 +3,17 @@ import globalSchema from '../../../scripts/ba-gl-schema-1.93.json' with { type: 
 
 const cacheName = 'onlystory.ba-source.v1';
 export const baDatabaseSchema = (config) => {
+  if (config?.schemaObject && typeof config.schemaObject === 'object')
+    return config.schemaObject;
   if (!config?.schema || config.schema === 'jp-1.73') return schema;
   if (config.schema === 'gl-1.93') return globalSchema;
   throw Error('Unknown pinned BA database schema');
 };
 const prefix = (config) => {
   const selected = baDatabaseSchema(config);
-  return `/__onlystory/ba-source-v1/${selected.databaseSha256}/${selected.schemaSnapshot}/`;
+  const dbKey = selected.databaseSha256 || selected.gameVersion || 'custom';
+  const snapKey = selected.schemaSnapshot || 'custom';
+  return `/__onlystory/ba-source-v1/${dbKey}/${snapKey}/`;
 };
 export async function cachedDatabaseChapter(group, config) {
   const cache = await caches.open(cacheName);

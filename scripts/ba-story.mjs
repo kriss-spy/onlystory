@@ -78,7 +78,14 @@ export function baScriptCommandSupported(command, action) {
     : presentationCommands.has(command.slice(1));
 }
 
-export function compileStory(input, characters) {
+export function compileStory(input, characters, options = {}) {
+  const tolerant = options?.tolerant === true;
+  const diagnostics = [];
+  const warn = (code, row, detail) => {
+    diagnostics.push(
+      row === undefined ? { code, detail } : { code, row, detail },
+    );
+  };
   input = applyBaSourceCorrections(input);
   if (
     !Number.isSafeInteger(input?.GroupId) ||
@@ -96,11 +103,18 @@ export function compileStory(input, characters) {
       hashedNames.set(c.CharacterName, c.NameJP);
   }
   // Communication portraits use a prefix in ScriptKr, but share the base name.
-  const nameOf = (name) =>
-    hashedNames.get(scriptNameHash(name)) ??
-    names.get(name) ??
-    (name.startsWith('통신') ? names.get(name.slice(2)) : undefined) ??
+  const nameOf = (name, rowIndex) => {
+    const resolved =
+      hashedNames.get(scriptNameHash(name)) ??
+      names.get(name) ??
+      (name.startsWith('통신') ? names.get(name.slice(2)) : undefined);
+    if (resolved !== undefined) return resolved;
+    if (tolerant) {
+      warn('unresolved-speaker', rowIndex, `Unresolved speaker: ${name}`);
+      return name;
+    }
     fail(`unresolved speaker ${name}`);
+  };
   const idOf = (row) => `${group}:${row}`;
   const nodes = [];
   const rowNodes = new Map();
@@ -113,24 +127,57 @@ export function compileStory(input, characters) {
       typeof row.TextJp !== 'string' ||
       !Number.isInteger(row.SelectionGroup) ||
       row.SelectionGroup < 0
-    )
+    ) {
+      if (tolerant) {
+        warn('invalid-row', index, `Skipped malformed row ${index}`);
+        rowKinds.push('command');
+        continue;
+      }
       fail(`invalid row ${index}`);
-    // Control flow beyond observed selection groups is deliberately rejected.
+    }
+    // Control flow beyond observed selection groups is deliberately rejected in strict mode.
     if (
       /#(?:jump|goto|label|if|else|endif|end|call|return)\b/i.test(row.ScriptKr)
-    )
-      fail(`unsupported control flow at row ${index}`);
+    ) {
+      if (tolerant) {
+        warn(
+          'unsupported-control-flow',
+          index,
+          `Ignored unsupported control flow command at row ${index}`,
+        );
+      } else {
+        fail(`unsupported control flow at row ${index}`);
+      }
+    }
     for (const line of row.ScriptKr.split('\n')
       .map(canonicalBaScriptLine)
       .filter(Boolean)) {
       const [command, action] = line.split(';');
       if (command.startsWith('#')) {
-        if (!baScriptCommandSupported(command, action))
+        if (!baScriptCommandSupported(command, action)) {
+          if (tolerant) {
+            warn(
+              'unsupported-command',
+              index,
+              `Ignored unsupported command ${command};${action ?? ''}`,
+            );
+            continue;
+          }
           fail(`unsupported command ${command};${action ?? ''} at ${index}`);
+        }
         const key = /^#[1-5]$/.test(command) ? `#actor;${action}` : command;
         retainedCommands[key] = (retainedCommands[key] ?? 0) + 1;
-      } else if (!/^[1-5]$/.test(command) && !/^\[n?s\d*\]/.test(command))
-        fail(`unsupported script syntax at ${index}`);
+      } else if (!/^[1-5]$/.test(command) && !/^\[n?s\d*\]/.test(command)) {
+        if (tolerant) {
+          warn(
+            'unsupported-syntax',
+            index,
+            `Ignored unrecognized script line: ${line.slice(0, 64)}`,
+          );
+        } else {
+          fail(`unsupported script syntax at ${index}`);
+        }
+      }
     }
     const normalizedScript = canonicalBaScript(row.ScriptKr);
     const video = /^#(?:video|videons2);/m.test(normalizedScript);
@@ -154,10 +201,20 @@ export function compileStory(input, characters) {
         .slice(index, end)
         .every((part) => !part.TextJp.trim());
     }
-    if (!row.TextJp.trim() && !video) {
-      if (/\[n?s\d*\]/.test(row.ScriptKr))
-        fail(`untranslated choice/branch at row ${index}`);
-      if (
+    let effectiveTextJp = row.TextJp;
+    if (!effectiveTextJp.trim() && !video) {
+      if (/\[n?s\d*\]/.test(row.ScriptKr)) {
+        if (tolerant) {
+          warn(
+            'untranslated-choice',
+            index,
+            `Fallback to ScriptKr choices at row ${index}`,
+          );
+          effectiveTextJp = row.ScriptKr;
+        } else {
+          fail(`untranslated choice/branch at row ${index}`);
+        }
+      } else if (
         !declaredTextGap &&
         row.ScriptKr.split('\n')
           .map(canonicalBaScriptLine)
@@ -175,9 +232,23 @@ export function compileStory(input, characters) {
               return !/^[.。…\s]*$/.test(line.split(';').slice(-1)[0]);
             return /^#(?:place|title);/.test(line);
           })
-      )
-        fail(`untranslated dialogue at row ${index}`);
-      if (!commandBranchEntry && !touch && !timeline) {
+      ) {
+        if (tolerant) {
+          warn(
+            'untranslated-dialogue',
+            index,
+            `Untranslated dialogue at row ${index}`,
+          );
+        } else {
+          fail(`untranslated dialogue at row ${index}`);
+        }
+      }
+      if (
+        !effectiveTextJp.trim() &&
+        !commandBranchEntry &&
+        !touch &&
+        !timeline
+      ) {
         rowKinds.push('command');
         continue;
       }
@@ -186,23 +257,24 @@ export function compileStory(input, characters) {
     let speaker = '';
     for (const line of row.ScriptKr.split('\n').map(canonicalBaScriptLine)) {
       const parts = line.split(';');
-      if (parts[0] === '#na' && parts.length >= 3) speaker = nameOf(parts[1]);
+      if (parts[0] === '#na' && parts.length >= 3)
+        speaker = nameOf(parts[1], index);
       if (/^[1-5]$/.test(parts[0]) && parts.length >= 4)
-        speaker = nameOf(parts[1]);
+        speaker = nameOf(parts[1], index);
     }
     const node = {
       id: idOf(index),
       kind: video ? 'video' : selection.length ? 'choice' : 'text',
       speaker,
       text: localized(
-        selection.length || timeline ? '' : plainText(row.TextJp),
+        selection.length || timeline ? '' : plainText(effectiveTextJp),
       ),
       scene: {
         background: 'platform',
         actors: [],
         window: speaker ? 'dialogue' : 'narration',
-        ...(parseBaText(row.TextJp).pauses.length
-          ? { textPauses: parseBaText(row.TextJp).pauses }
+        ...(parseBaText(effectiveTextJp).pauses.length
+          ? { textPauses: parseBaText(effectiveTextJp).pauses }
           : {}),
         ...(commandBranchEntry || touch || timeline
           ? { autoAdvance: true, window: 'system' }
@@ -217,28 +289,62 @@ export function compileStory(input, characters) {
       },
     };
     if (selection.length) {
-      const labels = [...row.TextJp.matchAll(/^\[n?s(\d*)\]\s*(.+)$/gm)];
+      let labels = [...effectiveTextJp.matchAll(/^\[n?s(\d*)\]\s*(.+)$/gm)];
       if (
         labels.length !== selection.length ||
         labels.some((l, i) => l[1] !== selection[i][1])
-      )
-        fail(`choice translation mismatch at ${index}`);
-      node.choices = labels.map((label) => {
+      ) {
+        if (tolerant) {
+          warn(
+            'choice-translation-mismatch',
+            index,
+            `Choice label mismatch at row ${index}; using source selection keys`,
+          );
+          labels = selection;
+        } else {
+          fail(`choice translation mismatch at ${index}`);
+        }
+      }
+      const seenKeys = new Set();
+      node.choices = [];
+      for (const label of labels) {
         const key = Number(label[1]);
-        if (labels.filter((other) => other[1] === label[1]).length !== 1)
+        if (seenKeys.has(key)) {
+          if (tolerant) {
+            warn(
+              'duplicate-selection-group',
+              index,
+              `Duplicate selection group ${key} at row ${index}`,
+            );
+            continue;
+          }
           fail(`duplicate selection group ${key} at ${index}`);
-        return {
+        }
+        seenKeys.add(key);
+        node.choices.push({
           id: `s${key}`,
           label: localized(plainText(label[2])),
           next: '',
-        };
-      });
-    } else if (/\[n?s\d*\]/.test(row.TextJp))
-      fail(`unmatched choice at ${index}`);
+        });
+      }
+    } else if (/\[n?s\d*\]/.test(effectiveTextJp)) {
+      if (tolerant) {
+        warn(
+          'unmatched-choice',
+          index,
+          `Unmatched choice markup at row ${index}`,
+        );
+      } else {
+        fail(`unmatched choice at ${index}`);
+      }
+    }
     nodes.push(node);
     rowNodes.set(index, node);
     rowKinds.push(
-      commandBranchEntry || touch || timeline || (video && !row.TextJp.trim())
+      commandBranchEntry ||
+        touch ||
+        timeline ||
+        (video && !effectiveTextJp.trim())
         ? 'command'
         : selection.length
           ? 'choice'
@@ -260,14 +366,32 @@ export function compileStory(input, characters) {
       if (
         rows[index + 1]?.SelectionGroup !== rows[index].SelectionGroup &&
         rows[index + 1]?.SelectionGroup
-      )
-        fail(`unexpected response after single prompt at ${index}`);
+      ) {
+        if (tolerant) {
+          warn(
+            'unexpected-choice-response',
+            index,
+            `Unexpected response after single prompt at row ${index}`,
+          );
+        } else {
+          fail(`unexpected response after single prompt at ${index}`);
+        }
+      }
       node.choices[0].next =
         nodes.find((n) => n.source.row > index)?.id ?? `${group}:end`;
-      return { end: index + 1, tails: [] };
+      return { end: index + 1, remoteEnd: index + 1, tails: [] };
     }
-    if (node.choices.some((c) => c.id === 's0'))
-      fail(`mixed unnumbered choices at ${index}`);
+    if (node.choices.some((c) => c.id === 's0')) {
+      if (tolerant) {
+        warn(
+          'mixed-unnumbered-choices',
+          index,
+          `Mixed unnumbered choices at row ${index}`,
+        );
+      } else {
+        fail(`mixed unnumbered choices at ${index}`);
+      }
+    }
     const allowed = new Set(node.choices.map((c) => Number(c.id.slice(1))));
     const starts = new Map();
     const tails = [];
@@ -301,7 +425,17 @@ export function compileStory(input, characters) {
     const seen = new Set();
     while (cursor < rows.length && allowed.has(rows[cursor].SelectionGroup)) {
       const key = rows[cursor].SelectionGroup;
-      if (seen.has(key)) fail(`noncontiguous branch at ${cursor}`);
+      if (seen.has(key)) {
+        if (tolerant) {
+          warn(
+            'noncontiguous-branch',
+            cursor,
+            `Noncontiguous branch at row ${cursor}`,
+          );
+          break;
+        }
+        fail(`noncontiguous branch at ${cursor}`);
+      }
       let branchStart;
       let branchTails = [];
       while (cursor < rows.length && rows[cursor].SelectionGroup === key) {
@@ -351,7 +485,27 @@ export function compileStory(input, characters) {
       }
       tails.push(...branchTails);
     }
-    if (seen.size !== allowed.size) fail(`missing response branch at ${index}`);
+    if (seen.size !== allowed.size) {
+      if (tolerant) {
+        warn(
+          'missing-response-branch',
+          index,
+          `Missing response branch at row ${index}; connecting directly to join`,
+        );
+        for (const choice of node.choices) {
+          const key = Number(choice.id.slice(1));
+          if (!starts.has(key)) {
+            tails.push({
+              set next(value) {
+                choice.next = value;
+              },
+            });
+          }
+        }
+      } else {
+        fail(`missing response branch at ${index}`);
+      }
+    }
     for (const choice of node.choices) {
       const target = starts.get(Number(choice.id.slice(1)));
       if (target) choice.next = target;
@@ -369,9 +523,15 @@ export function compileStory(input, characters) {
       nodes.find((n) => n.source.row >= result.end)?.id ?? `${group}:end`;
     connect(result.tails, join);
   }
-  for (const [index, row] of rows.entries())
-    if (row.SelectionGroup && !claimed.has(index))
-      fail(`orphan response at ${index}`);
+  for (const [index, row] of rows.entries()) {
+    if (row.SelectionGroup && !claimed.has(index)) {
+      if (tolerant) {
+        warn('orphan-response', index, `Orphan response row ${index}`);
+      } else {
+        fail(`orphan response at ${index}`);
+      }
+    }
+  }
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
     if (node.kind !== 'choice' && !node.next)
@@ -402,5 +562,6 @@ export function compileStory(input, characters) {
       kind: rowKinds[index],
       nodeId: rowNodes.get(index)?.id ?? null,
     })),
+    ...(diagnostics.length ? { diagnostics } : {}),
   };
 }

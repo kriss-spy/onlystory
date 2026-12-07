@@ -246,3 +246,72 @@ test(
     );
   },
 );
+
+test('compileBaScenes tolerant mode degrades unknown expressions, emotions, effects, and missing media', () => {
+  const source = {
+    GroupId: 990200,
+    content: [
+      {
+        GroupId: 990200,
+        SelectionGroup: 0,
+        BGName: 999999,
+        BGMId: 8888,
+        Sound: 'Missing_SE',
+        VoiceJp: 'Missing_Voice',
+        Transition: 0,
+        BGEffect: 777777,
+        ScriptKr:
+          '1;Arona;99;Hi\n#1;em;FutureEmoji\n#1;fx;FutureActorFx\n#fx;FutureGlobalFx',
+        TextJp: 'こんにちは',
+      },
+    ],
+  };
+  const chapter = {
+    id: 'ba-jp-990200',
+    nodes: [{ id: '990200:0', source: { row: 0 } }, { id: '990200:end' }],
+  };
+  const assets = {
+    version: 1,
+    region: 'JP',
+    backgrounds: {},
+    characters: {
+      Arona: { model: 'arona_spr', expressionNames: ['01', '02'] },
+    },
+    music: {},
+    sounds: {},
+    voices: {},
+    emotions: {},
+    effects: {},
+    transitions: {},
+    files: [],
+  };
+
+  // Strict mode rejects missing background
+  assert.throws(() => compileBaScenes(source, chapter, assets));
+
+  // Tolerant mode succeeds and records structured diagnostics + degradation warnings
+  const program = compileBaScenes(source, chapter, assets, { tolerant: true });
+  assert.equal(program.id, 'ba-jp-990200');
+  assert.equal(program.steps.length, 2);
+  const codes = new Set(program.diagnostics.map((d) => d.code));
+  assert.ok(codes.has('missing-bgname'));
+  assert.ok(codes.has('missing-bgm'));
+  assert.ok(codes.has('missing-sound'));
+  assert.ok(codes.has('missing-voicejp'));
+  assert.ok(codes.has('unsupported-bg-effect'));
+  assert.ok(codes.has('unknown-expression'));
+  assert.ok(codes.has('unknown-emotion'));
+  assert.ok(codes.has('unsupported-actor-effect'));
+  assert.ok(codes.has('unsupported-scene-effect'));
+  assert.ok(
+    program.warnings.some((w) => w.behavior === 'keep-previous-expression'),
+  );
+  assert.ok(
+    program.warnings.some((w) => w.behavior === 'omit-unknown-emotion'),
+  );
+  assert.ok(
+    program.warnings.some(
+      (w) => w.behavior === 'omit-unsupported-actor-effect',
+    ),
+  );
+});

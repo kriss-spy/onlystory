@@ -4,7 +4,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { SourceDownloader } from '../desktop/source-downloader.cjs';
+import {
+  SourceDownloader,
+  validateAllowlistedUrl,
+  computeCrc32,
+} from '../desktop/source-downloader.cjs';
 import { MediaConverter } from '../desktop/media-converter.cjs';
 import ffmpeg from 'ffmpeg-static';
 import { execFileSync } from 'node:child_process';
@@ -299,6 +303,141 @@ test('SourceDownloader.ensure caches verified disk state and re-verifies if disk
     globalThis.fetch = async () => new Response(corrupt);
     await assert.rejects(downloader.ensure(42), /checksum mismatch/);
     assert.equal(downloader.getVerifiedFile(42), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CRC32/size security rules', async () => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-allowlist-test-'),
+  );
+  const originalFetch = globalThis.fetch;
+  try {
+    // Valid allowlisted upstream URLs
+    assert.ok(
+      validateAllowlistedUrl(
+        'https://storage.sekai.best/sekai-cn-assets/event_story/test.asset',
+      ),
+    );
+    assert.ok(
+      validateAllowlistedUrl(
+        'https://raw.githubusercontent.com/Sekai-World/sekai-master-db-cn-diff/main/events.json',
+      ),
+    );
+    assert.ok(
+      validateAllowlistedUrl(
+        'https://prod-clientpatch.bluearchiveyostar.com/r96/TableBundles/TableCatalog.json',
+      ),
+    );
+
+    // Rejections: arbitrary hosts, HTTP, loopback/private IPs, credentials, ports, path traversal, unallowlisted GitHub repos
+    for (const bad of [
+      'http://storage.sekai.best/test.json',
+      'https://evil.example/payload.bin',
+      'https://raw.githubusercontent.com/attacker/repo/main/events.json',
+      'https://127.0.0.1/secret',
+      'https://localhost/secret',
+      'https://[::1]/secret',
+      'https://192.168.1.10/secret',
+      'https://10.0.0.1/secret',
+      'https://user:pass@storage.sekai.best/test.json',
+      'https://storage.sekai.best:8443/test.json',
+      'https://storage.sekai.best/sekai-cn-assets/../secret',
+      'https://storage.sekai.best/sekai-cn-assets/%2e%2e/secret',
+      'https://storage.sekai.best/sekai-cn-assets/foo%5cbar',
+    ]) {
+      assert.throws(() => validateAllowlistedUrl(bad), bad);
+    }
+
+    const downloader = new SourceDownloader(directory, []);
+    const payload = new TextEncoder().encode('catalog-verified-ba-pack');
+    const crc = computeCrc32(payload);
+    const sha256 = createHash('sha256').update(payload).digest('hex');
+
+    let fetches = 0;
+    globalThis.fetch = async (url) => {
+      fetches++;
+      if (url.includes('redirect-evil')) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example/steal' },
+        });
+      }
+      if (url.includes('huge.json')) {
+        return new Response(new Uint8Array(2048));
+      }
+      return new Response(payload, {
+        headers: { 'content-type': 'application/octet-stream' },
+      });
+    };
+
+    // Valid allowlisted fetch
+    const fetched = await downloader.fetchAllowlisted(
+      'https://raw.githubusercontent.com/Sekai-World/sekai-master-db-cn-diff/main/events.json',
+      { maxBytes: 1024 },
+    );
+    assert.deepEqual(fetched.bytes, payload);
+
+    // Reject redirect to non-allowlisted host
+    await assert.rejects(
+      downloader.fetchAllowlisted('https://storage.sekai.best/redirect-evil'),
+      /not allowlisted/,
+    );
+
+    // Reject oversized response
+    await assert.rejects(
+      downloader.fetchAllowlisted('https://storage.sekai.best/huge.json', {
+        maxBytes: 1024,
+      }),
+      /exceeds maximum allowed size/,
+    );
+
+    // Valid CRC32 + size catalog-verified asset download and disk cache reuse
+    const assetUrl =
+      'https://prod-clientpatch.bluearchiveyostar.com/r99/MediaResources/BG_Test.jpg';
+    const beforeCount = fetches;
+    const ensured = await downloader.ensureCatalogAsset({
+      url: assetUrl,
+      bytes: payload.byteLength,
+      crc: String(crc),
+      filename: 'BG_Test.jpg',
+    });
+    assert.equal(ensured.verified, true);
+    assert.equal(ensured.sha256, sha256);
+    assert.equal(ensured.crc, String(crc));
+    assert.equal(fetches, beforeCount + 1);
+    assert.ok(downloader.getVerifiedDynamicFile(ensured.key));
+
+    // Reuse disk cache without hitting network
+    globalThis.fetch = async () => {
+      throw Error('Offline');
+    };
+    const cachedBytes = await downloader.readCatalogAsset({
+      url: assetUrl,
+      bytes: payload.byteLength,
+      crc,
+    });
+    assert.deepEqual(cachedBytes, payload);
+
+    // Reject CRC32 mismatch and missing verification metadata
+    globalThis.fetch = async () => new Response(payload);
+    await assert.rejects(
+      downloader.ensureCatalogAsset({
+        url: 'https://prod-clientpatch.bluearchiveyostar.com/r99/MediaResources/Bad.jpg',
+        bytes: payload.byteLength,
+        crc: (crc ^ 1) >>> 0,
+      }),
+      /Catalog checksum mismatch/,
+    );
+    await assert.rejects(
+      downloader.ensureCatalogAsset({
+        url: assetUrl,
+        bytes: payload.byteLength,
+      }),
+      /requires CRC32 or SHA-256/,
+    );
   } finally {
     globalThis.fetch = originalFetch;
     await fs.rm(directory, { recursive: true, force: true });

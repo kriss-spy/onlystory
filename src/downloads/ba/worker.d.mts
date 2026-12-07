@@ -4,6 +4,7 @@ export function run(args: {
   files: unknown[];
   preverifiedReused?: { url: string; bytes: number; sha256: string }[];
   parallelWorkers?: number;
+  tolerant?: boolean;
   onProgress?: (message: string, done: number, total: number) => void;
   onWritten?: (url: string) => void;
   runPoolTask?: (
@@ -24,11 +25,13 @@ export function run(args: {
   installationFiles: string[];
   coverage: unknown;
   warnings: unknown[];
+  diagnostics?: { code: string; row?: number; detail: string }[];
 }>;
 
 export function processBundle(args: {
   payload: Uint8Array;
   targets: unknown[];
+  tolerant?: boolean;
   encodeTexture?:
     | ((
         rgba: Uint8Array,
@@ -42,4 +45,5 @@ export function processBundle(args: {
   produced: { url: string; bytes: number; sha256: string }[];
   audio: unknown[];
   writtenKeys: string[];
+  diagnostics?: { code: string; row?: number; detail: string }[];
 }>;

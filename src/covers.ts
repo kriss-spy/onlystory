@@ -1,6 +1,7 @@
 import artwork from './cover-art.json';
 import type { CSSProperties } from 'react';
 import { catalogAssetUrl } from './catalog-assets';
+import { getUserCover } from './downloads/user-catalog';
 
 export interface CoverArt {
   url: string;
@@ -45,5 +46,6 @@ export const eventArtwork = (event: {
   id: string;
 }): CoverArt | undefined =>
   bundled(
-    (artwork.events as Record<string, CoverArt>)[`${event.game}:${event.id}`],
+    (artwork.events as Record<string, CoverArt>)[`${event.game}:${event.id}`] ??
+      getUserCover(event.game, event.id),
   );

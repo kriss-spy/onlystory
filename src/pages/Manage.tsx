@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, Download, RotateCw, Search, Trash2, X } from 'lucide-react';
-import { episodes, gameById, games } from '../content';
+import { allEpisodes, gameById, games } from '../content';
 import { isInstalled, useStore } from '../store';
 import type { Transfer } from '../store';
 import { gamePreferences, type Episode, type GameId } from '../model';
@@ -13,7 +13,17 @@ import { useI18n } from '../i18n';
 
 export function ManagePage() {
   const { t } = useI18n();
-  const { data, transfers, download, cancel, remove, preferences } = useStore();
+  const {
+    data,
+    userCatalog,
+    transfers,
+    download,
+    cancel,
+    remove,
+    preferences,
+  } = useStore();
+  void userCatalog;
+  const episodes = allEpisodes();
   const localLibrary = useLocalLibrary();
   const canDownload = (episode: Episode) =>
     episode.origin !== 'game' ||

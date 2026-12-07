@@ -133,6 +133,7 @@ export function rewriteModel(
 export function compileChapter(
   source: unknown,
   chapter: PjskRecipe = recipe as unknown as PjskRecipe,
+  options: { tolerant?: boolean } = {},
 ) {
   const scenario = source as { ScenarioId?: string };
   if (
@@ -167,6 +168,7 @@ export function compileChapter(
       report: { sourceIdentity: { sourceSha256: chapter.scenario.sha256 } },
     },
     chapter.media as Program['media'],
+    options,
   );
   return {
     program,

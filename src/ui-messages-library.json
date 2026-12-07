@@ -854,5 +854,265 @@
   "Save guide for a coding agent": {
     "zh-CN": "保存编程代理设置指南",
     "ja": "エージェント向けガイドを保存"
+  },
+  "Live story discovery": {
+    "zh-CN": "实时故事发现",
+    "ja": "ライブストーリー検出"
+  },
+  "Discover newly released stories directly from official catalogs without waiting for an app update.": {
+    "zh-CN": "直接从官方目录发现最新发布的剧情，无需等待应用更新。",
+    "ja": "アプリの更新を待たずに、公式カタログから新しく公開されたストーリーを検出します。"
+  },
+  "Sync Project SEKAI": {
+    "zh-CN": "同步世界计划",
+    "ja": "プロジェクトセカイを同期"
+  },
+  "Syncing Project SEKAI…": {
+    "zh-CN": "正在同步世界计划…",
+    "ja": "プロジェクトセカイを同期中…"
+  },
+  "Sync Blue Archive": {
+    "zh-CN": "同步蔚蓝档案",
+    "ja": "ブルーアーカイブを同期"
+  },
+  "Syncing Blue Archive…": {
+    "zh-CN": "正在同步蔚蓝档案…",
+    "ja": "ブルーアーカイブを同期中…"
+  },
+  "Requires the desktop app. On the web, use Blue Archive local folder import below.": {
+    "zh-CN": "需要桌面应用。网页端请使用下方蔚蓝档案本地文件夹导入。",
+    "ja": "デスクトップアプリが必要です。Web では下のローカルフォルダーインポートを使用してください。"
+  },
+  "Blue Archive live sync requires the desktop app. In a web browser, import local BA files below.": {
+    "zh-CN": "蔚蓝档案实时同步需要桌面应用。在浏览器中，请使用下方本地文件导入。",
+    "ja": "ブルーアーカイブのライブ同期にはデスクトップアプリが必要です。ブラウザーでは下からローカルファイルをインポートしてください。"
+  },
+  "Project SEKAI last synced: {time}": {
+    "zh-CN": "世界计划上次同步：{time}",
+    "ja": "プロジェクトセカイ最終同期：{time}"
+  },
+  "Blue Archive last synced: {time} ({version})": {
+    "zh-CN": "蔚蓝档案上次同步：{time}（{version}）",
+    "ja": "ブルーアーカイブ最終同期：{time}（{version}）"
+  },
+  "Import BA local folder": {
+    "zh-CN": "导入蔚蓝档案本地文件夹",
+    "ja": "BA ローカルフォルダーをインポート"
+  },
+  "Scanning BA folder…": {
+    "zh-CN": "正在扫描蔚蓝档案文件夹…",
+    "ja": "BA フォルダーをスキャン中…"
+  },
+  "Choose BA ExcelDB / packs": {
+    "zh-CN": "选择 BA ExcelDB / 资源包",
+    "ja": "BA ExcelDB / パックを選択"
+  },
+  "Choose Blue Archive local folder": {
+    "zh-CN": "选择蔚蓝档案本地文件夹",
+    "ja": "ブルーアーカイブのローカルフォルダーを選択"
+  },
+  "Choose Blue Archive local files": {
+    "zh-CN": "选择蔚蓝档案本地文件",
+    "ja": "ブルーアーカイブのローカルファイルを選択"
+  },
+  "Checking Project SEKAI catalog…": {
+    "zh-CN": "正在检查世界计划目录…",
+    "ja": "プロジェクトセカイのカタログを確認中…"
+  },
+  "Fetching Project SEKAI catalog metadata…": {
+    "zh-CN": "正在获取世界计划目录元数据…",
+    "ja": "プロジェクトセカイのカタログ情報を取得中…"
+  },
+  "Project SEKAI sync complete: {count} new stories discovered.": {
+    "zh-CN": "世界计划同步完成：发现 {count} 篇新故事。",
+    "ja": "プロジェクトセカイ同期完了：{count} 話の新しいストーリーを検出しました。"
+  },
+  "Project SEKAI catalog is up to date.": {
+    "zh-CN": "世界计划目录已是最新。",
+    "ja": "プロジェクトセカイのカタログは最新です。"
+  },
+  "Project SEKAI sync failed.": {
+    "zh-CN": "世界计划同步失败。",
+    "ja": "プロジェクトセカイの同期に失敗しました。"
+  },
+  "Checking Blue Archive catalog…": {
+    "zh-CN": "正在检查蔚蓝档案目录…",
+    "ja": "ブルーアーカイブのカタログを確認中…"
+  },
+  "Checking Blue Archive catalog version…": {
+    "zh-CN": "正在检查蔚蓝档案目录版本…",
+    "ja": "ブルーアーカイブのカタログバージョンを確認中…"
+  },
+  "Fetching Blue Archive TableCatalog…": {
+    "zh-CN": "正在获取蔚蓝档案 TableCatalog…",
+    "ja": "ブルーアーカイブの TableCatalog を取得中…"
+  },
+  "Downloading verified ExcelDB.db…": {
+    "zh-CN": "正在下载并校验 ExcelDB.db…",
+    "ja": "検証済み ExcelDB.db をダウンロード中…"
+  },
+  "Decrypting Blue Archive database…": {
+    "zh-CN": "正在解密蔚蓝档案数据库…",
+    "ja": "ブルーアーカイブのデータベースを復号中…"
+  },
+  "Scanning stories in ExcelDB…": {
+    "zh-CN": "正在扫描 ExcelDB 中的故事…",
+    "ja": "ExcelDB 内のストーリーをスキャン中…"
+  },
+  "Blue Archive catalog is up to date ({version}).": {
+    "zh-CN": "蔚蓝档案目录已是最新（{version}）。",
+    "ja": "ブルーアーカイブのカタログは最新です（{version}）。"
+  },
+  "Blue Archive sync complete: {count} new stories discovered.": {
+    "zh-CN": "蔚蓝档案同步完成：发现 {count} 篇新故事。",
+    "ja": "ブルーアーカイブ同期完了：{count} 話の新しいストーリーを検出しました。"
+  },
+  "Blue Archive catalog checked: no new stories found.": {
+    "zh-CN": "蔚蓝档案目录已检查：未发现新故事。",
+    "ja": "ブルーアーカイブのカタログを確認しました：新しいストーリーはありません。"
+  },
+  "Blue Archive sync failed.": {
+    "zh-CN": "蔚蓝档案同步失败。",
+    "ja": "ブルーアーカイブの同期に失敗しました。"
+  },
+  "Scanning selected Blue Archive folder…": {
+    "zh-CN": "正在扫描所选蔚蓝档案文件夹…",
+    "ja": "選択したブルーアーカイブフォルダーをスキャン中…"
+  },
+  "Discovered {count} Blue Archive stories from local files.": {
+    "zh-CN": "从本地文件发现了 {count} 篇蔚蓝档案故事。",
+    "ja": "ローカルファイルから {count} 話のブルーアーカイブストーリーを検出しました。"
+  },
+  "No new Blue Archive stories found in the selected files.": {
+    "zh-CN": "所选文件中未发现新的蔚蓝档案故事。",
+    "ja": "選択したファイルに新しいブルーアーカイブストーリーは見つかりませんでした。"
+  },
+  "Could not read Blue Archive files.": {
+    "zh-CN": "无法读取蔚蓝档案文件。",
+    "ja": "ブルーアーカイブのファイルを読み込めませんでした。"
+  },
+  "Discovered stories ({count})": {
+    "zh-CN": "已发现的故事（{count}）",
+    "ja": "検出されたストーリー（{count}）"
+  },
+  "No user-discovered stories yet. Sync a catalog or import local Blue Archive files to add newly released chapters.": {
+    "zh-CN": "尚无用户发现的故事。同步目录或导入本地蔚蓝档案文件即可添加新章节。",
+    "ja": "検出されたストーリーはまだありません。カタログを同期するかローカルのブルーアーカイブファイルをインポートしてください。"
+  },
+  " · {count} compatibility notes": {
+    "zh-CN": " · {count} 条兼容说明",
+    "ja": " · 互換性メモ {count} 件"
+  },
+  "Remove discovered {title}": {
+    "zh-CN": "移除已发现的{title}",
+    "ja": "検出された {title} を削除"
+  },
+  "Remove": {
+    "zh-CN": "移除",
+    "ja": "削除"
+  },
+  "Remove all discovered stories": {
+    "zh-CN": "移除全部已发现的故事",
+    "ja": "検出されたストーリーをすべて削除"
+  },
+  "Blue Archive schema & endpoint config": {
+    "zh-CN": "蔚蓝档案 Schema 与端点配置",
+    "ja": "ブルーアーカイブ スキーマ・エンドポイント設定"
+  },
+  "Region": {
+    "zh-CN": "服务器区域",
+    "ja": "リージョン"
+  },
+  "Blue Archive config region": {
+    "zh-CN": "蔚蓝档案配置区域",
+    "ja": "ブルーアーカイブ設定リージョン"
+  },
+  "Active schema: {version} ({source})": {
+    "zh-CN": "当前 Schema：{version}（{source}）",
+    "ja": "使用中のスキーマ：{version}（{source}）"
+  },
+  "Active endpoint: {label} ({source})": {
+    "zh-CN": "当前端点：{label}（{source}）",
+    "ja": "使用中のエンドポイント：{label}（{source}）"
+  },
+  "Custom": {
+    "zh-CN": "自定义",
+    "ja": "カスタム"
+  },
+  "Bundled": {
+    "zh-CN": "内置",
+    "ja": "同梱"
+  },
+  "Import schema JSON": {
+    "zh-CN": "导入 Schema JSON",
+    "ja": "スキーマ JSON をインポート"
+  },
+  "Import endpoint JSON": {
+    "zh-CN": "导入端点配置 JSON",
+    "ja": "エンドポイント JSON をインポート"
+  },
+  "Reset to defaults": {
+    "zh-CN": "恢复默认",
+    "ja": "初期設定に戻す"
+  },
+  "Reset Blue Archive config to defaults.": {
+    "zh-CN": "已将蔚蓝档案配置恢复为默认。",
+    "ja": "ブルーアーカイブ設定を初期状態に戻しました。"
+  },
+  "Load config from allowlisted HTTPS URL": {
+    "zh-CN": "从白名单 HTTPS URL 加载配置",
+    "ja": "許可済み HTTPS URL から設定を読み込む"
+  },
+  "Allowlisted config URL": {
+    "zh-CN": "白名单配置 URL",
+    "ja": "許可済み設定 URL"
+  },
+  "Fetch schema URL": {
+    "zh-CN": "加载 Schema URL",
+    "ja": "スキーマ URL を取得"
+  },
+  "Fetch endpoint URL": {
+    "zh-CN": "加载端点 URL",
+    "ja": "エンドポイント URL を取得"
+  },
+  "Select BA schema JSON file": {
+    "zh-CN": "选择 BA Schema JSON 文件",
+    "ja": "BA スキーマ JSON ファイルを選択"
+  },
+  "Select BA endpoint config JSON file": {
+    "zh-CN": "选择 BA 端点配置 JSON 文件",
+    "ja": "BA エンドポイント設定 JSON ファイルを選択"
+  },
+  "Loaded custom BA schema ({version}).": {
+    "zh-CN": "已加载自定义 BA Schema（{version}）。",
+    "ja": "カスタム BA スキーマ（{version}）を読み込みました。"
+  },
+  "Loaded custom BA endpoint config ({label}).": {
+    "zh-CN": "已加载自定义 BA 端点配置（{label}）。",
+    "ja": "カスタム BA エンドポイント設定（{label}）を読み込みました。"
+  },
+  "The configuration file is invalid.": {
+    "zh-CN": "配置文件无效。",
+    "ja": "設定ファイルが無効です。"
+  },
+  "Could not load configuration from URL.": {
+    "zh-CN": "无法从该 URL 加载配置。",
+    "ja": "URL から設定を読み込めませんでした。"
+  },
+  "Import local media files": {
+    "zh-CN": "导入本地媒体文件",
+    "ja": "ローカルメディアファイルをインポート"
+  },
+  "Select a folder with original Blue Archive media files, or import text directly in best-effort mode.": {
+    "zh-CN": "选择包含蔚蓝档案原始媒体文件的文件夹，或在兼容模式下直接导入文本。",
+    "ja": "ブルーアーカイブの元メディアファイルを含むフォルダーを選択するか、互換モードでテキストを直接インポートします。"
+  },
+  "{count} local files selected.": {
+    "zh-CN": "已选择 {count} 个本地文件。",
+    "ja": "{count} 個のローカルファイルを選択済み。"
+  },
+  "Best-effort compatibility notes ({count})": {
+    "zh-CN": "兼容模式说明（{count}）",
+    "ja": "互換モードの注記（{count}）"
   }
 }

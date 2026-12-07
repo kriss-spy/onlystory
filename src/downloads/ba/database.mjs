@@ -13,12 +13,17 @@ const utf8Fatal = new TextDecoder('utf-8', { fatal: true });
 const emptyBytes = new Uint8Array(0);
 let sqlJsPromise;
 
-function loadSqlJs() {
+export function loadSqlJs() {
   if (!sqlJsPromise) {
-    sqlJsPromise = initSqlJs({
-      locateFile: () =>
-        new URL('/vendor/sqlite/sql-wasm.wasm', self.location.href).href,
-    }).catch((error) => {
+    const hasLocation = typeof self !== 'undefined' && !!self.location?.href;
+    sqlJsPromise = initSqlJs(
+      hasLocation
+        ? {
+            locateFile: () =>
+              new URL('/vendor/sqlite/sql-wasm.wasm', self.location.href).href,
+          }
+        : undefined,
+    ).catch((error) => {
       sqlJsPromise = undefined;
       throw error;
     });

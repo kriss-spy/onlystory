@@ -18,6 +18,11 @@ import { decodeGfl1Story } from './playback/gfl1/story';
 import pjskDownloadRecipe from './downloads/pjsk-mmj-01-01.json';
 import { pjskDownloads } from './downloads/pjsk-catalog';
 import pjskTitles from './pjsk-localized-titles.json';
+import {
+  getUserCatalogRevision,
+  getUserCatalogSnapshot,
+  mergeEpisodesWithUserCatalog,
+} from './downloads/user-catalog';
 // New integrations remain optional in a clean checkout or restored GFL2 library.
 const gfl1Imports = import.meta.glob('./generated/gfl1-catalog.json', {
   eager: true,
@@ -193,13 +198,51 @@ export const episodes = [
   ...(fullEvent ? openingEpisodes : []),
   ...examples,
 ];
-export const episodeById = (id: string | undefined) =>
-  episodes.find((episode) => episode.id === id);
+export const builtInEpisodeIds = new Set(episodes.map((episode) => episode.id));
+
+let cachedMergedRevision = -1;
+let cachedMergedEpisodes: Episode[] = episodes;
+let cachedMergedById = new Map(
+  episodes.map((episode) => [episode.id, episode]),
+);
+let cachedMergedEvents = groupStoryEvents(episodes);
+
+function syncMergedCatalog() {
+  const rev = getUserCatalogRevision();
+  if (rev === cachedMergedRevision) return;
+  cachedMergedRevision = rev;
+  const userEpisodes = getUserCatalogSnapshot().episodes;
+  cachedMergedEpisodes = mergeEpisodesWithUserCatalog(episodes, userEpisodes);
+  cachedMergedById = new Map(
+    cachedMergedEpisodes.map((episode) => [episode.id, episode]),
+  );
+  cachedMergedEvents = groupStoryEvents(cachedMergedEpisodes);
+}
+
+export const allEpisodes = (): Episode[] => {
+  syncMergedCatalog();
+  return cachedMergedEpisodes;
+};
+export const episodeById = (id: string | undefined) => {
+  if (!id) return undefined;
+  syncMergedCatalog();
+  return cachedMergedById.get(id);
+};
 export const storyEvents = groupStoryEvents(episodes);
-export const eventById = (game: string | undefined, id: string | undefined) =>
-  storyEvents.find((event) => event.game === game && event.id === id);
+export const allStoryEvents = () => {
+  syncMergedCatalog();
+  return cachedMergedEvents;
+};
+export const eventById = (game: string | undefined, id: string | undefined) => {
+  if (!game || !id) return undefined;
+  syncMergedCatalog();
+  return cachedMergedEvents.find(
+    (event) => event.game === game && event.id === id,
+  );
+};
 export const eventForEpisode = (episode: Episode) =>
-  eventById(episode.game, eventIdFor(episode))!;
+  eventById(episode.game, eventIdFor(episode)) ??
+  groupStoryEvents([episode])[0];
 const loaded = new Map<string, Promise<Episode>>();
 export function loadEpisode(
   episode: Episode,
@@ -258,28 +301,48 @@ export function loadEpisode(
         );
       const program =
         (await response.json()) as import('./playback/ba/types').BaProgram;
+      const isDynamicBa =
+        episode.userDiscovered ||
+        episode.acquisition === 'ba-live-v1' ||
+        !!episode.dynamicSource;
       if (
         program.version !== 1 ||
         program.id !== episode.id ||
         !Array.isArray(program.steps) ||
         program.steps.length !== chapter.nodes.length ||
         program.steps.some((s, i) => s.id !== chapter.nodes[i].id) ||
-        !program.assets?.files?.length ||
+        !Array.isArray(program.assets?.files) ||
+        (!isDynamicBa && !program.assets.files.length) ||
         program.assets.files.some(
           (f) =>
             typeof f.url !== 'string' ||
-            !/^\/private\/ba-jp\/(?:\d+|shared)\/media\/[^?#%]+$/.test(f.url) ||
+            !/^\/private\/ba-(?:jp|gl|live)\/(?:\d+|shared)\/media\/[^?#%]+$/.test(
+              f.url,
+            ) ||
             f.url.split('/').some((part) => part === '.' || part === '..') ||
             !Number.isSafeInteger(f.bytes) ||
             f.bytes < 0 ||
             !/^[a-f0-9]{64}$/.test(f.sha256) ||
-            !episode.assets.includes(f.url),
+            (!isDynamicBa && !episode.assets.includes(f.url)),
         )
       )
         throw new Error(
           'The BA scene does not match this chapter. Reimport the source data.',
         );
-      return { ...chapter, renderer: { id: 'ba-scene', payload: program } };
+      return {
+        ...chapter,
+        renderer: { id: 'ba-scene', payload: program },
+        ...(isDynamicBa
+          ? {
+              assets: [
+                ...new Set([
+                  ...chapter.assets,
+                  ...program.assets.files.map((file) => file.url),
+                ]),
+              ],
+            }
+          : {}),
+      };
     }
     if (
       episode.content?.format !== 'gfl2-text-v1' &&

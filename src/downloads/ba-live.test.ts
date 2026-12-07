@@ -1,0 +1,375 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  checkBaCatalogVersion,
+  discoverAndImportBaLocalFolder,
+  discoverBaStoriesFromDatabase,
+  parseBaBundleCatalog,
+  parseBaMediaCatalog,
+  parseBaTableCatalog,
+  planBaChapterAssets,
+  syncBaLiveCatalog,
+} from './ba-live';
+import {
+  getDynamicRecipe,
+  getUserCatalogSnapshot,
+  resetUserCatalogForTests,
+} from './user-catalog';
+import { resetBaConfigForTests } from './ba-config';
+import { loadSqlJs } from './ba/database.mjs';
+import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
+
+function createStorageMock() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+}
+
+/**
+ * Minimal FlatBuffer encoder matching scripts/ba-jp-schema-1.73.json field indexes
+ * for ScenarioScriptExcel (GroupId:0, SelectionGroup:1, BGMId:2, Sound:3,
+ * Transition:4, BGName:5, BGEffect:6, PopupFileName:7, ScriptKr:8, TextJp:9, VoiceId:14).
+ */
+function encodeScenarioRowFlatBuffer(fields: {
+  groupId: number;
+  scriptKr: string;
+  textJp: string;
+  bgName?: number;
+  bgmId?: number;
+}): Uint8Array {
+  const enc = new TextEncoder();
+  const krBytes = enc.encode(fields.scriptKr);
+  const jpBytes = enc.encode(fields.textJp);
+  const buf = new Uint8Array(512);
+  const view = new DataView(buf.buffer);
+
+  // Vtable at offset 4: 11 field slots (indices 0..10), total size = 4 + 11*2 = 26 bytes
+  const vtOffset = 4;
+  const vtSize = 4 + 11 * 2;
+  const tableOffset = 32; // root table starts at 32 (4-byte aligned)
+  view.setUint32(0, tableOffset, true);
+  view.setUint16(vtOffset, vtSize, true);
+  view.setUint16(vtOffset + 2, 48, true); // object size
+
+  // Root table stores signed offset to vtable: tableOffset - vtOffset
+  view.setInt32(tableOffset, tableOffset - vtOffset, true);
+
+  // Field 0: GroupId (Int64 at +8)
+  view.setUint16(vtOffset + 4 + 0 * 2, 8, true);
+  view.setBigInt64(tableOffset + 8, BigInt(fields.groupId), true);
+
+  // Field 2: BGMId (Int64 at +16)
+  if (fields.bgmId) {
+    view.setUint16(vtOffset + 4 + 2 * 2, 16, true);
+    view.setBigInt64(tableOffset + 16, BigInt(fields.bgmId), true);
+  }
+
+  // Field 5: BGName (UInt32 at +24)
+  if (fields.bgName) {
+    view.setUint16(vtOffset + 4 + 5 * 2, 24, true);
+    view.setUint32(tableOffset + 24, fields.bgName >>> 0, true);
+  }
+
+  // Field 8: ScriptKr (String uoffset at +28)
+  let strCursor = tableOffset + 48;
+  view.setUint16(vtOffset + 4 + 8 * 2, 28, true);
+  view.setUint32(tableOffset + 28, strCursor - (tableOffset + 28), true);
+  view.setUint32(strCursor, krBytes.length, true);
+  buf.set(krBytes, strCursor + 4);
+  strCursor += 4 + krBytes.length + 1;
+  strCursor = (strCursor + 3) & ~3;
+
+  // Field 9: TextJp (String uoffset at +32)
+  view.setUint16(vtOffset + 4 + 9 * 2, 32, true);
+  view.setUint32(tableOffset + 32, strCursor - (tableOffset + 32), true);
+  view.setUint32(strCursor, jpBytes.length, true);
+  buf.set(jpBytes, strCursor + 4);
+  strCursor += 4 + jpBytes.length + 1;
+
+  return buf.slice(0, strCursor);
+}
+
+async function createMinimalExcelDb(groupId: number): Promise<Uint8Array> {
+  const SQL = await loadSqlJs();
+  const db = new SQL.Database();
+  try {
+    db.exec(
+      'CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB);',
+    );
+    db.exec('CREATE TABLE ScenarioCharacterNameDBSchema (Bytes BLOB);');
+    const row1 = encodeScenarioRowFlatBuffer({
+      groupId,
+      scriptKr: '#title;New Live Chapter',
+      textJp: '新しい物語の始まり',
+    });
+    const row2 = encodeScenarioRowFlatBuffer({
+      groupId,
+      scriptKr: '',
+      textJp: 'ようこそ、先生！',
+      bgName: 1001,
+      bgmId: 50,
+    });
+    db.exec('BEGIN');
+    const stmt = (db as any).prepare(
+      'INSERT INTO ScenarioScriptDBSchema (GroupId, Bytes) VALUES (?, ?)',
+    );
+    stmt.run([groupId, row1]);
+    stmt.run([groupId, row2]);
+    stmt.free();
+    db.exec('COMMIT');
+    return (db as any).export() as Uint8Array;
+  } finally {
+    db.close();
+  }
+}
+
+describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Import', () => {
+  beforeEach(async () => {
+    vi.stubGlobal('localStorage', createStorageMock());
+    resetBaConfigForTests();
+    await resetUserCatalogForTests();
+  });
+
+  afterEach(async () => {
+    resetBaConfigForTests();
+    await resetUserCatalogForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it('checks BA catalog version and skips re-downloading ExcelDB.db when unchanged', async () => {
+    const dbBytes = await createMinimalExcelDb(990001);
+    const serverInfo = {
+      ConnectionGroups: [
+        {
+          OverrideConnectionGroups: [
+            {
+              Name: 'r99_live_build',
+              AddressablesCatalogUrlRoot:
+                'https://prod-clientpatch.bluearchiveyostar.com/r99_live_build',
+            },
+          ],
+        },
+      ],
+    };
+    const tableCatalog = {
+      Table: {
+        'ExcelDB.db': {
+          Name: 'ExcelDB.db',
+          Size: dbBytes.byteLength,
+          Crc: 123456,
+        },
+      },
+    };
+
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('yostar-serverinfo')) {
+        return new Response(JSON.stringify(serverInfo));
+      }
+      if (url.includes('TableCatalog.json')) {
+        return new Response(JSON.stringify(tableCatalog));
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const mockReadAsset = vi.fn(
+      async () => new Uint8Array(dbBytes) as Uint8Array<ArrayBuffer>,
+    );
+
+    // First version check reports not up to date
+    const check1 = await checkBaCatalogVersion({
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+    expect(check1.upToDate).toBe(false);
+    expect(check1.latestVersion).toBe('r99_live_build');
+
+    // First live sync downloads ExcelDB.db and discovers story 990001
+    const sync1 = await syncBaLiveCatalog({
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      readCatalogAsset: mockReadAsset,
+    });
+    expect(sync1.skipped).toBe(false);
+    expect(sync1.discoveredEpisodes).toBe(1);
+    expect(mockReadAsset).toHaveBeenCalledTimes(1);
+    expect(
+      getUserCatalogSnapshot().episodes.some((e) => e.id === 'ba-jp-990001'),
+    ).toBe(true);
+    expect(getDynamicRecipe('ba-jp-990001')?.kind).toBe('ba-live');
+
+    // Second live sync detects version match and skips downloading ExcelDB.db!
+    const sync2 = await syncBaLiveCatalog({
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      readCatalogAsset: mockReadAsset,
+    });
+    expect(sync2.skipped).toBe(true);
+    expect(sync2.upToDate).toBe(true);
+    expect(mockReadAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it('discovers stories from ExcelDB.db via local folder import without network requests', async () => {
+    const dbBytes = await createMinimalExcelDb(990002);
+    const dbFile = {
+      name: 'ExcelDB.db',
+      size: dbBytes.byteLength,
+      arrayBuffer: async () =>
+        dbBytes.buffer.slice(
+          dbBytes.byteOffset,
+          dbBytes.byteOffset + dbBytes.byteLength,
+        ),
+    } as unknown as File;
+
+    // Ensure fetch is never called during local folder import
+    const fetchSpy = vi.fn(() => {
+      throw new Error('Network should not be used for local folder import');
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const result = await discoverAndImportBaLocalFolder([dbFile], {
+      region: 'jp',
+      importImmediately: false,
+    });
+    expect(result.discoveredEpisodes).toBe(1);
+    expect(result.episodes[0].id).toBe('ba-jp-990002');
+    expect(result.episodes[0].title).toBe('新しい物語の始まり');
+    expect(result.episodes[0].dynamicSource?.kind).toBe('ba-local');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Running discovery directly respects existingIds deduplication
+    const again = await discoverBaStoriesFromDatabase(dbBytes, {
+      existingIds: new Set(['ba-jp-990002']),
+    });
+    expect(again.episodes).toHaveLength(0);
+    expect(again.totalGroupsInDb).toBe(1);
+  });
+
+  it('plans on-demand BA assets from MediaCatalog and bundleDownloadInfo by Unity asset path/name', () => {
+    const base = 'https://prod-clientpatch.bluearchiveyostar.com/r99';
+    const mediaCatalog = parseBaMediaCatalog(
+      {
+        Table: {
+          bg1: {
+            Path: 'GameData/UIs/03_Scenario/01_Background/BG_Campus.jpg',
+            FileName: 'BG_Campus.jpg',
+            Bytes: 50000,
+            Crc: 1111,
+          },
+          bgm1: {
+            Path: 'GameData/Audio/BGM/Theme_01.ogg',
+            FileName: 'Theme_01.ogg',
+            Bytes: 80000,
+            Crc: 2222,
+          },
+          sfx1: {
+            Path: 'GameData/Audio/SFX/SE_Door.ogg',
+            FileName: 'SE_Door.ogg',
+            Bytes: 12000,
+            Crc: 3333,
+          },
+          voice1: {
+            Path: 'GameData/Audio/VOC_JP/JP_990001_01.ogg',
+            FileName: 'JP_990001_01.ogg',
+            Bytes: 24000,
+            Crc: 4444,
+          },
+        },
+      },
+      base,
+    );
+    const bundleCatalog = parseBaBundleCatalog(
+      {
+        BundleFiles: [
+          {
+            Name: 'spinecharacters-arona_spr-_mxload-textassets.bundle',
+            Size: 150000,
+            Crc: 5555,
+          },
+        ],
+      },
+      base,
+    );
+    const tableCatalog = parseBaTableCatalog(
+      {
+        Table: {
+          'ExcelDB.db': { Name: 'ExcelDB.db', Size: 9999, Crc: 7777 },
+        },
+      },
+      base,
+    );
+    expect(tableCatalog).toHaveLength(1);
+
+    const plan = planBaChapterAssets({
+      group: 990001,
+      rows: [
+        {
+          BGName: 1001,
+          BGMId: 50,
+          Sound: 'SE_Door',
+          VoiceJp: 'JP_990001_01',
+          Transition: 7,
+          ScriptKr: '1;아로나;01;Hello\n2;없는캐릭터;01;Missing',
+        },
+      ],
+      characters: [
+        {
+          CharacterName: scriptNameHash('아로나'),
+          NameKR: '아로나',
+          NameJP: 'アロナ',
+          SpinePrefabName: 'CharacterSpine_arona',
+        },
+      ],
+      tables: {
+        backgrounds: [
+          { Name: 1001, BGFileName: 'UIs/03_Scenario/01_Background/BG_Campus' },
+        ],
+        bgm: [
+          {
+            Id: 50,
+            Path: 'Audio/BGM/Theme_01',
+            LoopStartTime: 1,
+            LoopEndTime: 60,
+          },
+        ],
+        transitions: [
+          {
+            Name: 7,
+            TransitionIn: 'fade',
+            TransitionOut: 'fade',
+            TransitionInDuration: 500,
+            TransitionOutDuration: 500,
+          },
+        ],
+      },
+      mediaCatalog,
+      bundleCatalog,
+    });
+
+    expect(plan.inputs.map((i) => i.role)).toEqual([
+      'background',
+      'bgm',
+      'sound',
+      'voice',
+      'character-bundle',
+    ]);
+    expect(plan.assets.backgrounds['1001']?.url).toBe(
+      '/private/ba-live/990001/media/bg_1001.jpg',
+    );
+    expect(plan.assets.music['50']?.url).toBe(
+      '/private/ba-live/990001/media/bgm_50.ogg',
+    );
+    expect(plan.assets.sounds['SE_Door']).toBe(
+      '/private/ba-live/990001/media/sfx_SE_Door.ogg',
+    );
+    expect(plan.assets.voices['JP_990001_01']).toBe(
+      '/private/ba-live/990001/media/voice_JP_990001_01.ogg',
+    );
+    expect(plan.assets.transitions['7']?.TransitionIn).toBe('fade');
+    expect(plan.missing).toContainEqual({
+      kind: 'character',
+      reference: '없는캐릭터',
+    });
+  });
+});

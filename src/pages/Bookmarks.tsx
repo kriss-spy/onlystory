@@ -10,7 +10,8 @@ import { useI18n } from '../i18n';
 
 export function BookmarksPage() {
   const { t, locale } = useI18n();
-  const { data, setData, notify } = useStore();
+  const { data, userCatalog, setData, notify } = useStore();
+  void userCatalog;
   const [query, setQuery] = useState('');
   const items = data.bookmarks
     .filter((b) =>

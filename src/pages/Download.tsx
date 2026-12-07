@@ -9,14 +9,20 @@ import { EmptyState, formatBytes } from '../components/Primitives';
 import { selectedOriginals } from '../downloads/ba';
 import { loadBaRecipe, type BaRecipe } from '../downloads/ba-catalog';
 import { requiredBaInputs } from '../downloads/ba/output-cache.mjs';
-import { hasOnlineSource, isBaImport } from '../downloads/providers';
+import {
+  hasOnlineSource,
+  isBaImport,
+  isDynamicBa,
+} from '../downloads/providers';
 import { pjskDownloadById } from '../downloads/pjsk-catalog';
 
 export default function DownloadPage() {
   const { t } = useI18n();
   const { episode: id } = useParams();
-  const episode = episodeById(id);
   const store = useStore();
+  void store.userCatalog;
+  const episode = episodeById(id);
+  const dynamicBa = !!episode && isDynamicBa(episode);
   const [files, setFiles] = useState<File[]>([]);
   const [missingOnly, setMissingOnly] = useState(true);
   const [baRecipe, setBaRecipe] = useState<BaRecipe>();
@@ -26,7 +32,7 @@ export default function DownloadPage() {
     setFiles([]);
     setBaRecipe(undefined);
     setRecipeError('');
-    if (!episode || !isBaImport(episode)) return;
+    if (!episode || !isBaImport(episode) || isDynamicBa(episode)) return;
     const controller = new AbortController();
     void loadBaRecipe(episode, controller.signal)
       .then(async (recipe) => ({
@@ -63,7 +69,7 @@ export default function DownloadPage() {
     );
   const ba = isBaImport(episode),
     desktop = !!window.onlystoryDesktop;
-  if (ba && !baRecipe)
+  if (ba && !dynamicBa && !baRecipe)
     return (
       <main className="page acquisition-page">
         <PageTitle title={episode.title} back={`/games/${episode.game}`} />
@@ -83,7 +89,9 @@ export default function DownloadPage() {
   const busy = job?.status === 'downloading',
     installed = isInstalled(store.data, episode);
   const total = ba
-    ? baRecipe!.inputs.reduce((n, a) => n + a.bytes, 0)
+    ? dynamicBa
+      ? 0
+      : baRecipe!.inputs.reduce((n, a) => n + a.bytes, 0)
     : (pjskDownloadById.get(episode.id)?.downloadBytes ?? 0);
   const choose = (selected: FileList | null) => {
     if (selected)
@@ -197,7 +205,56 @@ export default function DownloadPage() {
           </>
         )}
       </section>
-      {baRecipe ? (
+      {dynamicBa ? (
+        <section className="acquisition-card" aria-labelledby="originals-title">
+          <h2 id="originals-title">{t('Import local media files')}</h2>
+          <p>
+            {t(
+              'Select a folder with original Blue Archive media files, or import text directly in best-effort mode.',
+            )}
+          </p>
+          <div className="button-row">
+            <label className="button">
+              <FolderOpen size={16} />
+              {t('Choose files')}
+              <input
+                className="sr-only"
+                aria-label={t('Choose original files')}
+                type="file"
+                multiple
+                disabled={busy}
+                onChange={(event) => choose(event.target.files)}
+              />
+            </label>
+            <label className="button">
+              <FolderOpen size={16} />
+              {t('Choose folder')}
+              <input
+                className="sr-only"
+                aria-label={t('Choose original folder')}
+                type="file"
+                multiple
+                ref={(input) => {
+                  input?.setAttribute('webkitdirectory', '');
+                }}
+                disabled={busy}
+                onChange={(event) => choose(event.target.files)}
+              />
+            </label>
+            <button
+              disabled={busy}
+              onClick={() => store.download(episode, files)}
+            >
+              {t('Import story')}
+            </button>
+          </div>
+          {files.length ? (
+            <p role="status">
+              {t('{count} local files selected.', { count: files.length })}
+            </p>
+          ) : null}
+        </section>
+      ) : baRecipe ? (
         <section className="acquisition-card" aria-labelledby="originals-title">
           <h2 id="originals-title">{t('Import original files')}</h2>
           <p>
