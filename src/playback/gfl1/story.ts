@@ -252,7 +252,8 @@ export function decodeGfl1Story(input: unknown, episode: Episode): Episode {
     program.version !== 1 ||
     program.id !== episode.id ||
     !Array.isArray(program.nodes) ||
-    program.nodes.length !== episode.content?.count ||
+    (episode.dynamicSource?.kind !== 'gfl1-live' &&
+      program.nodes.length !== episode.content?.count) ||
     !program.nodes.length ||
     !program.frames ||
     typeof program.frames !== 'object'
@@ -352,8 +353,14 @@ export function decodeGfl1Story(input: unknown, episode: Episode): Episode {
     )
       throw new Error('The GFL1 story contains an invalid scene.');
   }
+  const entryNodeId =
+    episode.entryNodeId && ids.has(episode.entryNodeId)
+      ? episode.entryNodeId
+      : episode.dynamicSource?.kind === 'gfl1-live'
+        ? (program.nodes[0]?.id ?? '')
+        : (episode.entryNodeId ?? '');
   if (
-    !ids.has(episode.entryNodeId ?? '') ||
+    !ids.has(entryNodeId) ||
     program.nodes.some(
       (node) =>
         (node.next !== undefined && !ids.has(node.next)) ||
@@ -374,6 +381,7 @@ export function decodeGfl1Story(input: unknown, episode: Episode): Episode {
     throw new Error('The GFL1 story contains a broken passage link.');
   return {
     ...episode,
+    entryNodeId,
     nodes: program.nodes.map((node) => ({
       ...node,
       scene: {

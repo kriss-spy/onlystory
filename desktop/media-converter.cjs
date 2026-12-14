@@ -179,5 +179,120 @@ class MediaConverter {
       await fs.rm(work, { recursive: true, force: true });
     }
   }
+  convertAudio(format, bytes) {
+    if (!['hca', 'adx'].includes(format))
+      return Promise.reject(Error(`Unsupported audio format: ${format}`));
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength < 16)
+      return Promise.reject(Error('Invalid audio conversion input.'));
+    if (bytes.byteLength > 32 * 1024 * 1024)
+      return Promise.reject(
+        Error('Audio conversion input exceeds size limit.'),
+      );
+    if (
+      format === 'hca' &&
+      !(
+        (bytes[0] & 0x7f) === 0x48 &&
+        (bytes[1] & 0x7f) === 0x43 &&
+        (bytes[2] & 0x7f) === 0x41 &&
+        bytes[3] === 0x00
+      )
+    )
+      return Promise.reject(Error('Invalid HCA header.'));
+    if (format === 'adx' && !(bytes[0] === 0x80 && bytes[1] === 0x00))
+      return Promise.reject(Error('Invalid ADX header.'));
+    const inputHash = createHash('sha256').update(bytes).digest('hex');
+    const pendingKey = `audio:${format}:${inputHash}`;
+    if (this.pending.has(pendingKey)) return this.pending.get(pendingKey);
+    const job = this.runAudioConvert(
+      format,
+      bytes,
+      inputHash,
+      this.controller.signal,
+    ).finally(() => {
+      if (this.pending.get(pendingKey) === job) this.pending.delete(pendingKey);
+    });
+    this.pending.set(pendingKey, job);
+    return job;
+  }
+  async runAudioConvert(format, inputBytes, inputHash, signal) {
+    signal.throwIfAborted();
+    await fs.mkdir(this.directory, { recursive: true });
+    const key = createHash('sha256')
+      .update(
+        JSON.stringify({ version: 1, kind: 'cri-audio', format, inputHash }),
+      )
+      .digest('hex');
+    const file = path.join(this.directory, key);
+    const hashFile = file + '.sha256';
+    try {
+      const [cached, hash] = await Promise.all([
+        fs.readFile(file),
+        fs.readFile(hashFile, 'utf8'),
+      ]);
+      if (createHash('sha256').update(cached).digest('hex') === hash) {
+        signal.throwIfAborted();
+        return new Uint8Array(cached);
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') throw error;
+    }
+    const work = await fs.mkdtemp(path.join(this.directory, 'audio-'));
+    try {
+      const inputName = `input.${format}`;
+      const outputName = 'output.ogg';
+      await fs.writeFile(path.join(work, inputName), inputBytes);
+      const args = [
+        '-v',
+        'error',
+        '-nostdin',
+        '-y',
+        '-i',
+        inputName,
+        '-c:a',
+        'libvorbis',
+        '-q:a',
+        '5',
+        outputName,
+      ];
+      await new Promise((resolve, reject) => {
+        let stderr = '';
+        let failed;
+        const child = spawn(this.executable, args, {
+          cwd: work,
+          windowsHide: true,
+          stdio: ['ignore', 'ignore', 'pipe'],
+          signal,
+        });
+        const timer = setTimeout(() => child.kill(), 300000);
+        timer.unref();
+        child.stderr.on('data', (chunk) => {
+          stderr = (stderr + chunk.toString()).slice(-4096);
+        });
+        child.once('error', (error) => {
+          failed = error;
+          clearTimeout(timer);
+        });
+        child.once('close', (code) => {
+          clearTimeout(timer);
+          code === 0 && !failed
+            ? resolve()
+            : reject(
+                failed ||
+                  Error(`Audio conversion failed: ${stderr || `exit ${code}`}`),
+              );
+        });
+      });
+      signal.throwIfAborted();
+      const bytes = await fs.readFile(path.join(work, outputName));
+      if (!bytes.length)
+        throw Error('Audio conversion produced an empty file.');
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      await fs.rename(path.join(work, outputName), file);
+      await fs.writeFile(hashFile, hash);
+      return new Uint8Array(bytes);
+    } finally {
+      await fs.rm(work, { recursive: true, force: true });
+    }
+  }
 }
 module.exports = { MediaConverter };

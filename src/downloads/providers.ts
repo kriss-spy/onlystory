@@ -9,12 +9,17 @@ export const isDynamicBa = (episode: Episode) =>
   episode.acquisition === 'ba-live-v1' ||
   episode.dynamicSource?.kind === 'ba-live' ||
   episode.dynamicSource?.kind === 'ba-local';
+export const isDynamicGfl1 = (episode: Episode) =>
+  episode.game === 'gfl1' &&
+  (episode.acquisition === 'gfl1-live-v1' ||
+    episode.dynamicSource?.kind === 'gfl1-live' ||
+    episode.content?.format === 'gfl1-story-v1');
 export const isBaImport = (episode: Episode) =>
   episode.id === BA_IMPORT_ID ||
   baDownloadById.has(episode.id) ||
   isDynamicBa(episode);
 export const hasOnlineSource = (episode: Episode) =>
-  isBaImport(episode) || !!episode.acquisition;
+  isBaImport(episode) || isDynamicGfl1(episode) || !!episode.acquisition;
 
 // Only add a story after verifying that its remaining blocker needs new reverse
 // engineering. The current GFL audits establish source/implementation gaps only.
@@ -74,6 +79,10 @@ declare global {
       convertMedia?: (
         id: string,
         inputs: Uint8Array<ArrayBuffer>[],
+      ) => Promise<Uint8Array<ArrayBuffer>>;
+      convertAudio?: (
+        format: 'hca' | 'adx',
+        bytes: Uint8Array<ArrayBuffer>,
       ) => Promise<Uint8Array<ArrayBuffer>>;
     };
   }

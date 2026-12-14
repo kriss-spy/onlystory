@@ -13,9 +13,14 @@ import {
   type PjskLiveSyncOptions,
   type PjskLiveSyncResult,
 } from './pjsk-live';
+import {
+  syncGfl1LiveCatalog,
+  type Gfl1LiveSyncOptions,
+  type Gfl1LiveSyncResult,
+} from './gfl1-live';
 import { getUserCatalogSnapshot, hydrateUserCatalog } from './user-catalog';
 
-export type SyncGameId = 'pjsk' | 'ba';
+export type SyncGameId = 'pjsk' | 'ba' | 'gfl1';
 
 export type CatalogSyncStatus =
   'idle' | 'syncing' | 'up-to-date' | 'updated' | 'offline' | 'error';
@@ -68,6 +73,7 @@ export interface CatalogSyncRunOptions {
     options: BaVersionCheckOptions,
   ) => Promise<BaCatalogVersionCheck>;
   syncBa?: (options: BaLiveSyncOptions) => Promise<BaLiveSyncResult>;
+  syncGfl1?: (options: Gfl1LiveSyncOptions) => Promise<Gfl1LiveSyncResult>;
   isOnline?: () => boolean;
   isDesktop?: () => boolean;
   isBrowserTest?: () => boolean;
@@ -82,7 +88,7 @@ export interface ScheduleStartupSyncOptions {
   onComplete?: (snapshot: CatalogSyncSnapshot) => void;
 }
 
-const DEFAULT_GAMES: readonly SyncGameId[] = ['pjsk', 'ba'];
+const DEFAULT_GAMES: readonly SyncGameId[] = ['pjsk', 'ba', 'gfl1'];
 
 function createInitialGameProgress(game: SyncGameId): GameSyncProgress {
   const persisted = getUserCatalogSnapshot().syncState[game];
@@ -106,6 +112,7 @@ function createInitialSnapshot(): CatalogSyncSnapshot {
     games: {
       pjsk: createInitialGameProgress('pjsk'),
       ba: createInitialGameProgress('ba'),
+      gfl1: createInitialGameProgress('gfl1'),
     },
   };
 }
@@ -242,6 +249,14 @@ export function cancelCatalogSync(): void {
               message: undefined,
             }
           : snapshot.games.ba,
+      gfl1:
+        snapshot.games.gfl1.status === 'syncing'
+          ? {
+              ...snapshot.games.gfl1,
+              status: 'idle',
+              message: undefined,
+            }
+          : snapshot.games.gfl1,
     };
     publish({
       ...snapshot,
@@ -363,6 +378,19 @@ export async function runCatalogMetadataSync(
             addedEvents: 0,
           }
       : snapshot.games.ba,
+    gfl1: targetGames.includes('gfl1')
+      ? {
+          status: 'syncing',
+          ...(persisted.gfl1?.lastSyncedAt
+            ? { lastSyncedAt: persisted.gfl1.lastSyncedAt }
+            : {}),
+          ...(persisted.gfl1?.version
+            ? { version: persisted.gfl1.version }
+            : {}),
+          addedEpisodes: 0,
+          addedEvents: 0,
+        }
+      : snapshot.games.gfl1,
   };
 
   publish({
@@ -395,6 +423,7 @@ export async function runCatalogMetadataSync(
   const syncPjskFn = options.syncPjsk ?? syncPjskLiveCatalog;
   const checkBaVersionFn = options.checkBaVersion ?? checkBaCatalogVersion;
   const syncBaFn = options.syncBa ?? syncBaLiveCatalog;
+  const syncGfl1Fn = options.syncGfl1 ?? syncGfl1LiveCatalog;
 
   const runPjsk = async (): Promise<GameSyncProgress> => {
     try {
@@ -504,11 +533,52 @@ export async function runCatalogMetadataSync(
     }
   };
 
+  const runGfl1 = async (): Promise<GameSyncProgress> => {
+    try {
+      const result = await syncGfl1Fn({
+        force,
+        fetchImpl: options.fetchImpl,
+        desktopFetch: options.desktopFetch,
+        signal,
+        onProgress: (msg) => {
+          updateGameProgress('gfl1', { message: msg });
+          options.onProgress?.('gfl1', msg);
+        },
+      });
+      return {
+        status: result.addedEpisodes > 0 ? 'updated' : 'up-to-date',
+        lastSyncedAt: new Date().toISOString(),
+        addedEpisodes: result.addedEpisodes,
+        addedEvents: result.addedEvents,
+        version: result.version,
+        skippedUnchanged: result.skippedUnchanged,
+      };
+    } catch (error) {
+      if (isStale() || isAbortError(error)) {
+        return snapshot.games.gfl1;
+      }
+      const prev = getUserCatalogSnapshot().syncState.gfl1;
+      return {
+        status: 'error',
+        ...(prev?.lastSyncedAt ? { lastSyncedAt: prev.lastSyncedAt } : {}),
+        ...(prev?.version ? { version: prev.version } : {}),
+        addedEpisodes: 0,
+        addedEvents: 0,
+        error: errorMessage(error, "Girls' Frontline 1 sync failed."),
+      };
+    }
+  };
+
   const promise = (async (): Promise<CatalogSyncSnapshot> => {
     try {
       const results = await Promise.all(
         targetGames.map(async (game) => {
-          const outcome = game === 'pjsk' ? await runPjsk() : await runBa();
+          const outcome =
+            game === 'pjsk'
+              ? await runPjsk()
+              : game === 'ba'
+                ? await runBa()
+                : await runGfl1();
           if (!isStale()) {
             updateGameProgress(game, outcome);
           }

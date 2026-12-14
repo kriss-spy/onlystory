@@ -259,6 +259,10 @@ else {
         trusted(event);
         return converter.read(id, inputs);
       });
+      ipcMain.handle('onlystory:convert-audio', (event, format, bytes) => {
+        trusted(event);
+        return converter.convertAudio(format, bytes);
+      });
       const permissions = session.defaultSession;
       permissions.setPermissionRequestHandler(
         (_contents, permission, callback) =>

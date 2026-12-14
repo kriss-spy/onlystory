@@ -15,11 +15,17 @@ const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   'nxm-kr-bagl.nexon.com',
   'nxm-tw-bagl.nexon.com',
   'pub-api.bluearchive.jp',
+  'gfus-cdn.sunborngame.com',
+  'gf-cn.cdn.sunborngame.com',
 ]);
 
 const ALLOWED_HOST_SET = new Set(ALLOWED_UPSTREAM_HOSTS);
 
-const GITHUB_RAW_ALLOWED_PREFIXES = ['/Sekai-World/', '/ba-archive/'];
+const GITHUB_RAW_ALLOWED_PREFIXES = [
+  '/Sekai-World/',
+  '/ba-archive/',
+  '/gf-data-tools/',
+];
 
 const DEFAULT_FETCH_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_ASSET_MAX_BYTES = 512 * 1024 * 1024;

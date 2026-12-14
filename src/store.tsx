@@ -14,6 +14,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   isBaImport,
   isDynamicBa,
+  isDynamicGfl1,
   isDynamicPjsk,
   hasOnlineSource,
 } from './downloads/providers';
@@ -495,6 +496,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   },
                 })),
             );
+          } else if (isDynamicGfl1(episode)) {
+            const { downloadDynamicGfl1Chapter } =
+              await import('./downloads/gfl1-live');
+            directFiles = await downloadDynamicGfl1Chapter(
+              episode,
+              cache,
+              controller.signal,
+              (progress) =>
+                setTransfers((old) => ({
+                  ...old,
+                  [episode.id]: {
+                    episodeId: episode.id,
+                    status: 'downloading',
+                    ...progress,
+                  },
+                })),
+            );
           } else if (isDynamicPjsk(episode)) {
             const { downloadDynamicPjskChapter } =
               await import('./downloads/pjsk-live');
@@ -529,7 +547,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 })),
             );
           }
-          if (episode.content?.format === 'pjsk-text-v1')
+          if (
+            episode.content?.format === 'pjsk-text-v1' ||
+            episode.content?.format === 'gfl1-story-v1'
+          )
             episode = await loadEpisode(episode, !!directFiles);
           if (episode.renderer?.id === 'pjsk') {
             const { preloadScene } = await import('./playback/pjsk/PjskScene');

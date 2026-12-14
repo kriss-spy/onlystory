@@ -52,6 +52,7 @@ export function DynamicLibrarySettings({
   const isSyncing = catalogSync.status === 'syncing';
   const pjskBusy = catalogSync.games.pjsk.status === 'syncing';
   const baBusy = catalogSync.games.ba.status === 'syncing';
+  const gfl1Busy = catalogSync.games.gfl1.status === 'syncing';
 
   const [configRegion, setConfigRegion] = useState<BaRegion>('jp');
   const [configUrl, setConfigUrl] = useState('');
@@ -184,11 +185,16 @@ export function DynamicLibrarySettings({
     catalogSync.games.ba.lastSyncedAt ?? userCatalog.syncState.ba?.lastSyncedAt;
   const baVersion =
     catalogSync.games.ba.version ?? userCatalog.syncState.ba?.version;
+  const gfl1LastSynced =
+    catalogSync.games.gfl1.lastSyncedAt ??
+    userCatalog.syncState.gfl1?.lastSyncedAt;
 
   const liveSyncSummary = (() => {
     if (catalogSync.status === 'syncing') {
       const activeMessage =
-        catalogSync.games.pjsk.message ?? catalogSync.games.ba.message;
+        catalogSync.games.pjsk.message ??
+        catalogSync.games.ba.message ??
+        catalogSync.games.gfl1.message;
       return activeMessage ? t(activeMessage) : t('Syncing story catalog…');
     }
     if (catalogSync.status === 'updated') {
@@ -287,6 +293,18 @@ export function DynamicLibrarySettings({
             />
             {baBusy ? t('Syncing Blue Archive…') : t('Sync Blue Archive')}
           </button>
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => void checkForCatalogUpdates({ games: ['gfl1'] })}
+          >
+            <RefreshCw
+              size={15}
+              className={gfl1Busy ? 'sync-spin' : undefined}
+              aria-hidden="true"
+            />
+            {gfl1Busy ? t('Syncing GFL1…') : t('Sync GFL1')}
+          </button>
         </div>
         {liveSyncSummary || catalogSync.lastCheckedAt ? (
           <div className="sync-status-summary" role="status" aria-live="polite">
@@ -323,6 +341,13 @@ export function DynamicLibrarySettings({
             })}
           </p>
         ) : null}
+        {catalogSync.games.gfl1.error ? (
+          <p role="alert" className="error-text">
+            {t("Girls' Frontline 1 sync error: {error}", {
+              error: catalogSync.games.gfl1.error,
+            })}
+          </p>
+        ) : null}
         {!desktop ? (
           <p className="field-note">
             {t(
@@ -342,6 +367,13 @@ export function DynamicLibrarySettings({
             {t('Blue Archive last synced: {time} ({version})', {
               time: formatTimestamp(baLastSynced),
               version: baVersion ?? '—',
+            })}
+          </p>
+        ) : null}
+        {gfl1LastSynced ? (
+          <p className="field-note">
+            {t("Girls' Frontline 1 last synced: {time}", {
+              time: formatTimestamp(gfl1LastSynced),
             })}
           </p>
         ) : null}

@@ -12,5 +12,7 @@ contextBridge.exposeInMainWorld('onlystoryDesktop', {
     ipcRenderer.invoke('onlystory:read-catalog-asset', spec),
   convertMedia: (id, inputs) =>
     ipcRenderer.invoke('onlystory:convert', id, inputs),
+  convertAudio: (format, bytes) =>
+    ipcRenderer.invoke('onlystory:convert-audio', format, bytes),
   cancelDownloads: () => ipcRenderer.invoke('onlystory:cancel'),
 });

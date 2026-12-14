@@ -93,7 +93,7 @@ export interface CompilerDiagnostic {
   detail: string;
 }
 export interface DynamicSourceMeta {
-  kind: 'pjsk-live' | 'ba-live' | 'ba-local';
+  kind: 'pjsk-live' | 'ba-live' | 'ba-local' | 'gfl1-live';
   discoveredAt: string;
   version?: string;
   coverUrl?: string;
@@ -103,7 +103,11 @@ export interface Episode {
   titleLocales?: TitleLocales;
   collectionLocales?: TitleLocales;
   acquisition?:
-    'pjsk-mmj-01-01-v1' | 'pjsk-live-v1' | 'ba-live-v1' | (string & {});
+    | 'pjsk-mmj-01-01-v1'
+    | 'pjsk-live-v1'
+    | 'ba-live-v1'
+    | 'gfl1-live-v1'
+    | (string & {});
   userDiscovered?: boolean;
   dynamicSource?: DynamicSourceMeta;
   titleAliases?: string[];
@@ -319,7 +323,12 @@ export const localizedText = (text: LocalizedText, locale: Locale) =>
 export function startSave(episode: Episode): ReadingSave {
   return {
     episodeId: episode.id,
-    frames: [{ node: episode.entryNodeId ?? episode.nodes[0].id, answers: {} }],
+    frames: [
+      {
+        node: episode.entryNodeId ?? episode.nodes[0]?.id ?? `${episode.id}:1`,
+        answers: {},
+      },
+    ],
     seen: [],
     updatedAt: new Date().toISOString(),
     completed: false,

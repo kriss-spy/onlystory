@@ -22,7 +22,7 @@ Windows apps are unsigned. Linux needs a graphical desktop and Electron's system
 2. Download it, then choose **Read story**.
 3. Downloaded stories stay available offline. Progress saves automatically.
 
-**Blue Archive and Project SEKAI** download from the desktop app. **Girls' Frontline 1 & 2** currently need a separately prepared local library; their stories are not bundled.
+**Blue Archive, Project SEKAI, and Girls' Frontline 1** download from the desktop app. **Girls' Frontline 2** currently needs a separately prepared local library; its stories are not bundled.
 
 Event badges **JP / CN / EN** show supported dialogue languages. Availability varies by story.
 

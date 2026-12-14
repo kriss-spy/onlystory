@@ -65,7 +65,16 @@ export interface BaLiveRecipe {
   };
 }
 
-export type DynamicRecipeRecord = PjskLiveRecipe | BaLiveRecipe;
+export interface Gfl1LiveRecipe {
+  kind: 'gfl1-live';
+  episodeId: string;
+  script: string;
+  rawPath?: string;
+  contentUrl: string;
+}
+
+export type DynamicRecipeRecord =
+  PjskLiveRecipe | BaLiveRecipe | Gfl1LiveRecipe;
 
 export interface UserCatalogSnapshot {
   version: 1;
@@ -105,7 +114,13 @@ function normalizeSnapshot(input: unknown): UserCatalogSnapshot {
         .filter(
           (e) => isRecord(e) && typeof e.id === 'string' && e.id.length > 0,
         )
-        .map((e) => ({ ...e, userDiscovered: true }))
+        .map((e) => ({
+          ...e,
+          userDiscovered: true,
+          ...(e.dynamicSource?.kind === 'gfl1-live' && !e.entryNodeId
+            ? { entryNodeId: `${e.id.replace(/^gfl1-/, '')}:1` }
+            : {}),
+        }))
     : [];
   const covers = isRecord(input.covers)
     ? (input.covers as Record<string, CoverArt>)
@@ -143,7 +158,7 @@ function writeLocalFallback(value: UserCatalogSnapshot) {
     // full recipes live in IndexedDB when available.
     const slimRecipes: Record<string, DynamicRecipeRecord> = {};
     for (const [id, recipe] of Object.entries(value.recipes)) {
-      if (recipe.kind === 'pjsk-live') {
+      if (recipe.kind === 'pjsk-live' || recipe.kind === 'gfl1-live') {
         slimRecipes[id] = recipe;
       } else {
         const { cachedSource, cachedCharacters, cachedTables, ...rest } =
@@ -401,6 +416,8 @@ async function cleanupCachedAssets(
     if (recipe.kind === 'pjsk-live') {
       urls.add(recipe.programUrl);
       urls.add(recipe.textUrl);
+    } else if (recipe.kind === 'gfl1-live') {
+      urls.add(recipe.contentUrl);
     } else {
       urls.add(recipe.contentUrl);
       urls.add(recipe.sceneUrl);

@@ -34,7 +34,12 @@ export async function estimateDownloads(
     const dynamicPjsk =
       episode.acquisition === 'pjsk-live-v1' ||
       episode.dynamicSource?.kind === 'pjsk-live';
-    if (dynamicBa || dynamicPjsk) {
+    const dynamicGfl1 =
+      episode.game === 'gfl1' &&
+      (episode.acquisition === 'gfl1-live-v1' ||
+        episode.dynamicSource?.kind === 'gfl1-live' ||
+        episode.content?.format === 'gfl1-story-v1');
+    if (dynamicBa || dynamicPjsk || dynamicGfl1) {
       if (dynamicBa) originals = true;
       unique.set(`dynamic:${episode.id}`, {
         bytes: undefined,

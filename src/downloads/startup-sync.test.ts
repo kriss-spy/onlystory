@@ -122,6 +122,13 @@ function makePjskFetchRoutes(
   }) as unknown as typeof fetch;
 }
 
+const noopGfl1 = async () => ({
+  version: 'gfl1-us-0',
+  addedEpisodes: 0,
+  addedEvents: 0,
+  skippedUnchanged: true,
+});
+
 describe('Startup metadata sync coordinator', () => {
   beforeEach(async () => {
     vi.stubGlobal('localStorage', createStorageMock());
@@ -165,6 +172,7 @@ describe('Startup metadata sync coordinator', () => {
       delayMs: 50,
       runOptions: {
         syncPjsk,
+        syncGfl1: noopGfl1,
         isDesktop: () => false,
         isOnline: () => true,
         isBrowserTest: () => false,
@@ -196,6 +204,7 @@ describe('Startup metadata sync coordinator', () => {
     const startupRes = await runCatalogMetadataSync({
       trigger: 'startup',
       syncPjsk,
+      syncGfl1: noopGfl1,
       isDesktop: () => false,
       isOnline: () => true,
       isBrowserTest: () => true,
@@ -206,6 +215,7 @@ describe('Startup metadata sync coordinator', () => {
     const manualRes = await runCatalogMetadataSync({
       trigger: 'manual',
       syncPjsk,
+      syncGfl1: noopGfl1,
       isDesktop: () => false,
       isOnline: () => true,
       isBrowserTest: () => true,
@@ -258,6 +268,7 @@ describe('Startup metadata sync coordinator', () => {
       },
       checkBaVersion,
       syncBa,
+      syncGfl1: noopGfl1,
       isDesktop: () => true,
     });
     expect(errorIsolated.status).toBe('error');
@@ -286,6 +297,7 @@ describe('Startup metadata sync coordinator', () => {
     const result = await runCatalogMetadataSync({
       trigger: 'startup',
       fetchImpl: fetchMock,
+      syncGfl1: noopGfl1,
       isDesktop: () => false,
       isOnline: () => true,
       isBrowserTest: () => false,
@@ -357,6 +369,7 @@ describe('Startup metadata sync coordinator', () => {
       syncPjsk: noopPjsk,
       checkBaVersion: checkUnchanged,
       syncBa: syncBaSpy,
+      syncGfl1: noopGfl1,
       isDesktop: () => true,
       isOnline: () => true,
       isBrowserTest: () => false,
@@ -410,6 +423,7 @@ describe('Startup metadata sync coordinator', () => {
       syncPjsk: noopPjsk,
       checkBaVersion: checkAdvanced,
       syncBa: syncBaSpy,
+      syncGfl1: noopGfl1,
       isDesktop: () => false,
       isOnline: () => true,
       isBrowserTest: () => false,
@@ -445,6 +459,7 @@ describe('Startup metadata sync coordinator', () => {
     const run1 = runCatalogMetadataSync({
       trigger: 'startup',
       syncPjsk,
+      syncGfl1: noopGfl1,
       isDesktop: () => false,
       isOnline: () => true,
       isBrowserTest: () => false,
@@ -452,6 +467,7 @@ describe('Startup metadata sync coordinator', () => {
     const run2 = runCatalogMetadataSync({
       trigger: 'manual',
       syncPjsk,
+      syncGfl1: noopGfl1,
       isDesktop: () => false,
       isOnline: () => true,
     });
@@ -484,6 +500,7 @@ describe('Startup metadata sync coordinator', () => {
           );
         });
       },
+      syncGfl1: noopGfl1,
       isDesktop: () => false,
       isOnline: () => true,
     });
