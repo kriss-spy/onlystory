@@ -42,10 +42,12 @@ export const groupArtwork = (
   bundled((artwork.groups as Record<string, CoverArt>)[`${game}:${group}`]);
 
 export const eventArtwork = (event: {
+  catalogId?: string;
   game: string;
   id: string;
 }): CoverArt | undefined =>
   bundled(
-    (artwork.events as Record<string, CoverArt>)[`${event.game}:${event.id}`] ??
-      getUserCover(event.game, event.id),
+    (artwork.events as Record<string, CoverArt>)[
+      `${event.game}:${event.catalogId ?? event.id}`
+    ] ?? getUserCover(event.game, event.id),
   );

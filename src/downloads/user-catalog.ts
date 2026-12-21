@@ -14,6 +14,7 @@ export interface GameSyncState {
   schemaVersion?: string;
   resourceBaseUrl?: string;
   tableCatalogUrl?: string;
+  region?: 'jp' | 'gl';
   mediaCatalogUrl?: string;
   bundleCatalogUrl?: string;
 }
@@ -204,10 +205,26 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
     return await new Promise<UserCatalogSnapshot | null>((resolve) => {
       try {
         const tx = db.transaction(USER_CATALOG_STORE, 'readonly');
-        const req = tx.objectStore(USER_CATALOG_STORE).get(USER_CATALOG_KEY);
-        req.onsuccess = () =>
-          resolve(req.result ? normalizeSnapshot(req.result) : null);
-        req.onerror = () => resolve(null);
+        const store = tx.objectStore(USER_CATALOG_STORE);
+        const req = store.get(USER_CATALOG_KEY);
+        let loaded: UserCatalogSnapshot | null = null;
+        req.onsuccess = () => {
+          if (!req.result) return;
+          loaded = normalizeSnapshot(req.result);
+          // Older snapshots already contain the source rows inline.
+          for (let part = 0; part < (req.result.sourceParts ?? 0); part++) {
+            const read = store.get(['ba-source', part]);
+            read.onsuccess = () => {
+              for (const [id, source] of read.result ?? []) {
+                const recipe = loaded?.recipes[id];
+                if (recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local')
+                  recipe.cachedSource = source;
+              }
+            };
+          }
+        };
+        tx.oncomplete = () => resolve(loaded);
+        tx.onabort = () => resolve(null);
       } catch {
         resolve(null);
       }
@@ -222,13 +239,38 @@ async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
   if (!db) return false;
   try {
     return await new Promise<boolean>((resolve) => {
+      const tx = db.transaction(USER_CATALOG_STORE, 'readwrite');
       try {
-        const tx = db.transaction(USER_CATALOG_STORE, 'readwrite');
-        tx.objectStore(USER_CATALOG_STORE).put(value, USER_CATALOG_KEY);
+        // A full Global catalog exceeds Chromium's per-record limit. Keep
+        // shared character tables together and partition only the story rows.
+        const store = tx.objectStore(USER_CATALOG_STORE);
+        const recipes = { ...value.recipes };
+        const sources: [string, BaLiveRecipe['cachedSource']][] = [];
+        for (const [id, recipe] of Object.entries(recipes)) {
+          if (
+            (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+            recipe.cachedSource
+          ) {
+            sources.push([id, recipe.cachedSource]);
+            recipes[id] = { ...recipe, cachedSource: undefined };
+          }
+        }
+        store.delete(
+          IDBKeyRange.bound(['ba-source', 0], ['ba-source', Infinity]),
+        );
+        let sourceParts = 0;
+        const batchSize = 128;
+        for (let start = 0; start < sources.length; start += batchSize)
+          store.put(sources.slice(start, start + batchSize), [
+            'ba-source',
+            sourceParts++,
+          ]);
+        store.put({ ...value, recipes, sourceParts }, USER_CATALOG_KEY);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
         tx.onabort = () => resolve(false);
       } catch {
+        tx.abort();
         resolve(false);
       }
     });
@@ -274,7 +316,9 @@ export async function hydrateUserCatalog(): Promise<UserCatalogSnapshot> {
         version: 1,
         episodes: [...mergedEpisodes.values()],
         covers: { ...loaded.covers, ...snapshot.covers },
-        recipes: { ...loaded.recipes, ...snapshot.recipes },
+        // The localStorage fallback deliberately omits BA source rows.
+        // Hydrate those from IndexedDB without dropping in-flight additions.
+        recipes: { ...snapshot.recipes, ...loaded.recipes },
         syncState: { ...loaded.syncState, ...snapshot.syncState },
       };
       snapshot = merged;

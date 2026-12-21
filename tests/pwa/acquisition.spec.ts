@@ -46,7 +46,7 @@ test('a fresh static install gates GFL stories before requesting unavailable cha
         page.getByRole('button', { name: 'Retry chapter' }),
       ).toHaveCount(0);
       await expect(
-        page.getByRole('button', { name: 'Download story', exact: true }),
+        page.getByRole('button', { name: 'Download & Read', exact: true }),
       ).toHaveCount(0);
       expect(
         host.privateRequests

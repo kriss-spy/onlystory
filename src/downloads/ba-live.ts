@@ -103,7 +103,7 @@ export function extractBaServerInfo(
   endpoint: BaEndpointConfig,
 ): { resourceBaseUrl: string; version: string } {
   const obj = serverInfo as Record<string, any> | null;
-  let resourceBaseUrl = endpoint.resourceBaseUrl ?? '';
+  let resourceBaseUrl = '';
   let version = '';
 
   // Official Yostar JP ConnectionGroups layout
@@ -146,6 +146,7 @@ export function extractBaServerInfo(
       version = candidate.trim();
     }
   }
+  resourceBaseUrl ||= endpoint.resourceBaseUrl ?? '';
   if (!resourceBaseUrl) {
     throw new Error(
       'Could not resolve Blue Archive resource base URL from server info.',
@@ -189,7 +190,7 @@ async function fetchAllowlistedJson(
   }
   if (!fetchImpl && typeof window !== 'undefined' && !window.onlystoryDesktop) {
     throw new Error(
-      'Live Blue Archive sync requires the desktop app. On the web, use Local Folder Import below.',
+      'Blue Archive sync needs the desktop app or an Onlystory library server. You can still import local files below.',
     );
   }
   const fn = fetchImpl ?? globalThis.fetch;
@@ -229,9 +230,14 @@ export async function checkBaCatalogVersion(
     serverInfo,
     endpoint,
   );
-  const currentVersion = getUserCatalogSnapshot().syncState.ba?.version ?? null;
+  const previous = getUserCatalogSnapshot().syncState.ba;
+  const currentVersion = previous?.version ?? null;
   return {
-    upToDate: currentVersion === latestVersion,
+    upToDate:
+      currentVersion === latestVersion &&
+      (!previous?.region || previous.region === region) &&
+      (!previous?.resourceBaseUrl ||
+        previous.resourceBaseUrl === resourceBaseUrl),
     currentVersion,
     latestVersion,
     resourceBaseUrl,
@@ -435,6 +441,7 @@ export interface BaDatabaseDiscoveryOptions {
     excelDbCrc?: string;
   };
   onProgress?: (message: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface BaDatabaseDiscoveryResult {
@@ -462,7 +469,10 @@ export async function discoverBaStoriesFromDatabase(
   const discoveredAt = new Date().toISOString();
 
   options.onProgress?.('Decrypting Blue Archive database…');
-  const plain = await decryptDatabase(rawBytes, keyHex);
+  const plain = await decryptDatabase(rawBytes, keyHex, () =>
+    options.signal?.throwIfAborted(),
+  );
+  options.signal?.throwIfAborted();
   const SQL = await loadSqlJs();
   const db = new SQL.Database(plain);
 
@@ -474,7 +484,13 @@ export async function discoverBaStoriesFromDatabase(
       'SELECT GroupId, Bytes FROM ScenarioScriptDBSchema ORDER BY GroupId, rowid',
     );
     try {
+      let rowsRead = 0;
       while (stmt.step()) {
+        // Let the UI paint progress and process Cancel during large imports.
+        if (options.signal && ++rowsRead % 4096 === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          options.signal.throwIfAborted();
+        }
         const [groupIdRaw, blob] = stmt.get();
         const groupId = Number(groupIdRaw);
         const row = decodeRow(
@@ -645,7 +661,9 @@ export async function discoverBaStoriesFromDatabase(
           ? season.EventContentOpenTime.slice(0, 10)
           : '';
       const eventTitle =
-        loc(`EventContent_Name_${eventId}`) || `Event ${eventId}`;
+        loc(season?.Name || `Event_Name_${eventId}`) ||
+        loc(`EventContent_Name_${eventId}`) ||
+        `Event ${eventId}`;
       for (const group of groupIds) {
         if (!group || !groupRows.has(group) || discovered.has(group)) continue;
         const nextOrder = (eventOrderCounters.get(eventId) ?? 0) + 1;
@@ -795,7 +813,7 @@ export interface BaLiveSyncResult {
 }
 
 /**
- * Headless Blue Archive live discovery (Desktop).
+ * Blue Archive discovery using desktop or library-server transport.
  * Checks version first via checkBaCatalogVersion() and skips re-downloading
  * ExcelDB.db when unchanged unless `force: true`.
  */
@@ -869,10 +887,11 @@ export async function syncBaLiveCatalog(
     excelBytes = new Uint8Array(await res.arrayBuffer());
   } else {
     throw new Error(
-      'Desktop verified catalog downloader is required to download ExcelDB.db.',
+      'Connect to an Onlystory library server or use the desktop app to download ExcelDB.db.',
     );
   }
 
+  options.signal?.throwIfAborted();
   const existingIds = new Set<string>([
     ...builtInEpisodeIds,
     ...getUserCatalogSnapshot().episodes.map((ep) => ep.id),
@@ -883,6 +902,7 @@ export async function syncBaLiveCatalog(
     gameVersion: check.latestVersion,
     existingIds,
     sourceKind: 'ba-live',
+    signal: options.signal,
     catalogUrls: {
       resourceBaseUrl: check.resourceBaseUrl,
       mediaCatalogUrl: check.mediaCatalogUrl,
@@ -894,27 +914,29 @@ export async function syncBaLiveCatalog(
     onProgress: options.onProgress,
   });
 
-  if (discovered.episodes.length) {
-    await upsertUserCatalog({
-      episodes: discovered.episodes,
-      recipes: discovered.recipes,
-      builtInIds: builtInEpisodeIds,
-    });
-  }
-
-  const totalUserEpisodes = getUserCatalogSnapshot().episodes.filter(
-    (ep) => ep.game === 'ba',
-  ).length;
-  await setGameSyncState('ba', {
-    lastSyncedAt: syncedAt,
-    version: check.latestVersion,
-    catalogUrl: check.tableCatalogUrl,
-    discoveredCount: totalUserEpisodes,
-    schemaVersion: getActiveBaSchema(region).schema.gameVersion,
-    resourceBaseUrl: check.resourceBaseUrl,
-    tableCatalogUrl: check.tableCatalogUrl,
-    mediaCatalogUrl: check.mediaCatalogUrl,
-    bundleCatalogUrl: check.bundleCatalogUrl,
+  options.signal?.throwIfAborted();
+  const totalUserEpisodes =
+    getUserCatalogSnapshot().episodes.filter((ep) => ep.game === 'ba').length +
+    discovered.episodes.length;
+  // Commit the new version and its rows together, with one IndexedDB write.
+  await upsertUserCatalog({
+    episodes: discovered.episodes,
+    recipes: discovered.recipes,
+    builtInIds: builtInEpisodeIds,
+    syncState: {
+      ba: {
+        region,
+        lastSyncedAt: syncedAt,
+        version: check.latestVersion,
+        catalogUrl: check.tableCatalogUrl,
+        discoveredCount: totalUserEpisodes,
+        schemaVersion: getActiveBaSchema(region).schema.gameVersion,
+        resourceBaseUrl: check.resourceBaseUrl,
+        tableCatalogUrl: check.tableCatalogUrl,
+        mediaCatalogUrl: check.mediaCatalogUrl,
+        bundleCatalogUrl: check.bundleCatalogUrl,
+      },
+    },
   });
 
   return {

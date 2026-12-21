@@ -162,6 +162,11 @@ describe('direct PJSK acquisition', () => {
       { length: PJSK_MAX_CONCURRENT_CHAPTERS },
       () => new AbortController(),
     );
+    // With the import indexes excluded, these chapters use just one host.
+    const maximum = Math.min(
+      PJSK_MAX_CONCURRENT_FILES,
+      PJSK_PER_HOST_CONCURRENCY,
+    );
     const queued = new AbortController();
     const activeJobs = activeControllers.map((controller) =>
       downloadPjskChapter(episode, emptyCache(), controller.signal, () => {}),
@@ -170,9 +175,7 @@ describe('direct PJSK acquisition', () => {
       expect(job).rejects.toMatchObject({ name: 'AbortError' }),
     );
     try {
-      await vi.waitFor(() =>
-        expect(fetcher).toHaveBeenCalledTimes(PJSK_MAX_CONCURRENT_FILES),
-      );
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(maximum));
       const queuedProgress = vi.fn();
       const extra = downloadPjskChapter(
         episode,
@@ -188,7 +191,7 @@ describe('direct PJSK acquisition', () => {
       );
       queued.abort();
       await extraRejected;
-      expect(fetcher).toHaveBeenCalledTimes(PJSK_MAX_CONCURRENT_FILES);
+      expect(fetcher).toHaveBeenCalledTimes(maximum);
       expect(activeControllers.every((c) => !c.signal.aborted)).toBe(true);
     } finally {
       for (const controller of activeControllers) controller.abort();

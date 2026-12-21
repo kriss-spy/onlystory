@@ -1,10 +1,11 @@
 import { useI18n } from '../i18n';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, Check, Download, FolderOpen, X } from 'lucide-react';
-import { episodeById } from '../content';
+import { episodeById, gameById } from '../content';
+import { passageUrl, startSave, gamePreferences } from '../model';
+import { episodeTitle } from '../localized-titles';
 import { isInstalled, useStore } from '../store';
-import { PageTitle } from '../components/Shell';
 import { EmptyState, formatBytes } from '../components/Primitives';
 import { selectedOriginals } from '../downloads/ba';
 import { loadBaRecipe, type BaRecipe } from '../downloads/ba-catalog';
@@ -19,6 +20,7 @@ import { pjskDownloadById } from '../downloads/pjsk-catalog';
 export default function DownloadPage() {
   const { t } = useI18n();
   const { episode: id } = useParams();
+  const { state } = useLocation();
   const store = useStore();
   void store.userCatalog;
   const episode = episodeById(id);
@@ -61,18 +63,33 @@ export default function DownloadPage() {
   );
   if (!episode || !hasOnlineSource(episode))
     return (
-      <main className="page">
-        <EmptyState title={t('Source not available')}>
-          <Link to="/manage">{t('Back to downloads')}</Link>
-        </EmptyState>
-      </main>
+      <EmptyState title={t('Source not available')}>
+        <Link to="/downloads">{t('Back to downloads')}</Link>
+      </EmptyState>
     );
   const ba = isBaImport(episode),
     desktop = !!window.onlystoryDesktop;
-  if (ba && !dynamicBa && !baRecipe)
+  const installed = isInstalled(store.data, episode);
+  const href = passageUrl(
+    episode,
+    store.data.saves[episode.id] ?? startSave(episode),
+  );
+  if (installed && state?.readAfter === true)
     return (
-      <main className="page acquisition-page">
-        <PageTitle title={episode.title} back={`/games/${episode.game}`} />
+      <Navigate
+        replace
+        to={href}
+        state={{ from: state.from, catalogFrom: state.catalogFrom }}
+      />
+    );
+  const title = episodeTitle(
+    episode,
+    gamePreferences(store.data.preferences, episode.game).catalogLocale,
+  );
+  if (ba && !dynamicBa && !baRecipe && !installed)
+    return (
+      <div className="acquisition-page">
+        <h2>{title}</h2>
         {recipeError ? (
           <>
             <p role="alert">{recipeError}</p>
@@ -83,15 +100,14 @@ export default function DownloadPage() {
         ) : (
           <p role="status">{t('Preparing download instructions…')}</p>
         )}
-      </main>
+      </div>
     );
   const job = store.transfers[episode.id];
-  const busy = job?.status === 'downloading',
-    installed = isInstalled(store.data, episode);
+  const busy = job?.status === 'downloading';
   const total = ba
     ? dynamicBa
       ? 0
-      : baRecipe!.inputs.reduce((n, a) => n + a.bytes, 0)
+      : (baRecipe?.inputs.reduce((n, a) => n + a.bytes, 0) ?? 0)
     : (pjskDownloadById.get(episode.id)?.downloadBytes ?? 0);
   const choose = (selected: FileList | null) => {
     if (selected)
@@ -103,109 +119,110 @@ export default function DownloadPage() {
       ]);
   };
   return (
-    <main className="page acquisition-page">
-      <Link className="back-link" to="/manage?source=online">
+    <div className="acquisition-page">
+      <Link className="back-link" to="/downloads">
         <ArrowLeft size={16} />
         {t('Episode downloads')}
       </Link>
-      <PageTitle
-        eyebrow={ba ? 'BLUE ARCHIVE · JP' : 'PROJECT SEKAI'}
-        title={episode.title}
-      >
+      <header className="page-title">
+        <small className="muted">{gameById(episode.game)?.name}</small>
+        <h2>{title}</h2>
         <p>
-          {ba
+          {episode.game === 'ba'
             ? t('Japanese text, animated characters, backgrounds and audio.')
-            : t('Chinese text, Live2D scenes and Japanese voices.')}{' '}
-          {t('About {size} of original files.', { size: formatBytes(total) })}
+            : episode.game === 'pjsk'
+              ? t('Chinese text, Live2D scenes and Japanese voices.')
+              : null}{' '}
+          {total > 0 &&
+            t('About {size} of original files.', { size: formatBytes(total) })}
         </p>
-      </PageTitle>
-      <section className="acquisition-card" aria-label={t('Get story')}>
-        {installed ? (
-          <>
-            <p className="success-text">
-              <Check size={16} />
-              {t('Available offline on this device')}
-            </p>
-            <Link
-              className="button primary-button"
-              to={`/read/${episode.game}/${episode.id}`}
-            >
-              {t('Read story')}
-            </Link>
-          </>
-        ) : (
-          <>
-            {busy ? (
-              <div role="status" aria-live="polite">
-                <p>
-                  {t('{status} · {done} / {total} files', {
-                    status: t(job.message || 'Downloading story'),
-                    done: job.filesDone ?? 0,
-                    total: job.filesTotal ?? '…',
-                  })}
-                </p>
-                <progress
-                  aria-label={t('Story download progress')}
-                  max={job.fraction != null ? 1 : job.filesTotal || 1}
-                  value={
-                    job.fraction ??
-                    (job.filesDone ?? 0) + (job.fileProgress ?? 0)
-                  }
-                />
-                <button onClick={() => store.cancel(episode.id)}>
-                  <X size={16} />
-                  {t('Cancel')}
-                </button>
-                <p className="field-note">
-                  {t(
-                    'You can leave this page. Keep the app open until the import finishes.',
-                  )}
-                </p>
-              </div>
-            ) : (
-              <>
-                {job?.status === 'failed' ? (
-                  <p className="error-text" role="alert">
-                    {job.error}
+      </header>
+      {(!dynamicBa || desktop || installed || job) && (
+        <section className="acquisition-card" aria-label={t('Get story')}>
+          {installed ? (
+            <>
+              <p className="success-text">
+                <Check size={16} />
+                {t('Available offline on this device')}
+              </p>
+              <Link className="button primary-button" to={href}>
+                {t('Read story')}
+              </Link>
+            </>
+          ) : (
+            <>
+              {busy ? (
+                <div role="status" aria-live="polite">
+                  <p>
+                    {t('{status} · {done} / {total} files', {
+                      status: t(job.message || 'Downloading story'),
+                      done: job.filesDone ?? 0,
+                      total: job.filesTotal ?? '…',
+                    })}
                   </p>
-                ) : null}
-                {job?.status === 'canceled' ? (
-                  <p role="status">
+                  <progress
+                    aria-label={t('Story download progress')}
+                    max={job.fraction != null ? 1 : job.filesTotal || 1}
+                    value={
+                      job.fraction ??
+                      (job.filesDone ?? 0) + (job.fileProgress ?? 0)
+                    }
+                  />
+                  <button onClick={() => store.cancel(episode.id)}>
+                    <X size={16} />
+                    {t('Cancel')}
+                  </button>
+                  <p className="field-note">
                     {t(
-                      'Canceled. Verified source downloads are kept for retry.',
+                      'You can leave this page. Keep the app open until the import finishes.',
                     )}
                   </p>
-                ) : null}
-                {!ba || desktop ? (
-                  <>
-                    <button
-                      className="primary-button"
-                      onClick={() => store.download(episode)}
-                    >
-                      <Download size={17} />
-                      {job?.status === 'failed'
-                        ? t('Retry download and import')
-                        : t('Download and import')}
-                    </button>
-                    <p className="field-note">
+                </div>
+              ) : (
+                <>
+                  {job?.status === 'failed' ? (
+                    <p className="error-text" role="alert">
+                      {job.error}
+                    </p>
+                  ) : null}
+                  {job?.status === 'canceled' ? (
+                    <p role="status">
                       {t(
-                        'Files come directly from the original sources. Downloads are verified before the story is installed.',
+                        'Canceled. Verified source downloads are kept for retry.',
                       )}
                     </p>
-                  </>
-                ) : (
-                  <p>
-                    {t(
-                      'Download the source files below, then choose the files or their folder to import them.',
-                    )}
-                  </p>
-                )}
-              </>
-            )}
-          </>
-        )}
-      </section>
-      {dynamicBa ? (
+                  ) : null}
+                  {!ba || desktop ? (
+                    <>
+                      <button
+                        className="primary-button"
+                        onClick={() => store.download(episode)}
+                      >
+                        <Download size={17} />
+                        {job?.status === 'failed'
+                          ? t('Retry download and import')
+                          : t('Download and import')}
+                      </button>
+                      <p className="field-note">
+                        {t(
+                          'Files come directly from the original sources. Downloads are verified before the story is installed.',
+                        )}
+                      </p>
+                    </>
+                  ) : dynamicBa ? null : (
+                    <p>
+                      {t(
+                        'Download the source files below, then choose the files or their folder to import them.',
+                      )}
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </section>
+      )}
+      {installed ? null : dynamicBa ? (
         <section className="acquisition-card" aria-labelledby="originals-title">
           <h2 id="originals-title">{t('Import local media files')}</h2>
           <p>
@@ -242,10 +259,13 @@ export default function DownloadPage() {
               />
             </label>
             <button
+              className="primary-button"
               disabled={busy}
               onClick={() => store.download(episode, files)}
             >
-              {t('Import story')}
+              {state?.readAfter === true
+                ? t('Import & Read')
+                : t('Import story')}
             </button>
           </div>
           {files.length ? (
@@ -291,10 +311,13 @@ export default function DownloadPage() {
               />
             </label>
             <button
+              className="primary-button"
               disabled={busy || matched.size !== baRecipe.inputs.length}
               onClick={() => store.download(episode, files)}
             >
-              {t('Import story')}
+              {state?.readAfter === true
+                ? t('Import & Read')
+                : t('Import story')}
             </button>
           </div>
           <p role="status">
@@ -344,6 +367,6 @@ export default function DownloadPage() {
           </details>
         </section>
       ) : null}
-    </main>
+    </div>
   );
 }

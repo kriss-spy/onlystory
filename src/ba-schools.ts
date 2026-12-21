@@ -11,11 +11,15 @@ export const baSchools: {
     ? { mark: { ...school.mark, url: catalogAssetUrl(school.mark.url) } }
     : {}),
 }));
-export const featuredSchools = (event: { game: string; id: string }) =>
+export const featuredSchools = (event: {
+  game: string;
+  id: string;
+  catalogId?: string;
+}) =>
   event.game === 'ba'
     ? (
         (metadata.collections as Record<string, { schools: string[] }>)[
-          event.id
+          event.catalogId ?? event.id
         ]?.schools ?? []
       ).flatMap((id) => baSchools.filter((school) => school.id === id))
     : [];

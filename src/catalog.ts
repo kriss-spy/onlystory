@@ -1,6 +1,6 @@
 import type { Episode, GameId, TitleLocales } from './model';
-import { matchesSearch } from './search';
-import { titleSearchValues } from './localized-titles';
+import { baCollectionId } from './ba-search';
+import { matchesStory } from './catalog-search';
 import baMainReleases from './ba-main-releases.json';
 
 const baReleaseDates: Record<string, { date: string; source: string }> =
@@ -13,6 +13,7 @@ export interface StoryBranch {
   stories: Episode[];
 }
 export interface StoryEvent {
+  catalogId?: string;
   id: string;
   game: GameId;
   title: string;
@@ -80,7 +81,9 @@ export function groupStoryEvents(episodes: Episode[]): StoryEvent[] {
       branches.set(key, branch);
     }
     const first = main[0] ?? stories[0];
+    const catalogId = first.game === 'ba' ? baCollectionId(stories) : undefined;
     return {
+      catalogId,
       id: eventIdFor(first),
       game: first.game,
       title: first.story,
@@ -91,7 +94,8 @@ export function groupStoryEvents(episodes: Episode[]): StoryEvent[] {
       // ExposedTime is a scheduling gate, not historical release metadata.
       // Use the chapter's first JP release even when later episodes arrived later.
       date:
-        (first.game === 'ba' && baReleaseDates[eventIdFor(first)]?.date) ||
+        (first.game === 'ba' &&
+          baReleaseDates[catalogId ?? eventIdFor(first)]?.date) ||
         stories.reduce(
           (date, story) => (story.date > date ? story.date : date),
           '',
@@ -104,8 +108,7 @@ export function groupStoryEvents(episodes: Episode[]): StoryEvent[] {
 }
 
 export function storyRows(event: StoryEvent, query = '') {
-  const matches = (story: Episode) =>
-    matchesSearch(query, [...titleSearchValues(story), story.description]);
+  const matches = (story: Episode) => matchesStory(story, query);
   const branchRows = (branch: StoryBranch, all: boolean): StoryRow[] => {
     const stories = branch.stories.filter((story) => all || matches(story));
     return stories.map((episode, index) => ({

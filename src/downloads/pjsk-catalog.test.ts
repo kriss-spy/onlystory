@@ -24,6 +24,10 @@ it('ships a pinned recipe for every imported main and event chapter', () => {
     expect(bytes.length).toBe(entry.bytes);
     expect(hash(bytes)).toBe(entry.sha256);
     const recipe = JSON.parse(gunzipSync(bytes).toString()) as PjskRecipe;
+    expect(entry.episode.content?.url).toBe(recipe.text.url);
+    expect(entry.episode.renderer?.payload).toMatchObject({
+      url: recipe.program.url,
+    });
     for (const file of [
       recipe.scenario,
       ...recipe.media.files.filter((f) => f.sourceUrl),
@@ -86,4 +90,41 @@ it.skipIf(process.env.PJSK_VERIFY_CATALOG !== '1')(
     );
   },
   600000,
+);
+
+it.skipIf(!process.env.PJSK_SCENARIO_DIR)(
+  'reproduces the reviewed program and text for every current mirror scenario',
+  async () => {
+    const { scenarioRevision } = await import('./pjsk-revisions');
+    for (const { episode, recipe: filename } of pjskDownloads) {
+      const recipe = JSON.parse(
+        gunzipSync(
+          fs.readFileSync(path.join('src/downloads/pjsk-recipes', filename)),
+        ).toString(),
+      ) as PjskRecipe;
+      const bytes = fs.readFileSync(
+        path.join(process.env.PJSK_SCENARIO_DIR!, episode.id + '.asset'),
+      );
+      const digest = hash(bytes);
+      const edition =
+        digest === recipe.scenario.sha256
+          ? undefined
+          : await scenarioRevision(recipe);
+      const scenario = edition?.scenario ?? recipe.scenario;
+      expect(digest, episode.id).toBe(scenario.sha256);
+      expect(bytes.length).toBe(scenario.bytes);
+      const { program, text } = compileChapter(JSON.parse(bytes.toString()), {
+        ...(edition?.recipe ?? recipe),
+        scenario,
+      });
+      expect(edition?.program ?? recipe.program.url, episode.id).toContain(
+        hash(JSON.stringify(program)),
+      );
+      expect(edition?.text ?? recipe.text.url, episode.id).toContain(
+        hash(JSON.stringify(text)),
+      );
+      expect(text.nodes.length).toBe(episode.content!.count);
+    }
+  },
+  180000,
 );

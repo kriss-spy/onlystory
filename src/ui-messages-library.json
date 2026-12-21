@@ -879,13 +879,17 @@
     "zh-CN": "正在同步蔚蓝档案…",
     "ja": "ブルーアーカイブを同期中…"
   },
-  "Requires the desktop app. On the web, use Blue Archive local folder import below.": {
-    "zh-CN": "需要桌面应用。网页端请使用下方蔚蓝档案本地文件夹导入。",
-    "ja": "デスクトップアプリが必要です。Web では下のローカルフォルダーインポートを使用してください。"
+  "The live version check was unavailable. This Blue Archive snapshot may omit recent releases.": {
+    "zh-CN": "无法检查最新版本。当前蔚蓝档案快照可能不包含最近发布的剧情。",
+    "ja": "最新バージョンを確認できませんでした。このブルーアーカイブのスナップショットには最近のストーリーが含まれない場合があります。"
   },
-  "Blue Archive live sync requires the desktop app. In a web browser, import local BA files below.": {
-    "zh-CN": "蔚蓝档案实时同步需要桌面应用。在浏览器中，请使用下方本地文件导入。",
-    "ja": "ブルーアーカイブのライブ同期にはデスクトップアプリが必要です。ブラウザーでは下からローカルファイルをインポートしてください。"
+  "The first Blue Archive sync downloads a story database (about {size} MB). Media files are separate.": {
+    "zh-CN": "首次同步蔚蓝档案将下载剧情数据库（约 {size} MB），媒体文件需另外获取。",
+    "ja": "ブルーアーカイブの初回同期ではストーリーデータベース（約 {size} MB）をダウンロードします。メディアは別途取得します。"
+  },
+  "Blue Archive sync needs the desktop app or an Onlystory library server. You can still import local files below.": {
+    "zh-CN": "同步蔚蓝档案需要桌面应用或 Onlystory 资源库服务器。你仍可在下方导入本地文件。",
+    "ja": "ブルーアーカイブの同期にはデスクトップアプリまたは Onlystory ライブラリサーバーが必要です。下からローカルファイルをインポートすることもできます。"
   },
   "Project SEKAI last synced: {time}": {
     "zh-CN": "世界计划上次同步：{time}",
@@ -1194,5 +1198,209 @@
   "Blue Archive sync error: {error}": {
     "zh-CN": "蔚蓝档案同步错误：{error}",
     "ja": "ブルーアーカイブ同期エラー：{error}"
+  },
+  "Queue": {
+    "zh-CN": "队列",
+    "ja": "キュー"
+  },
+  "Installed": {
+    "zh-CN": "已安装",
+    "ja": "インストール済み"
+  },
+  "Storage": {
+    "zh-CN": "存储",
+    "ja": "ストレージ"
+  },
+  "No downloads yet": {
+    "zh-CN": "暂无下载",
+    "ja": "ダウンロードはまだありません"
+  },
+  "Browse catalog": {
+    "zh-CN": "浏览目录",
+    "ja": "カタログを見る"
+  },
+  "Choose Download on an event or story to see its progress here.": {
+    "zh-CN": "在活动或故事上选择下载，即可在这里查看进度。",
+    "ja": "イベントやストーリーで「ダウンロード」を選ぶと、ここに進捗が表示されます。"
+  },
+  "Download": {
+    "zh-CN": "下载",
+    "ja": "ダウンロード"
+  },
+  "{size} estimated browser space available": {
+    "zh-CN": "浏览器预计还有 {size} 可用空间",
+    "ja": "ブラウザーの推定空き容量 {size}"
+  },
+  "Show all stories": {
+    "zh-CN": "显示所有故事",
+    "ja": "すべてのストーリーを表示"
+  },
+  "No stories installed": {
+    "zh-CN": "尚未安装故事",
+    "ja": "インストール済みのストーリーはありません"
+  },
+  "Download an event or story to read it offline.": {
+    "zh-CN": "下载活动或故事后即可离线阅读。",
+    "ja": "イベントやストーリーをダウンロードするとオフラインで読めます。"
+  },
+  "Remove these stories from the catalog and delete their downloaded media? Reading progress and bookmarks will be kept.": {
+    "zh-CN": "从目录中移除这些故事并删除已下载的媒体？阅读进度和书签会保留。",
+    "ja": "カタログからストーリーを削除し、ダウンロード済みのメディアも削除しますか？読書の進捗とブックマークは保持されます。"
+  },
+  "Remove stories": {
+    "zh-CN": "移除故事",
+    "ja": "ストーリーを削除"
+  },
+  "Search discovered stories": {
+    "zh-CN": "搜索发现的故事",
+    "ja": "検出したストーリーを検索"
+  },
+  "Download & Read": {
+    "zh-CN": "下载并阅读",
+    "ja": "ダウンロードして読む"
+  },
+  "Import & Read": {
+    "zh-CN": "导入并阅读",
+    "ja": "インポートして読む"
+  },
+  "Could not remove discovered stories.": {
+    "zh-CN": "无法移除发现的故事。",
+    "ja": "検出したストーリーを削除できませんでした。"
+  },
+  "Select": {
+    "zh-CN": "选择",
+    "ja": "選択"
+  },
+  "Download ({count})": {
+    "zh-CN": "下载（{count}）",
+    "ja": "ダウンロード（{count}）"
+  },
+  "Download remaining": {
+    "zh-CN": "下载剩余故事",
+    "ja": "残りをダウンロード"
+  },
+  "Import": {
+    "zh-CN": "导入",
+    "ja": "インポート"
+  },
+  "Import folder": {
+    "zh-CN": "导入文件夹",
+    "ja": "フォルダーをインポート"
+  },
+  "More actions for {title}": {
+    "zh-CN": "{title} 的更多操作",
+    "ja": "{title} のその他の操作"
+  },
+  "Open in reader": {
+    "zh-CN": "在阅读器中打开",
+    "ja": "リーダーで開く"
+  },
+  "Remove downloaded media": {
+    "zh-CN": "移除已下载的媒体",
+    "ja": "ダウンロード済みのメディアを削除"
+  },
+  "Switch game": {
+    "zh-CN": "切换游戏",
+    "ja": "ゲームを切り替え"
+  },
+  "Catalog": {
+    "zh-CN": "目录",
+    "ja": "カタログ"
+  },
+  "Source file changed": {
+    "zh-CN": "源文件已更改",
+    "ja": "配信元のファイルが変更されました"
+  },
+  "Download failed": {
+    "zh-CN": "下载失败",
+    "ja": "ダウンロード失敗"
+  },
+  "Download event": {
+    "zh-CN": "下载活动",
+    "ja": "イベントをダウンロード"
+  },
+  "Download chapter": {
+    "zh-CN": "下载章节",
+    "ja": "チャプターをダウンロード"
+  },
+  "Mark read": {
+    "zh-CN": "标为已读",
+    "ja": "既読にする"
+  },
+  "Mark unread": {
+    "zh-CN": "标为未读",
+    "ja": "未読にする"
+  },
+  "Downloading 1 story · {percent}%": {
+    "zh-CN": "正在下载 1 个故事 · {percent}%",
+    "ja": "ストーリーを1件ダウンロード中 · {percent}%"
+  },
+  "Syncing GFL1…": {
+    "zh-CN": "正在同步少女前线…",
+    "ja": "ドルフロを同期中…"
+  },
+  "Sync GFL1": {
+    "zh-CN": "同步少女前线",
+    "ja": "ドルフロを同期"
+  },
+  "Choose Download & Read. The desktop app verifies the files and opens the story when it is ready.": {
+    "zh-CN": "选择“下载并阅读”。桌面应用将验证文件，准备好后自动打开故事。",
+    "ja": "「ダウンロードして読む」を選んでください。デスクトップアプリがファイルを検証し、準備ができたらストーリーを開きます。"
+  },
+  "Choose Select to download several stories together. Open Downloads to check progress, retry a transfer or manage installed stories.": {
+    "zh-CN": "点“选择”可批量下载故事。打开“下载”可查看进度、重试或管理已安装的故事。",
+    "ja": "複数のストーリーをまとめてダウンロードするには「選択」を使います。「ダウンロード」で進捗の確認、再試行、インストール済みストーリーの管理ができます。"
+  },
+  "Choose Download on an event or story, or use Select for a batch. Open Downloads to check progress. Stories marked Downloader pending need a prepared local library.": {
+    "zh-CN": "选择活动或故事上的“下载”，也可用“选择”批量下载。打开“下载”查看进度。标记为等待下载器的故事需要先准备本地库。",
+    "ja": "イベントやストーリーで「ダウンロード」を選びます。「選択」でまとめてダウンロードできます。進捗は「ダウンロード」で確認できます。ダウンローダー未対応のストーリーにはローカルライブラリの準備が必要です。"
+  },
+  "Prepare a local library to read these stories.": {
+    "zh-CN": "请准备本地库以阅读这些故事。",
+    "ja": "ストーリーを読むにはローカルライブラリを準備してください。"
+  },
+  "Check for story updates in Downloads to populate this catalog.": {
+    "zh-CN": "前往“下载”检查故事更新，将故事添加到此目录。",
+    "ja": "「ダウンロード」でストーリーの更新を確認すると、カタログに追加できます。"
+  },
+  "Story": {
+    "zh-CN": "故事",
+    "ja": "ストーリー"
+  },
+  "Best match": {
+    "zh-CN": "最相关",
+    "ja": "関連度順"
+  },
+  "Search titles, characters or schools…": {
+    "zh-CN": "搜索标题、角色或学校…",
+    "ja": "タイトル・キャラクター・学校で検索…"
+  },
+  "Featuring {name}": {
+    "zh-CN": "{name} 出场",
+    "ja": "{name} が登場"
+  },
+  "{count} matching stories": {
+    "zh-CN": "{count} 个相关故事",
+    "ja": "該当するストーリー {count} 件"
+  },
+  "No results for “{query}”": {
+    "zh-CN": "没有与“{query}”匹配的结果",
+    "ja": "「{query}」の検索結果はありません"
+  },
+  "Clear filters": {
+    "zh-CN": "清除筛选",
+    "ja": "絞り込みを解除"
+  },
+  "Clear search": {
+    "zh-CN": "清除搜索",
+    "ja": "検索をクリア"
+  },
+  "Other collections match. Clear the filters to see them.": {
+    "zh-CN": "其他合集中有匹配结果。清除筛选即可查看。",
+    "ja": "他のコレクションに一致する結果があります。絞り込みを解除して表示できます。"
+  },
+  "Try a character name, school or part of a title in English or Japanese.": {
+    "zh-CN": "试试用英语或日语搜索角色名、学校或部分标题。",
+    "ja": "キャラクター名、学校名、タイトルの一部を英語または日本語で検索してみてください。"
   }
 }

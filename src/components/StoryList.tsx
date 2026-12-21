@@ -1,9 +1,10 @@
+import { StoryActions, useStoryMenu } from './StoryActions';
 import { useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Check, Download } from 'lucide-react';
 import { episodeById } from '../content';
-import { passageUrl, startSave, gamePreferences } from '../model';
+import { passageUrl, startSave, gamePreferences, isRead } from '../model';
 import { episodeTitle } from '../localized-titles';
 import type { StoryRow } from '../catalog';
 import { isInstalled, useStore } from '../store';
@@ -29,6 +30,7 @@ export function StoryList({
 }) {
   const { t } = useI18n();
   const { data, transfers } = useStore();
+  const contextMenu = useStoryMenu();
   const selection = useDownloadSelection();
   const scroll = useRef<HTMLDivElement>(null);
   const narrow = useNarrow();
@@ -67,12 +69,14 @@ export function StoryList({
       (import.meta.env.DEV && episode.id.startsWith('stress-')
         ? episodeById('gfl2-1')!
         : episode);
+    const target = { episodes: [actual], scope: 'story' as const, title };
     const save = data.saves[actual.id];
     const installed = isInstalled(data, actual);
     const href = passageUrl(actual, save ?? startSave(actual));
     return (
       <li
         key={episode.id}
+        onContextMenu={contextMenu(target)}
         data-story-id={episode.id}
         data-story-kind={branch ? 'side' : 'main'}
         className={`story-path-item ${branch ? 'side-story' : ''} ${row.branchStart ? 'branch-start' : ''} ${row.branchEnd ? 'branch-end' : ''} ${large ? 'virtual-story' : ''}`}
@@ -141,15 +145,15 @@ export function StoryList({
                   className="download-error"
                   title={transfers[actual.id].error}
                 >
-                  {t('Download failed · select to retry')}
+                  {t(transfers[actual.id].message ?? 'Download failed')}
                 </span>
               ) : null}
-              {save?.completed ? (
+              {isRead(data, actual) ? (
                 <>
                   <Check size={12} />
                   {t('Read')}
                 </>
-              ) : save ? (
+              ) : save && !save.completed ? (
                 t('In progress')
               ) : episode.availability === 'incomplete' ? (
                 t('Partial archive')
@@ -166,6 +170,7 @@ export function StoryList({
               </span>
             </span>
           </Link>
+          <StoryActions {...target} />
         </article>
       </li>
     );

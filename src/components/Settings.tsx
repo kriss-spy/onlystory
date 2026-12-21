@@ -7,7 +7,6 @@ import { gamePreferences } from '../model';
 import { useStore } from '../store';
 import type { GameId, Preferences } from '../model';
 import { AppInstallation } from './AppInstallation';
-import { DynamicLibrarySettings } from './DynamicLibrarySettings';
 import { catalogTitleLocales, originalTitleLocales } from '../localized-titles';
 
 export function Settings({ onNavigate }: { onNavigate?: () => void }) {
@@ -244,7 +243,7 @@ export function Settings({ onNavigate }: { onNavigate?: () => void }) {
                   {t('Game theme')}
                   <select
                     aria-label={t('Game theme')}
-                    value={data.preferences.gameThemes?.[scope] ?? 'default'}
+                    value={data.preferences.gameThemes?.[scope] ?? scope}
                     onChange={(event) =>
                       preferences({
                         gameThemes: {
@@ -484,13 +483,7 @@ export function Settings({ onNavigate }: { onNavigate?: () => void }) {
                 )}
               </p>
             ) : null}
-            <Link className="text-link" to="/manage" onClick={onNavigate}>
-              {t('Manage episode downloads')}
-            </Link>
           </section>
-        ) : null}
-        {view === 'library' ? (
-          <DynamicLibrarySettings onNavigate={onNavigate} />
         ) : null}
         {view === 'library' ? (
           <section>

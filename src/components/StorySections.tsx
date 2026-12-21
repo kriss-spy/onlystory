@@ -1,10 +1,12 @@
+import { StoryActions, useStoryMenu } from './StoryActions';
+import { DownloadCheckbox } from './DownloadSelection';
 import { useI18n } from '../i18n';
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { storySections, type StoryEvent } from '../catalog';
 import { useStore } from '../store';
 import { StoryList } from './StoryList';
-import { gamePreferences } from '../model';
+import { gamePreferences, isRead } from '../model';
 import { localizedTitle } from '../localized-titles';
 
 export function StorySections({
@@ -20,6 +22,7 @@ export function StorySections({
 }) {
   const { t } = useI18n();
   const { data } = useStore();
+  const contextMenu = useStoryMenu();
   const storageKey = `onlystory.chapters.${event.game}.${event.id}`;
   const [folds, setFolds] = useState<Record<string, boolean>>(() => {
     try {
@@ -70,9 +73,18 @@ export function StorySections({
           </>
         );
         if (!section.chapter) return <div key={section.id}>{contents}</div>;
-        const completed = section.stories.filter(
-          (story) => data.saves[story.id]?.completed,
+        const completed = section.stories.filter((story) =>
+          isRead(data, story),
         ).length;
+        const target = {
+          episodes: section.stories,
+          scope: 'chapter' as const,
+          title: localizedTitle(
+            section.chapter.title,
+            section.chapter.titleLocales,
+            gamePreferences(data.preferences, event.game).catalogLocale,
+          ),
+        };
         const open =
           !!query || (folds[section.id] ?? section.id === defaultChapter);
         return (
@@ -81,7 +93,11 @@ export function StorySections({
             key={section.id}
             data-chapter-id={section.id}
           >
-            <h2>
+            <h2 onContextMenu={contextMenu(target)}>
+              <DownloadCheckbox
+                episodes={section.stories}
+                label={t('Select {value0}', { value0: target.title })}
+              />
               <button
                 type="button"
                 className="chapter-toggle"
@@ -98,13 +114,7 @@ export function StorySections({
                 }}
               >
                 <ChevronRight size={18} aria-hidden="true" />
-                <span>
-                  {localizedTitle(
-                    section.chapter.title,
-                    section.chapter.titleLocales,
-                    gamePreferences(data.preferences, event.game).catalogLocale,
-                  )}
-                </span>
+                <span>{target.title}</span>
                 <small>
                   {completed
                     ? t('{read} of {total} read', {
@@ -114,6 +124,7 @@ export function StorySections({
                     : t('{count} stories', { count: section.stories.length })}
                 </small>
               </button>
+              <StoryActions {...target} />
             </h2>
             <div id={`chapter-${section.id}`} hidden={!open}>
               {open ? contents : null}

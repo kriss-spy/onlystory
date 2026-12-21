@@ -1,3 +1,6 @@
+import { transferFraction } from '../download-status';
+import { eventArtwork } from '../covers';
+import { EventCover } from '../components/EventCover';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasOnlineSource, isBaImport } from '../downloads/providers';
 import { Gfl1Effects } from '../playback/gfl1/Gfl1Effects';
@@ -49,6 +52,7 @@ import { eventUrl, nextStory, storySections } from '../catalog';
 import {
   advance,
   canFastForward,
+  isRead,
   markSeen,
   nodeOf,
   passageUrl,
@@ -128,10 +132,15 @@ function EpisodeReader({
     gamePreferences(data.preferences, episode.game).catalogLocale,
   );
   const localLibrary = useLocalLibrary();
+  const location = useLocation();
+  const back =
+    typeof location.state?.from === 'string' &&
+    location.state.from.startsWith(`/games/${episode.game}/`)
+      ? location.state.from
+      : eventUrl(eventForEpisode(episode));
+  const installed = data.installed[episode.id] === true;
   const acquired =
-    episode.origin !== 'game' ||
-    localLibrary === true ||
-    data.installed[episode.id] === true;
+    episode.origin !== 'game' || localLibrary === true || installed;
   const transfer = transfers[episode.id];
   const [loaded, setLoaded] = useState(episode.content ? null : episode);
   const [error, setError] = useState('');
@@ -157,77 +166,119 @@ function EpisodeReader({
     return () => {
       active = false;
     };
-  }, [episode, attempt, setSkipping, acquired]);
-  if (!acquired && localLibrary !== null)
+  }, [episode, attempt, setSkipping, acquired, installed]);
+  if (
+    localLibrary !== null &&
+    (!acquired || (error && !installed && hasOnlineSource(episode)))
+  ) {
+    const cover = eventArtwork(eventForEpisode(episode));
+    const browserImport = isBaImport(episode) && !window.onlystoryDesktop;
+    const busy = transfer?.status === 'downloading';
+    const known =
+      transfer && (transfer.fraction != null || transfer.filesTotal);
     return (
-      <main className="reader-gate">
-        <Link className="back-link" to={`/games/${episode.game}`}>
+      <main className="reader-gate acquisition-gate">
+        <Link
+          className="back-link"
+          to={back}
+          state={{ from: location.state?.catalogFrom }}
+        >
           <ArrowLeft size={16} />
           {t('Back to stories')}
         </Link>
-        <EmptyState
-          title={hasOnlineSource(episode) ? title : t('Downloader pending')}
-        >
-          {!hasOnlineSource(episode)
-            ? t(
+        <section>
+          {cover && <EventCover cover={cover} className="gate-cover" />}
+          <h1>{hasOnlineSource(episode) ? title : t('Downloader pending')}</h1>
+          {!hasOnlineSource(episode) ? (
+            <p>
+              {t(
                 'This story does not have a verified downloader yet. Its catalog and saved progress remain on this device.',
-              )
-            : isBaImport(episode)
-              ? t(
-                  'Download or import this story’s original files for offline reading.',
-                )
-              : t('Download this story for offline reading.')}
-        </EmptyState>
-        {isBaImport(episode) ? (
-          <Link
-            className="button primary-button"
-            to={`/downloads/${episode.id}`}
-          >
-            {t('Download or import story')}
-          </Link>
-        ) : null}
-        {!hasOnlineSource(episode) ||
-        isBaImport(episode) ? null : transfer?.status === 'downloading' ? (
-          <>
-            <p role="status">
-              {t('Downloading ·')} {transfer.filesDone ?? 0} /{' '}
-              {transfer.filesTotal ?? '…'} {t('files')}
+              )}
             </p>
-            <progress
-              aria-label={t('Downloading {story}', { story: title })}
-              max={transfer.total || 1}
-              value={transfer.bytes}
-            />
-            <button onClick={() => cancel(episode.id)}>
-              {t('Cancel download')}
-            </button>
-          </>
-        ) : (
-          <>
-            {transfer?.status === 'failed' ? (
-              <p role="alert">{transfer.error}</p>
-            ) : null}
-            {transfer?.status === 'canceled' ? (
+          ) : busy ? (
+            <>
               <p role="status">
-                {t('Download canceled. Retry to reuse saved files.')}
+                {t(transfer.message ?? 'Downloading')}
+                {known
+                  ? ` · ${Math.round(transferFraction(transfer) * 100)}%`
+                  : '…'}
               </p>
-            ) : null}
-            <button onClick={() => download(episode)}>
-              {transfer?.status === 'failed'
-                ? t('Retry download')
-                : t('Download story')}
-            </button>
-          </>
-        )}
+              <progress
+                aria-label={t('Downloading {story}', { story: title })}
+                max={1}
+                value={known ? transferFraction(transfer) : undefined}
+              />
+              <div className="gate-actions">
+                <button onClick={() => cancel(episode.id)}>
+                  {t('Cancel download')}
+                </button>
+                <Link to="/downloads">{t('View downloads')}</Link>
+              </div>
+            </>
+          ) : (
+            <>
+              {transfer?.status === 'failed' ? (
+                <p role="alert" className="error-text">
+                  {transfer.error}
+                </p>
+              ) : transfer?.status === 'canceled' ? (
+                <p role="status">
+                  {t('Download canceled. Retry to reuse saved files.')}
+                </p>
+              ) : (
+                <p>
+                  {browserImport
+                    ? t(
+                        'Download or import this story’s original files for offline reading.',
+                      )
+                    : t('Download this story for offline reading.')}
+                </p>
+              )}
+              {browserImport ? (
+                <Link
+                  className="button primary-button"
+                  to={`/downloads/${episode.id}`}
+                  state={{ ...location.state, readAfter: true }}
+                >
+                  <Download size={17} />
+                  {t('Import & Read')}
+                </Link>
+              ) : (
+                <button
+                  className="primary-button"
+                  onClick={() => download(episode)}
+                >
+                  <Download size={17} />
+                  {transfer?.status === 'failed'
+                    ? t('Retry download')
+                    : t('Download & Read')}
+                </button>
+              )}
+              {error && (
+                <button
+                  className="retry-local"
+                  onClick={() => setAttempt((value) => value + 1)}
+                >
+                  {t('Retry chapter')}
+                </button>
+              )}
+            </>
+          )}
+        </section>
       </main>
     );
+  }
   if (loaded && acquired)
     return (
       <Reader episode={loaded} skipping={skipping} setSkipping={setSkipping} />
     );
   return (
     <main className="reader-gate">
-      <Link className="back-link" to={`/games/${episode.game}`}>
+      <Link
+        className="back-link"
+        to={back}
+        state={{ from: location.state?.catalogFrom }}
+      >
         <ArrowLeft size={16} />
         {t('Back to stories')}
       </Link>
@@ -1038,7 +1089,7 @@ function Reader({
                     </small>
                   ) : null}
                 </span>
-                {store.data.saves[e.id]?.completed ? <Check size={14} /> : null}
+                {isRead(store.data, e) ? <Check size={14} /> : null}
               </Link>
             ),
           );
@@ -1173,9 +1224,9 @@ function Reader({
                 <Download size={17} />
                 {store.transfers[episode.id]?.status === 'downloading'
                   ? t('Downloading…')
-                  : t('Download episode')}
+                  : t('Download & Read')}
               </button>
-              <Link to="/manage">{t('View downloads')}</Link>
+              <Link to="/downloads">{t('View downloads')}</Link>
               {store.transfers[episode.id]?.status === 'failed' ? (
                 <p role="alert">{store.transfers[episode.id].error}</p>
               ) : null}

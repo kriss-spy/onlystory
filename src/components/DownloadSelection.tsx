@@ -6,18 +6,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import {
-  ChevronRight,
-  CircleOff,
-  Clock3,
-  Download,
-  History,
-  X,
-} from 'lucide-react';
+import { ListChecks, CircleOff, Clock3, Download, X } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
-import { episodeById, eventForEpisode } from '../content';
-import { collectionTitle, episodeTitle } from '../localized-titles';
-import { gamePreferences } from '../model';
+import { useLocalLibrary } from '../hooks';
 import { transferFraction } from '../download-status';
 import { useI18n } from '../i18n';
 import type { Episode } from '../model';
@@ -36,6 +27,8 @@ import {
 const Context = createContext<{
   selecting: boolean;
   selected: Set<string>;
+  start: (episodes: Episode[]) => void;
+  supported: (episode: Episode) => boolean;
   eligible: (episode: Episode) => boolean;
   toggle: (episodes: Episode[]) => void;
   press: () => void;
@@ -45,6 +38,8 @@ const Context = createContext<{
 }>({
   selecting: false,
   selected: new Set(),
+  start: () => {},
+  supported: () => false,
   eligible: () => false,
   toggle: () => {},
   press: () => {},
@@ -66,13 +61,33 @@ export function DownloadSelectionProvider({
   const [estimating, setEstimating] = useState(false);
   const originalFolder = useRef<HTMLInputElement>(null);
   const pendingImports = useRef<Episode[]>([]);
+  const localLibrary = useLocalLibrary();
+  const supported = (episode: Episode) =>
+    episode.origin !== 'game' ||
+    hasOnlineSource(episode) ||
+    localLibrary === true;
   const eligible = (episode: Episode) =>
-    hasOnlineSource(episode) &&
+    supported(episode) &&
     !isInstalled(data, episode) &&
     transfers[episode.id]?.status !== 'downloading';
   const close = () => {
     setSelecting(false);
     setSelected(new Map());
+  };
+  const start = (requested: Episode[], batch = false) => {
+    const episodes = requested.filter(eligible);
+    if (!episodes.length) return;
+    if (
+      !window.onlystoryDesktop &&
+      (batch || episodes.length > 1) &&
+      episodes.some(isBaImport)
+    ) {
+      pendingImports.current = episodes;
+      originalFolder.current?.click();
+      return;
+    }
+    close();
+    for (const episode of episodes) download(episode);
   };
   useEffect(() => {
     if (!selecting || !selected.size) {
@@ -116,6 +131,7 @@ export function DownloadSelectionProvider({
         selecting,
         selected: new Set(selected.keys()),
         eligible,
+        supported,
         close,
         estimate,
         estimating,
@@ -136,19 +152,9 @@ export function DownloadSelectionProvider({
             setSelecting(true);
             return;
           }
-          const episodes = [...selected.values()].filter(eligible);
-          if (!episodes.length) return;
-          const imports = window.onlystoryDesktop
-            ? []
-            : episodes.filter(isBaImport);
-          if (imports.length) {
-            pendingImports.current = episodes;
-            originalFolder.current?.click();
-            return;
-          }
-          close();
-          for (const episode of episodes) download(episode);
+          start([...selected.values()], true);
         },
+        start,
       }}
     >
       {children}
@@ -177,15 +183,14 @@ export function DownloadSelectionProvider({
   );
 }
 
-export function DownloadSelectionButton() {
-  const selection = useDownloadSelection();
+export function DownloadNav() {
   const { t } = useI18n();
-  const { transfers, cancel } = useStore();
+  const { transfers } = useStore();
   const active = Object.values(transfers).filter(
     (t) => t.status === 'downloading',
   );
-  const busy = active.length > 0;
-  // Include completed transfers in the current batch so finishing a story cannot reset the ring.
+
+  // Include completed transfers in the current batch so finishing a story cannot reset progress.
   const [batch, setBatch] = useState<string[]>([]);
   useEffect(() => {
     if (!active.length) return;
@@ -203,82 +208,61 @@ export function DownloadSelectionButton() {
   }, [transfers]);
   const tasks = [...new Set([...batch, ...active.map((t) => t.episodeId)])]
     .map((id) => transfers[id])
-    .filter(Boolean);
+    .filter(
+      (job) => job?.status === 'downloading' || job?.status === 'complete',
+    );
   const fraction = tasks.length
     ? tasks.reduce((sum, job) => sum + transferFraction(job), 0) / tasks.length
     : 0;
   const percent = Math.round(fraction * 100);
-  const label = selection.selecting
-    ? t('Download selected stories ({count})', {
-        count: selection.selected.size,
-      })
-    : busy
-      ? t('Downloading {count} stories · {percent}%', {
-          count: active.length,
-          percent,
-        })
-      : t('Select stories to download');
+  const status = t(
+    active.length === 1
+      ? 'Downloading 1 story · {percent}%'
+      : 'Downloading {count} stories · {percent}%',
+    { count: active.length, percent },
+  );
   return (
-    <>
-      <IconButton
-        label={label}
-        className="download-nav"
-        aria-pressed={selection.selecting}
-        aria-busy={busy}
+    <NavLink
+      to="/downloads"
+      aria-label={t('Downloads')}
+      title={active.length ? status : t('Downloads')}
+    >
+      <Download size={17} />
+      {t('Downloads')}
+      {active.length > 0 && (
+        <span
+          className="transfer-meter"
+          role="progressbar"
+          aria-label={t('Download progress')}
+          aria-valuetext={status}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          {active.length} · {percent}%
+        </span>
+      )}
+    </NavLink>
+  );
+}
+
+export function DownloadSelectionButton() {
+  const selection = useDownloadSelection();
+  const { t } = useI18n();
+  const count = selection.selected.size;
+  if (!selection.selecting)
+    return (
+      <button
+        className="select-stories"
+        aria-label={t('Select stories to download')}
         onClick={selection.press}
       >
-        <Download size={18} />
-        {busy ? (
-          <svg
-            className="download-progress-ring"
-            viewBox="0 0 36 36"
-            role="progressbar"
-            aria-label={t('Download progress')}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent}
-          >
-            <circle
-              className="download-progress-track"
-              cx="18"
-              cy="18"
-              r="16"
-            />
-            <circle
-              cx="18"
-              cy="18"
-              r="16"
-              pathLength="100"
-              strokeDasharray={`${percent} 100`}
-            />
-          </svg>
-        ) : selection.selecting && selection.selected.size ? (
-          <span className="nav-count">{selection.selected.size}</span>
-        ) : null}
-      </IconButton>
-      <NavLink
-        to="/downloads"
-        className="icon-link"
-        aria-label={t('Download history')}
-        title={t('Download history')}
-      >
-        <History size={16} />
-      </NavLink>
-      {selection.selecting ? (
-        <IconButton
-          label={t('Cancel download selection')}
-          onClick={selection.close}
-        >
-          <X size={16} />
-        </IconButton>
-      ) : busy ? (
-        <IconButton
-          label={t('Cancel downloads')}
-          onClick={() => active.forEach((job) => cancel(job.episodeId))}
-        >
-          <X size={16} />
-        </IconButton>
-      ) : null}
+        <ListChecks size={17} />
+        {t('Select')}
+      </button>
+    );
+  return (
+    <div className="batch-actions">
       {selection.selecting && selection.selected.size > 0 ? (
         <small
           className="download-selection-size"
@@ -314,136 +298,22 @@ export function DownloadSelectionButton() {
           ) : null}
         </small>
       ) : null}
-      <span className="sr-only" role="status">
-        {selection.selecting
-          ? t(
-              '{value0} stories selected. Press the download button to start.',
-              { value0: selection.selected.size },
-            )
-          : busy
-            ? label
-            : ''}
-      </span>
-    </>
-  );
-}
-
-export function DownloadHistoryPage() {
-  const { t } = useI18n();
-  const { data, transfers, cancel } = useStore();
-  const groups = new Map<
-    string,
-    { title: string; jobs: (typeof transfers)[string][] }
-  >();
-  for (const job of Object.values(transfers).reverse()) {
-    const episode = episodeById(job.episodeId);
-    const event = episode && eventForEpisode(episode);
-    const key = event ? `${event.game}:${event.id}` : 'other';
-    const locale = episode
-      ? gamePreferences(data.preferences, episode.game).catalogLocale
-      : data.preferences.catalogLocale;
-    if (!groups.has(key))
-      groups.set(key, {
-        title: event ? collectionTitle(event, locale) : t('Other stories'),
-        jobs: [],
-      });
-    groups.get(key)!.jobs.push(job);
-  }
-  return (
-    <main
-      className="page download-history-page"
-      aria-labelledby="download-history-title"
-    >
-      <h1 id="download-history-title">{t('Downloads')}</h1>
-      {!groups.size ? (
-        <p>
-          {t(
-            'No downloads yet. Select stories with the download button to begin.',
-          )}
-        </p>
-      ) : null}
-      <div className="download-queue">
-        {[...groups].map(([key, group]) => (
-          <details key={key} open>
-            <summary>
-              <ChevronRight size={16} aria-hidden="true" />
-              <span>{group.title}</span>
-              <small>
-                {group.jobs.length === 1
-                  ? t('1 story')
-                  : t('{count} stories', { count: group.jobs.length })}
-              </small>
-            </summary>
-            <ul>
-              {group.jobs.map((job) => {
-                const episode = episodeById(job.episodeId);
-                const percent = Math.round(transferFraction(job) * 100);
-                const title = episode
-                  ? episodeTitle(
-                      episode,
-                      gamePreferences(data.preferences, episode.game)
-                        .catalogLocale,
-                    )
-                  : job.episodeId;
-                const status =
-                  job.status === 'complete'
-                    ? t('Downloaded')
-                    : job.status === 'failed'
-                      ? t('Failed')
-                      : job.status === 'canceled'
-                        ? t('Canceled')
-                        : t('Downloading');
-                return (
-                  <li key={job.episodeId}>
-                    <strong>{title}</strong>
-                    <div className="download-queue-status">
-                      <span>
-                        {status}
-                        {job.status === 'downloading'
-                          ? t(' · {value0}%', { value0: percent })
-                          : ''}
-                      </span>
-                      {job.status === 'downloading' ? (
-                        <IconButton
-                          label={t('Cancel download')}
-                          onClick={() => cancel(job.episodeId)}
-                        >
-                          <X size={14} />
-                        </IconButton>
-                      ) : null}
-                    </div>
-                    {job.status === 'downloading' ? (
-                      <>
-                        <progress
-                          aria-label={t('Download progress for {title}', {
-                            title,
-                          })}
-                          max={1}
-                          value={transferFraction(job)}
-                        />
-                        {job.message ? <small>{t(job.message)}</small> : null}
-                      </>
-                    ) : null}
-                    {job.error && job.status === 'failed' ? (
-                      <p className="error-text">{job.error}</p>
-                    ) : null}
-                    {job.status === 'complete' &&
-                    episode &&
-                    !isInstalled(data, episode) ? (
-                      <small>
-                        {t(
-                          'Files removed or unavailable for the current voice settings.',
-                        )}
-                      </small>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </details>
-        ))}
-      </div>
-    </main>
+      <button
+        className="primary-button"
+        aria-label={t('Download selected stories ({count})', { count })}
+        disabled={!count}
+        onClick={selection.press}
+      >
+        <Download size={16} />
+        {t('Download ({count})', { count })}
+      </button>
+      <IconButton
+        label={t('Cancel download selection')}
+        onClick={selection.close}
+      >
+        <X size={16} />
+      </IconButton>
+    </div>
   );
 }
 
@@ -475,11 +345,9 @@ export function DownloadCheckbox({
 
 export function DownloadSupportNotice({ episodes }: { episodes: Episode[] }) {
   const { t } = useI18n();
-  const { selecting } = useDownloadSelection();
+  const { selecting, supported } = useDownloadSelection();
   if (!selecting) return null;
-  const unsupported = episodes.filter(
-    (episode) => !hasOnlineSource(episode),
-  ).length;
+  const unsupported = episodes.filter((episode) => !supported(episode)).length;
   if (!unsupported) return null;
   const needsResearch = episodes.filter(needsFurtherReverseEngineering).length;
   return (

@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense } from 'react';
+import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { Shell } from './components/Shell';
@@ -8,11 +8,14 @@ import { CatalogPage } from './pages/Catalog';
 import { EventPage } from './pages/Event';
 import { ReaderRoute } from './pages/Reader';
 import { BookmarksPage } from './pages/Bookmarks';
-import { ManagePage } from './pages/Manage';
-import { DownloadHistoryPage } from './components/DownloadSelection';
+import { DownloadsPage } from './pages/Downloads';
+import { activeGame } from './active-game';
 import { LabPage } from './pages/Lab';
 import { useI18n } from './i18n';
-const DownloadPage = lazy(() => import('./pages/Download'));
+
+function StartPage() {
+  return <Navigate to={`/games/${activeGame()}`} replace />;
+}
 
 function AppError() {
   const { t } = useI18n();
@@ -49,28 +52,17 @@ export default function App() {
     <ErrorBoundary>
       <Shell>
         <Routes>
-          <Route path="/" element={<Navigate to="/library" replace />} />
+          <Route path="/" element={<StartPage />} />
           <Route path="/library" element={<LibraryPage />} />
           <Route path="/games/:game" element={<CatalogPage />} />
           <Route path="/games/:game/events/:event" element={<EventPage />} />
           <Route path="/read/:game/:episode" element={<ReaderRoute />} />
           <Route path="/bookmarks" element={<BookmarksPage />} />
-          <Route path="/manage" element={<ManagePage />} />
-          <Route path="/downloads" element={<DownloadHistoryPage />} />
-          <Route
-            path="/downloads/:episode"
-            element={
-              <Suspense
-                fallback={
-                  <main className="page" role="status">
-                    {t('Loading download…')}
-                  </main>
-                }
-              >
-                <DownloadPage />
-              </Suspense>
-            }
-          />
+          <Route path="/manage" element={<DownloadsPage />} />
+          <Route path="/downloads" element={<DownloadsPage />} />
+          <Route path="/downloads/installed" element={<DownloadsPage />} />
+          <Route path="/downloads/storage" element={<DownloadsPage />} />
+          <Route path="/downloads/:episode" element={<DownloadsPage />} />
           <Route path="/lab" element={<LabPage />} />
           <Route
             path="*"

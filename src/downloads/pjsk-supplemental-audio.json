@@ -1,0 +1,1854 @@
+{
+  "pjsk-cn-event-1000423": {
+    "voices": {
+      "voice_ev_night__02_25b_164": {
+        "url": "/private/pjsk/remote/57222484877df4d65cae0d527e07a9365a97081adfc6a71370eba89bd0ed813f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__02_25b_164.mp3",
+        "sha256": null,
+        "bytes": 47455,
+        "md5": "840804ff02da9904355e25587942009f",
+        "deferred": true
+      },
+      "voice_ev_night__01_59a_164": {
+        "url": "/private/pjsk/remote/30815757edd0c0f130d1929bff664b565ca0fcef1739ee89188c1bd72de6400a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_59a_164.mp3",
+        "sha256": null,
+        "bytes": 45574,
+        "md5": "e0fb2af140ad3fbc3d65855603e25f4e",
+        "deferred": true
+      },
+      "voice_ev_night__01_59b_164": {
+        "url": "/private/pjsk/remote/8359d3478b84cc70f7b9f4afcdb99903d170db6ba86e4b9dc403b6aa8c62fd3c.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_59b_164.mp3",
+        "sha256": null,
+        "bytes": 26348,
+        "md5": "4e5b63183bcb48424a5e052e2192d14f",
+        "deferred": true
+      },
+      "voice_ev_night__01_61a_164": {
+        "url": "/private/pjsk/remote/8b0cf97c7661fd76630bac52ee17d3c0bb6048d4b712fb861135619de772e7d7.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_61a_164.mp3",
+        "sha256": null,
+        "bytes": 44111,
+        "md5": "1133aa5b901bcf767843fa7030aa9e57",
+        "deferred": true
+      },
+      "voice_ev_night__01_61c_164": {
+        "url": "/private/pjsk/remote/1872c61377ffe61b311195f11a85f983e65120e6a3ce4fe1624a7ac6de516fc6.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_61c_164.mp3",
+        "sha256": null,
+        "bytes": 43066,
+        "md5": "d2f3a8b7cf868a96357f5133220b10d2",
+        "deferred": true
+      },
+      "voice_ev_night__01_62b_164": {
+        "url": "/private/pjsk/remote/a382d70e2eb0fd3e2aca4a61993dc0224d5fff9fc84a7d4f9dfd429b9ea278ab.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_62b_164.mp3",
+        "sha256": null,
+        "bytes": 52888,
+        "md5": "3e5b847fe1f5bb7a82c0f2c879d1a05a",
+        "deferred": true
+      },
+      "voice_ev_night__01_64a_164": {
+        "url": "/private/pjsk/remote/1f342f75081bfefcdef6e020f2edccdd5dff0bc6a4735f15dce0e5eaa3ddf7ff.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_64a_164.mp3",
+        "sha256": null,
+        "bytes": 19243,
+        "md5": "0ce680f4a13db2ec3afdc5cde7355801",
+        "deferred": true
+      },
+      "voice_ev_night__01_65a_164": {
+        "url": "/private/pjsk/remote/6814f690723d65b9a584f14bd090ceb1f9eb41f75aa9b6e69decbea1f5bdb1ee.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_65a_164.mp3",
+        "sha256": null,
+        "bytes": 24467,
+        "md5": "5b26b9dc9767da22eef65b192835f7a4",
+        "deferred": true
+      },
+      "voice_ev_night__01_65b_164": {
+        "url": "/private/pjsk/remote/7b01decc59cbb7f1aa9a490806240c5e8f36357cb912a333ddf6920fc1d9a563.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_65b_164.mp3",
+        "sha256": null,
+        "bytes": 43902,
+        "md5": "df77d777d023718c86a859c9890338bf",
+        "deferred": true
+      },
+      "voice_ev_night__01_67a_164": {
+        "url": "/private/pjsk/remote/f7985a23934a09be7308d9a4181f604add064353a10ad2bfcf3aa8359423bc80.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_67a_164.mp3",
+        "sha256": null,
+        "bytes": 61666,
+        "md5": "03ab33867ea8f486875a46edc86d86af",
+        "deferred": true
+      },
+      "voice_ev_night__01_68a_164": {
+        "url": "/private/pjsk/remote/c04ea78cfdddf4b7df1ccd5445664c93c11a8af9bd5b19f75b8b7c7d7c636ce3.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_68a_164.mp3",
+        "sha256": null,
+        "bytes": 34707,
+        "md5": "e31dff8e6bc3663285f61649a5051b88",
+        "deferred": true
+      },
+      "voice_ev_night__01_69a_164": {
+        "url": "/private/pjsk/remote/947bd6776fe50a5229e63f77feb8b0df512b799614194876361a424bf3d04495.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_01/voice_ev_night__01_69a_164.mp3",
+        "sha256": null,
+        "bytes": 24676,
+        "md5": "8bd13417c3e594fdeb97e1260038c900",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000424": {
+    "voices": {
+      "voice_ev_night__02_25b_164": {
+        "url": "/private/pjsk/remote/b323417acfee350f23bf4722116d33aa52e5bc08bbcbc9f6afffdc96beb1965d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_25b_164.mp3",
+        "sha256": null,
+        "bytes": 47455,
+        "md5": "840804ff02da9904355e25587942009f",
+        "deferred": true
+      },
+      "voice_ev_night__02_00_164": {
+        "url": "/private/pjsk/remote/2facae3cbace3e3c681af61aa7a9f80d6c68030ef3a0451f6ca1ca3549b8b528.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_00_164.mp3",
+        "sha256": null,
+        "bytes": 49963,
+        "md5": "1445ad2a1c9d7bdd815a9c1817a8420d",
+        "deferred": true
+      },
+      "voice_ev_night__02_00a_164": {
+        "url": "/private/pjsk/remote/5445a9c36b8daff01baa5a2cb368938910d0acca467b7d692e4af7db58d40bcb.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_00a_164.mp3",
+        "sha256": null,
+        "bytes": 68144,
+        "md5": "c1ce5e5db4766dbc12c8ec63c0f34cc3",
+        "deferred": true
+      },
+      "voice_ev_night__02_01a_164": {
+        "url": "/private/pjsk/remote/730eebe97308c75fc5293e757c907b5e4db5f0ab3d04c3744a6247a4be1a62c3.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_01a_164.mp3",
+        "sha256": null,
+        "bytes": 65636,
+        "md5": "c2435aebfd3895663660d36784a5c63a",
+        "deferred": true
+      },
+      "voice_ev_night__02_16a_164": {
+        "url": "/private/pjsk/remote/2afbf472f13d7d35e69c43290add936a6ffbab71a6e50298818c810fe296bd1a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_16a_164.mp3",
+        "sha256": null,
+        "bytes": 67308,
+        "md5": "b1948daa32289393055965e5b97d5389",
+        "deferred": true
+      },
+      "voice_ev_night__02_17a_164": {
+        "url": "/private/pjsk/remote/5dbe1b2a5abda0233864b7875c6171d52d1778cd7d9c2ce8cac9dc1f48b49f38.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_17a_164.mp3",
+        "sha256": null,
+        "bytes": 28020,
+        "md5": "f57fac38670fcc7633b4f0a0e395acb3",
+        "deferred": true
+      },
+      "voice_ev_night__02_19a_164": {
+        "url": "/private/pjsk/remote/2a77589c15a961be16e8003df30c1fc99dc526df1b29106ae71c508b874a971b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_19a_164.mp3",
+        "sha256": null,
+        "bytes": 33662,
+        "md5": "0972ab8c213906f3cf640587f2b20de7",
+        "deferred": true
+      },
+      "voice_ev_night__02_20a_164": {
+        "url": "/private/pjsk/remote/2ed0987910d62ca1b8d872380ba13856ef0084c506a5afc42707cb219ad3070a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_20a_164.mp3",
+        "sha256": null,
+        "bytes": 46201,
+        "md5": "d2e59858e957a32fecaec39b931df097",
+        "deferred": true
+      },
+      "voice_ev_night__02_20b_164": {
+        "url": "/private/pjsk/remote/fc55fc89f2e53a3e670808a4ad4ae6c49723a25d59928e0891e7af71768a1c7b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_20b_164.mp3",
+        "sha256": null,
+        "bytes": 16526,
+        "md5": "3da7f5c07ecfda27f6f071f87474e027",
+        "deferred": true
+      },
+      "voice_ev_night__02_23a_164": {
+        "url": "/private/pjsk/remote/9bdca16531ace96a08d24ffa4f16d06c73e8fe2bbe1e65f6f9ca9f525aef5bf3.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_23a_164.mp3",
+        "sha256": null,
+        "bytes": 61666,
+        "md5": "acb07f9ba34ae34da735b4b6e9af78d2",
+        "deferred": true
+      },
+      "voice_ev_night__02_23b_164": {
+        "url": "/private/pjsk/remote/02fe7b2f7c8f49f89d5ccda60afb13cc80fdf418abf7a455153d6409f6354e1f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_23b_164.mp3",
+        "sha256": null,
+        "bytes": 88415,
+        "md5": "d8350cfa6371d3860326468a659f8cff",
+        "deferred": true
+      },
+      "voice_ev_night__02_24a_164": {
+        "url": "/private/pjsk/remote/ee0bce8cb9888fc565d0054cf394f01ecb5e5257cddbe6ca5e7e4d4275e335db.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_24a_164.mp3",
+        "sha256": null,
+        "bytes": 57486,
+        "md5": "2e84ddc9172940c73093eb140cb5583f",
+        "deferred": true
+      },
+      "voice_ev_night__02_24b_164": {
+        "url": "/private/pjsk/remote/236ba1a0c2cf4d8d40143d9d48a9752f18224117e0dc2dc6d78fd4794b803acc.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_24b_164.mp3",
+        "sha256": null,
+        "bytes": 32617,
+        "md5": "6f6554095056193dd64eff1c094544e5",
+        "deferred": true
+      },
+      "voice_ev_night__02_25a_164": {
+        "url": "/private/pjsk/remote/775a85d2c109aebbc1de6c1e28c3045ceffb9a672090dc267886318652ebe88f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_25a_164.mp3",
+        "sha256": null,
+        "bytes": 38260,
+        "md5": "1256527ff6c9ee7f9c59e9c36277747a",
+        "deferred": true
+      },
+      "voice_ev_night__02_28a_164": {
+        "url": "/private/pjsk/remote/f53b978132d012ca91979ffcb4fc462fc384e26a909c9b6d19ace89d0c33cef6.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_28a_164.mp3",
+        "sha256": null,
+        "bytes": 12555,
+        "md5": "45f9f549bf544224abcdc32bd1a56239",
+        "deferred": true
+      },
+      "voice_ev_night__02_28b_164": {
+        "url": "/private/pjsk/remote/c1123074b6704d451a0c24421c760cc847633b53b3f106b9512a5da6edf1d49a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_28b_164.mp3",
+        "sha256": null,
+        "bytes": 83608,
+        "md5": "70760bc179503ee18dab584304afd8b7",
+        "deferred": true
+      },
+      "voice_ev_night__02_28c_164": {
+        "url": "/private/pjsk/remote/2d39b49629a2c083bb72cd1d4b063f293367349f64efdd6bb049ae9029af7187.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_28c_164.mp3",
+        "sha256": null,
+        "bytes": 20079,
+        "md5": "b6cdaea1ad0a6e0f0ae9782a7acc56b5",
+        "deferred": true
+      },
+      "voice_ev_night__02_31a_164": {
+        "url": "/private/pjsk/remote/7b85327aafaeba7817157c91788677257099724c48425ee9b8c8fd98f9b45f9c.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_31a_164.mp3",
+        "sha256": null,
+        "bytes": 18825,
+        "md5": "943d653718cff6b744b2dbffbefe299f",
+        "deferred": true
+      },
+      "voice_ev_night__02_32a_164": {
+        "url": "/private/pjsk/remote/225dfe8c8d8ff9556da185270eb38f96130005d35b43b75f096caf4644a1b708.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_32a_164.mp3",
+        "sha256": null,
+        "bytes": 7749,
+        "md5": "fda09eec493b20dbf0e70ffa4337f3e7",
+        "deferred": true
+      },
+      "voice_ev_night__02_33a_164": {
+        "url": "/private/pjsk/remote/884d4d3e77bea26eb3816bc660572d8691892334f68fed7b6ea7750e4cfe0814.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_33a_164.mp3",
+        "sha256": null,
+        "bytes": 47037,
+        "md5": "ae57f0134cb95e94d876eb28d6b05570",
+        "deferred": true
+      },
+      "voice_ev_night__02_33b_164": {
+        "url": "/private/pjsk/remote/bf2313bad1d9c2a52c8899fb0f0d9969ed71956fb74e10ee842ac3b2b534289f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_33b_164.mp3",
+        "sha256": null,
+        "bytes": 59576,
+        "md5": "45ff1378b2e5bc79613a90cdfd1a8d23",
+        "deferred": true
+      },
+      "voice_ev_night__02_41a_164": {
+        "url": "/private/pjsk/remote/b957451e139c7afffe984a8df2e643609b1416ce5fc5e0d8b532bb203128234f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_41a_164.mp3",
+        "sha256": null,
+        "bytes": 46410,
+        "md5": "e9dcbe956923f08d07e0a03843cc9fad",
+        "deferred": true
+      },
+      "voice_ev_night__02_25bb_164": {
+        "url": "/private/pjsk/remote/04efe62e07f936b6f6b86b2a94d9353de8c9edb997866f69e3b63ab6c91fce26.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_25bb_164.mp3",
+        "sha256": null,
+        "bytes": 47455,
+        "md5": "840804ff02da9904355e25587942009f",
+        "deferred": true
+      },
+      "voice_ev_night__02_45a_164": {
+        "url": "/private/pjsk/remote/c8774ec983942af199bd8d2604e178f8a7e48824d02a245dbf6815802a87c2e4.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_45a_164.mp3",
+        "sha256": null,
+        "bytes": 17780,
+        "md5": "1f6679eb4098927d3ad46530d91c8e43",
+        "deferred": true
+      },
+      "voice_ev_night__02_49a_164": {
+        "url": "/private/pjsk/remote/c66d2e26e274875693dd890d48c9e79753825fefa60500c61968180bf6f47e03.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_49a_164.mp3",
+        "sha256": null,
+        "bytes": 26557,
+        "md5": "9ecbaf3f1e364b87117d346c318bf108",
+        "deferred": true
+      },
+      "voice_ev_night__02_52a_164": {
+        "url": "/private/pjsk/remote/83b260cc95777e3bbdf930415faffea2803e96c71be3259523483b6420d95f57.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_52a_164.mp3",
+        "sha256": null,
+        "bytes": 8167,
+        "md5": "b27f148624d23fc02d2a42a489b76643",
+        "deferred": true
+      },
+      "voice_ev_night__02_52b_164": {
+        "url": "/private/pjsk/remote/34555b48f8cd916311a3c58ee63acc240e45f3b1efdfa1bda2b91feba2e09b56.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_52b_164.mp3",
+        "sha256": null,
+        "bytes": 29065,
+        "md5": "5c9b7c2cdfc5cd53d601bcf460cdd910",
+        "deferred": true
+      },
+      "voice_ev_night__02_60a_164": {
+        "url": "/private/pjsk/remote/8070caf646117cb68d88547025cc788f55c1802c38eef94234fd222aa16d0831.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_02/voice_ev_night__02_60a_164.mp3",
+        "sha256": null,
+        "bytes": 9839,
+        "md5": "98e5d12901324d80b752b8e9c816fa50",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000425": {
+    "voices": {
+      "voice_ev_night__02_52b_164": {
+        "url": "/private/pjsk/remote/47e2eac20114bc9813bc350875ece987a17ec5db63dea3f7190a2875cb158070.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_03/voice_ev_night__02_52b_164.mp3",
+        "sha256": null,
+        "bytes": 29065,
+        "md5": "5c9b7c2cdfc5cd53d601bcf460cdd910",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000426": {
+    "voices": {
+      "voice_ev_night__04_05a_164": {
+        "url": "/private/pjsk/remote/6a9933cd2e6d3a4a817ecd1f6eb63669500c784f645ad6b039e535243f2ec85d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_04/voice_ev_night__04_05a_164.mp3",
+        "sha256": null,
+        "bytes": 19661,
+        "md5": "99d4504ae45da74c522c6feafef3dc4e",
+        "deferred": true
+      },
+      "voice_ev_night__04_06a_164": {
+        "url": "/private/pjsk/remote/4d2e9c9995bca849b6813b950e4e70f7e7a34380b6614f5e8ad8c802f96f1637.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_04/voice_ev_night__04_06a_164.mp3",
+        "sha256": null,
+        "bytes": 15481,
+        "md5": "34bc7141fe59528ec1b575e0312e7dcd",
+        "deferred": true
+      }
+    },
+    "sounds": {
+      "se00183_b": {
+        "url": "/private/pjsk/assets/6d4b41fff8d2039e5c16d0895ca4466c5db565bfd357fd05d7ff5a282c5cf997.mp3",
+        "sha256": "6d4b41fff8d2039e5c16d0895ca4466c5db565bfd357fd05d7ff5a282c5cf997",
+        "bytes": 11928,
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/se/se_pack00001_b/se00183_b.mp3"
+      }
+    }
+  },
+  "pjsk-cn-event-1000427": {
+    "voices": {
+      "voice_ev_night__05_18a_164": {
+        "url": "/private/pjsk/remote/19d94002473d39edc5856b3dce5566d9a3e557133bdaffb0fb4fdb51a94f3210.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_18a_164.mp3",
+        "sha256": null,
+        "bytes": 65845,
+        "md5": "8f0ce36fdb174bfd684b1ba4866087a2",
+        "deferred": true
+      },
+      "voice_ev_night__05_18b_164": {
+        "url": "/private/pjsk/remote/a4c2ef30f0959c4141c43dd7ac9b56e7d0c53f6bdc45b5710c6364f1dc7df5b1.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_18b_164.mp3",
+        "sha256": null,
+        "bytes": 25094,
+        "md5": "1c832cb8a7f45790bc4cc0e7a8efdd83",
+        "deferred": true
+      },
+      "voice_ev_night__05_18c_164": {
+        "url": "/private/pjsk/remote/7352b6d794068a6bb983bde94f93d028712c80d40dd75fdc68f65e7442fe184f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_18c_164.mp3",
+        "sha256": null,
+        "bytes": 77339,
+        "md5": "e5165f2d723a007077ef790d02db240b",
+        "deferred": true
+      },
+      "voice_ev_night__05_21a_164": {
+        "url": "/private/pjsk/remote/8e6ccc9a6299a02b49f519dac6b2aab0ed164c26a6ce5944db224ed0177cd333.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_21a_164.mp3",
+        "sha256": null,
+        "bytes": 50590,
+        "md5": "d867a95ba87ec8b397e385d4c4e61a66",
+        "deferred": true
+      },
+      "voice_ev_night__05_35a_164": {
+        "url": "/private/pjsk/remote/1a539b55d106d992bf58cfafa9393c70a2d3a2b16850986dfc4f3e5c1ae56d46.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_35a_164.mp3",
+        "sha256": null,
+        "bytes": 17571,
+        "md5": "09b5e908f201b0717e2631bb46f1b5d7",
+        "deferred": true
+      },
+      "voice_ev_night__05_40a_164": {
+        "url": "/private/pjsk/remote/9fb98ada9c838c79b0eeb9fd9cff6313cfaa39c0f305d0bbd2e3098722efd081.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_40a_164.mp3",
+        "sha256": null,
+        "bytes": 37215,
+        "md5": "1c9952776df0a44f912f77f84eb238ba",
+        "deferred": true
+      },
+      "voice_ev_night__05_40b_164": {
+        "url": "/private/pjsk/remote/672c8a93887d78131ea5df8b1204a246541f5a5c948dc94203076906ed4391f3.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_40b_164.mp3",
+        "sha256": null,
+        "bytes": 15481,
+        "md5": "8e98dba61e5e9540f27fb83d2667f795",
+        "deferred": true
+      },
+      "voice_ev_night__05_40c_164": {
+        "url": "/private/pjsk/remote/5177a9979f9c7cb0a993c3acf646af677baf2a1fbbaf3a9629209c08d75dd4e4.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_40c_164.mp3",
+        "sha256": null,
+        "bytes": 24676,
+        "md5": "ffc647142c6f64aa6b377559121d87d3",
+        "deferred": true
+      },
+      "voice_ev_night__05_41a_164": {
+        "url": "/private/pjsk/remote/4d7fc7528f3eca0fc3d7ba5d0f0d6d7a6356dcdd99fddb7e26319758f8cfb556.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_41a_164.mp3",
+        "sha256": null,
+        "bytes": 70025,
+        "md5": "de17274bc559eaa4c71f262c73c8f67b",
+        "deferred": true
+      },
+      "voice_ev_night__05_41b_164": {
+        "url": "/private/pjsk/remote/2b7c48e278be31433da11e2427e2e05444ade1a55f2e9abb17cfe1f52185b19a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_41b_164.mp3",
+        "sha256": null,
+        "bytes": 40141,
+        "md5": "3975a87c37c4d5aa0f04e4c1513a2b17",
+        "deferred": true
+      },
+      "voice_ev_night__05_42a_164": {
+        "url": "/private/pjsk/remote/3315e965aaa27c3e0a04c75de331506eea63e4ae8f858d0e719d3bb18db2f9cc.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_42a_164.mp3",
+        "sha256": null,
+        "bytes": 31572,
+        "md5": "3ab96e34cf85d8cd7d523044758a89e2",
+        "deferred": true
+      },
+      "voice_ev_night__05_43a_164": {
+        "url": "/private/pjsk/remote/3fbb6b0ef2a92b36f2d88449d2b066c332dc2497ddddfaf9d6ee5a29470178c5.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_43a_164.mp3",
+        "sha256": null,
+        "bytes": 6077,
+        "md5": "abf1eb3d0ef5f1dc9f193d8ef8d11fd6",
+        "deferred": true
+      },
+      "voice_ev_night__05_44a_164": {
+        "url": "/private/pjsk/remote/6338b8e77f3ca5a02b7a9cf81adf29b6109d7af5e49f84ccea7081b2c78ebc10.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_05/voice_ev_night__05_44a_164.mp3",
+        "sha256": null,
+        "bytes": 53724,
+        "md5": "d6fc7fafef05e282434541b8b8c75e68",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000428": {
+    "voices": {
+      "voice_ev_night__06_18a_164": {
+        "url": "/private/pjsk/remote/5da0c55f461f57feae0ffef15ec28c0510d0df0f22135a10b975c30a170b02f6.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_06/voice_ev_night__06_18a_164.mp3",
+        "sha256": null,
+        "bytes": 35125,
+        "md5": "b6f0d6b14511a27057b663c2027cb357",
+        "deferred": true
+      },
+      "voice_ev_night__06_25a_164": {
+        "url": "/private/pjsk/remote/60977c2ae19ecbd889381ef2309cd8460f96c403d03490cc7104d49c872c70b4.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_06/voice_ev_night__06_25a_164.mp3",
+        "sha256": null,
+        "bytes": 38051,
+        "md5": "5d1ad7c0b9b1c77bf9aaef4f34d3e7a6",
+        "deferred": true
+      },
+      "voice_ev_night__06_33a_164": {
+        "url": "/private/pjsk/remote/f00c3f947cd2e6e06b23a3dee6abb5d1318b9b529af23a8ad0920ce7734cf963.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_06/voice_ev_night__06_33a_164.mp3",
+        "sha256": null,
+        "bytes": 7958,
+        "md5": "d00515193bbe8a9ec7a7956e6a372fa8",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000430": {
+    "voices": {
+      "voice_ev_night__08_07a_164": {
+        "url": "/private/pjsk/remote/daf9e0285077f4aea5895ed2f0365608e864e65c94792c4dd7ad7fb4a3949b25.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_07a_164.mp3",
+        "sha256": null,
+        "bytes": 64800,
+        "md5": "aa52fc3cea68e9e13158023dbc4b31d8",
+        "deferred": true
+      },
+      "voice_ev_night__08_07b_164": {
+        "url": "/private/pjsk/remote/17b9b00a880a024a841e7a2470337ffc7f7e57fe1746e9f66cf9f9830e479977.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_07b_164.mp3",
+        "sha256": null,
+        "bytes": 45992,
+        "md5": "ca05e955a34e07cdb3b27b2b230ab986",
+        "deferred": true
+      },
+      "voice_ev_night__08_11a_164": {
+        "url": "/private/pjsk/remote/978054cb9c40beb3c28de21e77f904950dc4ac5c5bcfbcb8bad220efea97b68e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_11a_164.mp3",
+        "sha256": null,
+        "bytes": 11301,
+        "md5": "a786d6ffa10001b90961be614f0fb131",
+        "deferred": true
+      },
+      "voice_ev_night__08_15a_164": {
+        "url": "/private/pjsk/remote/ba1f39b09b4c6299b396b01812139d0fc7e33317051fc57c9516e02a9fef12ab.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_15a_164.mp3",
+        "sha256": null,
+        "bytes": 7331,
+        "md5": "13a803130bbf19c12000e90c8e368229",
+        "deferred": true
+      },
+      "voice_ev_night__08_15b_164": {
+        "url": "/private/pjsk/remote/25c07ccfdd1aaf7275630409bf3ad8826492ec6a9601a1c1cd19a03fb52033f9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_15b_164.mp3",
+        "sha256": null,
+        "bytes": 9630,
+        "md5": "3ecc2fb9757061e0378ddd73868acad5",
+        "deferred": true
+      },
+      "voice_ev_night__08_17a_164": {
+        "url": "/private/pjsk/remote/3f35ee6048b85b88880fa7909ac046041672c478f575ad587438243d6588629f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_17a_164.mp3",
+        "sha256": null,
+        "bytes": 28438,
+        "md5": "72e8f37f91d02a2c96cc3703a19c38e3",
+        "deferred": true
+      },
+      "voice_ev_night__08_18a_164": {
+        "url": "/private/pjsk/remote/7ab81af828f00318e94d9ac19a3b1123bdf0f0aff1a6cb1e17eb475a9d73a24b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_18a_164.mp3",
+        "sha256": null,
+        "bytes": 30737,
+        "md5": "2d2e3d7cac41cbaf148b17f8cadb46be",
+        "deferred": true
+      },
+      "voice_ev_night__08_22a_164": {
+        "url": "/private/pjsk/remote/820929499e22adc15e25b8dc6e07cd705c9b1dbd93a66c393496016da1cdda41.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_22a_164.mp3",
+        "sha256": null,
+        "bytes": 62710,
+        "md5": "35e55abd55b0251f7da4fe58c386cbee",
+        "deferred": true
+      },
+      "voice_ev_night__08_22b_164": {
+        "url": "/private/pjsk/remote/57ef1ebf3267d0d3d4aea0822f71b9522ec31e1475181e6280e339011d369ade.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_22b_164.mp3",
+        "sha256": null,
+        "bytes": 62292,
+        "md5": "627ab4e01ca02dde03a5e784f7353fe2",
+        "deferred": true
+      },
+      "voice_ev_night__08_24b_164": {
+        "url": "/private/pjsk/remote/aed9d75f6a06d0ecd05d2ca774dc8ac4ffd36daf88c609057faee06aa321f732.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_24b_164.mp3",
+        "sha256": null,
+        "bytes": 23213,
+        "md5": "f5b87b4a581be5ffef615adaf0998fad",
+        "deferred": true
+      },
+      "voice_ev_night__08_25a_164": {
+        "url": "/private/pjsk/remote/e1aae5f053b190f411c89a5e2f6b5ac2ae2860ef9a38d5024eb1d078af1893e9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_25a_164.mp3",
+        "sha256": null,
+        "bytes": 24049,
+        "md5": "17a15a96c2672f3b92af17c4096b92f2",
+        "deferred": true
+      },
+      "voice_ev_night__08_28a_164": {
+        "url": "/private/pjsk/remote/0bfdda4f722ead89391903b69e0228027a68c9c3cf703a1080087258e222ed3d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_28a_164.mp3",
+        "sha256": null,
+        "bytes": 3778,
+        "md5": "90a1b3a152c3ea189c01f752b5ca2d1d",
+        "deferred": true
+      },
+      "voice_ev_night__08_28b_164": {
+        "url": "/private/pjsk/remote/be0415cacec8db8dc72a29fe6a33dcbe6c0e03d6f4d70f33d1ddee69cb095ab0.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_28b_164.mp3",
+        "sha256": null,
+        "bytes": 30110,
+        "md5": "63d3ede1695dc23547c84d130ad0514a",
+        "deferred": true
+      },
+      "voice_ev_night__08_28c_164": {
+        "url": "/private/pjsk/remote/44c72b8f05c8b05c8a08f87809c19409276270dbcf6636a8bca25e19b2b6a905.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_28c_164.mp3",
+        "sha256": null,
+        "bytes": 29483,
+        "md5": "5bf26931f4e3181120bebaa3c27c7569",
+        "deferred": true
+      },
+      "voice_ev_night__08_29a_164": {
+        "url": "/private/pjsk/remote/443a5669af2ed9b007033581e05d01f30ff0fa255bdb6bff97df3d874bf943c2.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_29a_164.mp3",
+        "sha256": null,
+        "bytes": 67726,
+        "md5": "55a37527a3997d966e2ae866a6273959",
+        "deferred": true
+      },
+      "voice_ev_night__08_29b_164": {
+        "url": "/private/pjsk/remote/79a33085f359f994c28c274c4d42b93014ae5d8cacfefb98813ca1c4fd9149f6.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_29b_164.mp3",
+        "sha256": null,
+        "bytes": 89042,
+        "md5": "7bc930d2f91b3ea42861e9a9348cd2fd",
+        "deferred": true
+      },
+      "voice_ev_night__08_30a_164": {
+        "url": "/private/pjsk/remote/681e743466b386cb152de75f10ee009a1e381d17f971a20bb5188b9d0714ea63.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_30a_164.mp3",
+        "sha256": null,
+        "bytes": 5450,
+        "md5": "966512e80b3a0af347c49911c62b2e33",
+        "deferred": true
+      },
+      "voice_ev_night__08_35a_164": {
+        "url": "/private/pjsk/remote/18c19a55e76f3a042be172f9c6cca59f6746b8f7e99c3ea3d113869d577a0f6c.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_35a_164.mp3",
+        "sha256": null,
+        "bytes": 51843,
+        "md5": "36926b097d68243a2e59ff1c9fce60cc",
+        "deferred": true
+      },
+      "voice_ev_night__08_39a_164": {
+        "url": "/private/pjsk/remote/3fbfbc16f4d97faa28e8bdd641ec8be5e60995cf3ce55c5dbc8888452b125daf.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_39a_164.mp3",
+        "sha256": null,
+        "bytes": 6286,
+        "md5": "a47d40a7fa454db5ab77bdbe5d03a723",
+        "deferred": true
+      },
+      "voice_ev_night__08_40a_164": {
+        "url": "/private/pjsk/remote/5d5484a115e33ab004159fc42924be9a263bd042fd607f791df0bf5707d6b3be.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_40a_164.mp3",
+        "sha256": null,
+        "bytes": 43066,
+        "md5": "b59313f6962ee25dc17ce5c1af821a1d",
+        "deferred": true
+      },
+      "voice_ev_night__08_42a_164": {
+        "url": "/private/pjsk/remote/cafdd78158a0a43e206d313d7c3076855f4fd66921b501811ba1168aa40e6981.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_42a_164.mp3",
+        "sha256": null,
+        "bytes": 80892,
+        "md5": "f3cc347ffe61a932b1ff77c36cc795b1",
+        "deferred": true
+      },
+      "voice_ev_night__08_42b_164": {
+        "url": "/private/pjsk/remote/88e6aeed6ff0167e593eddf5a6cb6f7a6f5835f9fc47ffd9b8f42ef14d026892.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_42b_164.mp3",
+        "sha256": null,
+        "bytes": 52261,
+        "md5": "b115059db7e6a3bbc5a11d518415e83d",
+        "deferred": true
+      },
+      "voice_ev_night__08_43a_164": {
+        "url": "/private/pjsk/remote/65488324544a8c6bf0a15a4daab9a564b8a3801288cb2e7ee13a0c74a81337dc.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_43a_164.mp3",
+        "sha256": null,
+        "bytes": 58113,
+        "md5": "a7b3b0b5f47f251a0e9c8e4fed2d949d",
+        "deferred": true
+      },
+      "voice_ev_night__08_44a_164": {
+        "url": "/private/pjsk/remote/07db4e310307cff5e582030faebadc7857508baf2dd43d312c9a8b52f4a2d573.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_44a_164.mp3",
+        "sha256": null,
+        "bytes": 85071,
+        "md5": "2721a3846aac15e676e5df14d5bd0fb4",
+        "deferred": true
+      },
+      "voice_ev_night__08_45a_164": {
+        "url": "/private/pjsk/remote/944bc54333d40e42a137a2c00cd04580bcf95370a8615f89ca3c4eafdd9f5953.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_45a_164.mp3",
+        "sha256": null,
+        "bytes": 77757,
+        "md5": "35882b868310f20c9e8b493c42a5eecf",
+        "deferred": true
+      },
+      "voice_ev_night__08_45b_164": {
+        "url": "/private/pjsk/remote/6bc8440b433918b1dbe9fad00d899702f6a5418d510c0a8afbb02af7676dedf2.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_45b_164.mp3",
+        "sha256": null,
+        "bytes": 44947,
+        "md5": "f7abcf3b804d2c427d53822a5b5e2135",
+        "deferred": true
+      },
+      "voice_ev_night__08_48a_164": {
+        "url": "/private/pjsk/remote/1cc38e6d4bf52bc48135ebae89674a31c8ec3fca494a60f8b8ac755ec41a575e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_48a_164.mp3",
+        "sha256": null,
+        "bytes": 54769,
+        "md5": "ced5659b83bc2be72d59e2e8f4e2f9aa",
+        "deferred": true
+      },
+      "voice_ev_night__08_48b_164": {
+        "url": "/private/pjsk/remote/2bf69c2a965701d0eaab6749b2ab17f006add21748e940917c23f9793584220d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_48b_164.mp3",
+        "sha256": null,
+        "bytes": 79220,
+        "md5": "ba9fc6c9ff1f20678188a0d1345278f3",
+        "deferred": true
+      },
+      "voice_ev_night__08_49a_164": {
+        "url": "/private/pjsk/remote/4b70bfbeb2b9ab37b0e5702f88b2964e045d3f6650ba8d890dbbf9dd7f5433c3.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_49a_164.mp3",
+        "sha256": null,
+        "bytes": 30319,
+        "md5": "34f8b3c5a4723497ccff32ef60a0be05",
+        "deferred": true
+      },
+      "voice_ev_night__08_49b_164": {
+        "url": "/private/pjsk/remote/8a01746615dc43c38a5bc21792886abb56e541b9403e310cb989426bf1837e49.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_49b_164.mp3",
+        "sha256": null,
+        "bytes": 71906,
+        "md5": "579c75d96d67f4896f3710bdb66bdeac",
+        "deferred": true
+      },
+      "voice_ev_night__08_52a_164": {
+        "url": "/private/pjsk/remote/aff692e49613bcf4790686b86d429cc3e0ce5f2f49360ab1133c2974fa185bae.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_52a_164.mp3",
+        "sha256": null,
+        "bytes": 17989,
+        "md5": "7317e2c2315f740ab83c5b01db5facba",
+        "deferred": true
+      },
+      "voice_ev_night__08_53a_164": {
+        "url": "/private/pjsk/remote/8968c3d78607a5ec6a6020d5ba418523f7adb84bbdc1c1b1e9052baa7ccaa5b1.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_53a_164.mp3",
+        "sha256": null,
+        "bytes": 46201,
+        "md5": "4a570f01fb02db10bcdf11826a26b34c",
+        "deferred": true
+      },
+      "voice_ev_night__08_53b_164": {
+        "url": "/private/pjsk/remote/6b05613e2e4b3273a0b5e8eb37145d78c3622304883e00b65d144fd7114d06ad.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_53b_164.mp3",
+        "sha256": null,
+        "bytes": 86116,
+        "md5": "25f9da932b0a6e6859738f54b02c2a79",
+        "deferred": true
+      },
+      "voice_ev_night__08_53c_164": {
+        "url": "/private/pjsk/remote/dc26e91577363555bd44f1d072907bc33ecf6fb67b75318a997bf0df079c17bc.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_53c_164.mp3",
+        "sha256": null,
+        "bytes": 63546,
+        "md5": "83e7bb39f14a5c469cbc24ac5f4cfa08",
+        "deferred": true
+      },
+      "voice_ev_night__08_54a_164": {
+        "url": "/private/pjsk/remote/be9d5490dee8ffa92b0320e00ba659d34b7b5409cc2cc1eaf4fc7626cc01343a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_54a_164.mp3",
+        "sha256": null,
+        "bytes": 81310,
+        "md5": "85798b18c4c9d7a003f3e78c02a10186",
+        "deferred": true
+      },
+      "voice_ev_night__08_56a_164": {
+        "url": "/private/pjsk/remote/6d43f31234286472cd775fe50a9c450e58d53c3c8df5dcd197bb4c65b0017d1f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_56a_164.mp3",
+        "sha256": null,
+        "bytes": 50590,
+        "md5": "778322506b9a64d7f73d311f154145b4",
+        "deferred": true
+      },
+      "voice_ev_night__08_56b_164": {
+        "url": "/private/pjsk/remote/4b4ca329f73a0348232e9d82255cb2b7fc60c8fa5328f4b489f9804fbde0dab8.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_56b_164.mp3",
+        "sha256": null,
+        "bytes": 34916,
+        "md5": "ce4e0d7f0a487ab367483a51c3278b06",
+        "deferred": true
+      },
+      "voice_ev_night__08_59a_164": {
+        "url": "/private/pjsk/remote/124307f66cb8f05f9d2db0dae7a47d8d11cb936cf3c3f3e1b4f794e9da89944a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_59a_164.mp3",
+        "sha256": null,
+        "bytes": 24049,
+        "md5": "303986500b4082b6b1feb4b1d0c7a1ba",
+        "deferred": true
+      },
+      "voice_ev_night__08_59b_164": {
+        "url": "/private/pjsk/remote/b2704e49cb0463db9f09425efbb5c2a088acf2efa2f43caa104fbf3859afa8d1.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_59b_164.mp3",
+        "sha256": null,
+        "bytes": 42439,
+        "md5": "ab13c5e69e190fefb5a0ae6715b9b872",
+        "deferred": true
+      },
+      "voice_ev_night__08_60a_164": {
+        "url": "/private/pjsk/remote/3d103cabdd09db0e4ed39d6ca0687cd79a91591aa0cbbdbefb0067f7a1839354.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_60a_164.mp3",
+        "sha256": null,
+        "bytes": 25930,
+        "md5": "d083ccd720988d84b003847be86a57c4",
+        "deferred": true
+      },
+      "voice_ev_night__08_49bb_164": {
+        "url": "/private/pjsk/remote/443d73d2c39fb1c93a4bafc21c142b927975963f908083e0538cd91207e4e451.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_49bb_164.mp3",
+        "sha256": null,
+        "bytes": 36797,
+        "md5": "1b56d8bf9e66be9adfc451c67bae08db",
+        "deferred": true
+      },
+      "voice_ev_night__08_53cb_164": {
+        "url": "/private/pjsk/remote/1b5076a520b877bf9e07f6275c4747a5fc12497d0ab6f6e48ff2df7ff836c192.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_53_08/voice_ev_night__08_53cb_164.mp3",
+        "sha256": null,
+        "bytes": 63546,
+        "md5": "83e7bb39f14a5c469cbc24ac5f4cfa08",
+        "deferred": true
+      }
+    },
+    "sounds": {
+      "se_walk_men_005_1": {
+        "url": "/private/pjsk/assets/a192f18032b62decadaafb9afe620f6ff9395b80dbfc32bf27b1e00ca5a74a6f.mp3",
+        "sha256": "a192f18032b62decadaafb9afe620f6ff9395b80dbfc32bf27b1e00ca5a74a6f",
+        "bytes": 24258,
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/se/se_pack00001_b/se_walk_men_005_1.mp3"
+      }
+    }
+  },
+  "pjsk-cn-event-1000546": {
+    "voices": {
+      "voice_ev_night__02_52b_164": {
+        "url": "/private/pjsk/remote/6207c88891446b4b18e9bcc5ae1394b85201dcd71b1414acf05eea9c7edd3457.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_68_04/voice_ev_night__02_52b_164.mp3",
+        "sha256": null,
+        "bytes": 29065,
+        "md5": "5c9b7c2cdfc5cd53d601bcf460cdd910",
+        "deferred": true
+      }
+    },
+    "sounds": {
+      "se00259": {
+        "url": "/private/pjsk/assets/bccf7e1d29a02da2b318a4d02d548fffeab8b7e919dbd7f21ceec02e59e0a988.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/se/se_pack00001/se00259.mp3",
+        "sha256": "bccf7e1d29a02da2b318a4d02d548fffeab8b7e919dbd7f21ceec02e59e0a988",
+        "bytes": 16735
+      }
+    }
+  },
+  "pjsk-cn-event-1000559": {
+    "voices": {
+      "voice_ev_shuffle_23_01_03a_164": {
+        "url": "/private/pjsk/remote/9df969fa0479eda08c8837113573f013cbc056d35ba7fb48f5662f217dacf851.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_03a_164.mp3",
+        "sha256": null,
+        "bytes": 10257,
+        "md5": "42f4d8cc196b890806f9ec41aa779834",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_05a_164": {
+        "url": "/private/pjsk/remote/fbde99a72658ee2ce31878908539cf742a88c0d98350fc11e5fbe225712fb1b9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_05a_164.mp3",
+        "sha256": null,
+        "bytes": 20706,
+        "md5": "5cd5e6fe064e0db302ef0c8b6e56ba38",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_05b_164": {
+        "url": "/private/pjsk/remote/47cb306ef1e1152cc5a3dd8611e194cf8d49b8dc36e7f2cd9660409d53f7fec8.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_05b_164.mp3",
+        "sha256": null,
+        "bytes": 31572,
+        "md5": "5c950506fd489c8386d5318b7d52dd7c",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_06a_164": {
+        "url": "/private/pjsk/remote/2326561b832e92a33d21ababbce32548ae9898f6f9688c9658144ea37ab2b4fa.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_06a_164.mp3",
+        "sha256": null,
+        "bytes": 7749,
+        "md5": "3dc79963e23f32ec847c6bec09b2ad2c",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_06b_164": {
+        "url": "/private/pjsk/remote/23cef1a828858dc9b10a1328e48f44c23e455e68582bae1f2deaf5ce1195fc4d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_06b_164.mp3",
+        "sha256": null,
+        "bytes": 31781,
+        "md5": "f789988fcd07d9d8d3df1f70288170b4",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_07a_164": {
+        "url": "/private/pjsk/remote/d626a6b328b952a54ac1fe09cbf25ef7f8a7ccd7ea4957d526795402132c67f8.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_07a_164.mp3",
+        "sha256": null,
+        "bytes": 28229,
+        "md5": "bfc740e2c6c560b31a57f07e6494491f",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_07b_164": {
+        "url": "/private/pjsk/remote/91157bc6388b3fdd5a8a84db9dd933ca87e9756d0bf8b027391f4f3de84d5bbc.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_07b_164.mp3",
+        "sha256": null,
+        "bytes": 68771,
+        "md5": "ebc59f07343baca1e19acf4ae0106b4a",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_10a_164": {
+        "url": "/private/pjsk/remote/44c73b1700ed6c38ddcac7dc700388dddac0445862905da6159d2008f9143035.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_10a_164.mp3",
+        "sha256": null,
+        "bytes": 25303,
+        "md5": "9c2b9820ef1f1ae974eb131536818625",
+        "deferred": true
+      },
+      "voice_ev_shuffle_23_01_10b_164": {
+        "url": "/private/pjsk/remote/1d519a0caa0642cd7584063c1b75c06c2f785423bdc61b894446f4ede60c8f58.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_70_01/voice_ev_shuffle_23_01_10b_164.mp3",
+        "sha256": null,
+        "bytes": 15899,
+        "md5": "5cd8cc239f59b619641250b789f8e850",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000617": {
+    "voices": {
+      "voice_ev_night_11_01_0_164": {
+        "url": "/private/pjsk/remote/fcae8b0bdf68438d10201796fb473ff48670b2b7f73c1ec7bc3b004265c8893b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_0_164.mp3",
+        "sha256": null,
+        "bytes": 28438,
+        "md5": "0cc9ee0b2ca5eca4675c034d062ab947",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_07a_164": {
+        "url": "/private/pjsk/remote/7725c1fc9f975350973fb77b80ccd6fd303af5b0494ac4169d85714305ed4e7d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_07a_164.mp3",
+        "sha256": null,
+        "bytes": 27811,
+        "md5": "f99fab2c45254b4ed221ac757e582f01",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_07b_164": {
+        "url": "/private/pjsk/remote/8610c502143b9e1b4ac690bb352ef20e74151026f906bd57aaaa332a6daee61b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_07b_164.mp3",
+        "sha256": null,
+        "bytes": 46828,
+        "md5": "f42d0f593ab0b9a9ba12ce0fb1aa6b71",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_08a_164": {
+        "url": "/private/pjsk/remote/80979deea4295004136fe19e805cd6214c706d5b58cd35c133abbfc60c9ef7bd.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_08a_164.mp3",
+        "sha256": null,
+        "bytes": 50590,
+        "md5": "1fa87d092792aeec4527e319cb65effd",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_11a_164": {
+        "url": "/private/pjsk/remote/cd91cff10887db441a2e15808c9e1b4282deb8ece9e9e81bd3f954528326ab86.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_11a_164.mp3",
+        "sha256": null,
+        "bytes": 47873,
+        "md5": "f566cf6a02484ffe3faed2f7c19010c1",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_16a_164": {
+        "url": "/private/pjsk/remote/b98d05cdd347eb017fa050d061e6e759a7969965d669217f0e2ff61a47efc202.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_16a_164.mp3",
+        "sha256": null,
+        "bytes": 23213,
+        "md5": "b7b0ef764501e17db45b9602079a546e",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_17a_164": {
+        "url": "/private/pjsk/remote/2bc9677ba39a8426eb2bbfd75c4c72990bb211af13f2558fe8c9971484a8c3ec.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_17a_164.mp3",
+        "sha256": null,
+        "bytes": 24676,
+        "md5": "9a81e089c8929036d02ff2fa5db12dcd",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_18a_164": {
+        "url": "/private/pjsk/remote/2fb60578d66d87f4542b826b358d7901a089db909d04096ca45e9318cd477fa9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_18a_164.mp3",
+        "sha256": null,
+        "bytes": 36797,
+        "md5": "0a24c1a92b2f5fb59813e06d28718e35",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_19a_164": {
+        "url": "/private/pjsk/remote/f6fe10b3f9545c7d3b3aeefddfcf9ec45d65f5d1604ef3e8c314f581bf8f669b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_19a_164.mp3",
+        "sha256": null,
+        "bytes": 10257,
+        "md5": "08adbf140699f4f8331c0e2d02e492f4",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_19b_164": {
+        "url": "/private/pjsk/remote/71683b8cc3d1870346c6b1bc61e7fa3d6b6e91783bdeeaf41518a1b716526c72.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_19b_164.mp3",
+        "sha256": null,
+        "bytes": 31990,
+        "md5": "48cfa6cf6552d7ec2c76652b73d40891",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_20a_164": {
+        "url": "/private/pjsk/remote/c14b5a3c8d45cc7c25f26995e8874bd3193ae0487483f9d6ef68c4da2ce7cb79.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_20a_164.mp3",
+        "sha256": null,
+        "bytes": 47246,
+        "md5": "2eca4bbae1a5a6aedd165c683001ad70",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_20b_164": {
+        "url": "/private/pjsk/remote/2da117ffabd1d98cfb1b08d86ab93e259c3eaac5c0050dda70717b7530b33f32.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_20b_164.mp3",
+        "sha256": null,
+        "bytes": 6495,
+        "md5": "c6b2acec7e71ea7d392ff851487dd0e0",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_20c_164": {
+        "url": "/private/pjsk/remote/356d5862217bd295cb51eba57bb1c8bfd41ef6d5cf33b711700d29161826619d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_20c_164.mp3",
+        "sha256": null,
+        "bytes": 47873,
+        "md5": "735f477bcb5a5e7f638c47ce06b83010",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_20d_164": {
+        "url": "/private/pjsk/remote/cecb6b410a3e8f90411e33da1dcc0610c6facd886b8a0b94b849cdcb60e65481.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_20d_164.mp3",
+        "sha256": null,
+        "bytes": 41186,
+        "md5": "244f65ec6412b83861a4ee1823443eaf",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_22a_164": {
+        "url": "/private/pjsk/remote/a550a44a69baae359b64e6a8a16351be7afa0b38c3a9476eb416b7b727c4714d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_22a_164.mp3",
+        "sha256": null,
+        "bytes": 15063,
+        "md5": "cc31846f44ac137f9de7315ddfb2b615",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_23a_164": {
+        "url": "/private/pjsk/remote/24def5eabb5327adb719461a98b2927b6d3a57334ff104719d0b498596da0a88.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_23a_164.mp3",
+        "sha256": null,
+        "bytes": 32826,
+        "md5": "392d4bd810d19ebe319418b093819f6b",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_37a_164": {
+        "url": "/private/pjsk/remote/b0889a35922cbe24fb7806dcb3744c7c7e80ba5a4534e9a75c8a96955d30987f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_37a_164.mp3",
+        "sha256": null,
+        "bytes": 6286,
+        "md5": "eb8e2e5b5932ef0f4a98f9ee2f0c92ed",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_38a_164": {
+        "url": "/private/pjsk/remote/f542b31c841dcd1c90edd163a5e19b5e41b5ca537fdc31ac6dc87fff6d15c8b1.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_38a_164.mp3",
+        "sha256": null,
+        "bytes": 6077,
+        "md5": "89244edf0844989c3e0269dab0d77876",
+        "deferred": true
+      },
+      "voice_ev_night_11_01_38b_164": {
+        "url": "/private/pjsk/remote/f830708dd26f674cf0ecaacf3f2c32cec2bf9cd15f6b3fc7745e4a7ed25075a9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_01/voice_ev_night_11_01_38b_164.mp3",
+        "sha256": null,
+        "bytes": 28438,
+        "md5": "f305d2aba13484ea3efed51fba3ccf07",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000618": {
+    "voices": {
+      "voice_ev_night_11_01_20c_164": {
+        "url": "/private/pjsk/remote/0c1a4b84fe8c3ca5b3e17ee5eea230f08709e9e388febe012fe3bf58de95152e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_02/voice_ev_night_11_01_20c_164.mp3",
+        "sha256": null,
+        "bytes": 47873,
+        "md5": "735f477bcb5a5e7f638c47ce06b83010",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1000624": {
+    "voices": {
+      "voice_ev_night_11_08_52a_164": {
+        "url": "/private/pjsk/remote/8a8f6eadadf9b1bf327b06de9e226a92ff0f5e6d9c35130dd88c44d32b62e3f7.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_52a_164.mp3",
+        "sha256": null,
+        "bytes": 33244,
+        "md5": "abe2e8755496454cb1701b012ac8575d",
+        "deferred": true
+      },
+      "voice_ev_night_11_08_53a_164": {
+        "url": "/private/pjsk/remote/0b16abf5eeb6ba12e1b5f55e0277d4316d21403191c37b9e00bc960dbea1a17e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_53a_164.mp3",
+        "sha256": null,
+        "bytes": 7122,
+        "md5": "ba5a93af3e8e6aad1a736c2a14562939",
+        "deferred": true
+      },
+      "voice_ev_night_11_08_53b_164": {
+        "url": "/private/pjsk/remote/fa9612d697d37743d5dfb2688518948e1bc028b0e2acc9ade05e260bb34b9b36.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_53b_164.mp3",
+        "sha256": null,
+        "bytes": 95729,
+        "md5": "c1efcb806a9c1e725fe858e19a96836b",
+        "deferred": true
+      },
+      "voice_ev_night_11_08_53c_164": {
+        "url": "/private/pjsk/remote/ba7a2720fa1de0dbdbe17e902a3855fecbf73a280f2404a650b97b0c9a426075.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_53c_164.mp3",
+        "sha256": null,
+        "bytes": 79011,
+        "md5": "2717f59c226d20461623f4b6e89684b6",
+        "deferred": true
+      },
+      "voice_ev_night_11_08_54a_164": {
+        "url": "/private/pjsk/remote/2b1fb959d32e9205894dbc5226922a41e47eec53c59b782523cabe01c9347a82.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_54a_164.mp3",
+        "sha256": null,
+        "bytes": 74204,
+        "md5": "dfb2c9031bea79e65944d156c8824699",
+        "deferred": true
+      },
+      "voice_ev_night_11_08_54b_164": {
+        "url": "/private/pjsk/remote/81cd591624f7a480e188caed823a19ab035bb39cbf4e5f412f241089d105158e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_54b_164.mp3",
+        "sha256": null,
+        "bytes": 29274,
+        "md5": "a848e540af40a6443605e648f63427b8",
+        "deferred": true
+      },
+      "voice_ev_night_11_08_57a_164": {
+        "url": "/private/pjsk/remote/2365b97102f2ad651cb6a3e21c91a0ff663f078e3de91b043311a91b5f3a8ba3.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_57a_164.mp3",
+        "sha256": null,
+        "bytes": 60830,
+        "md5": "4a3db89db589f7a3e6504abf66c23139",
+        "deferred": true
+      },
+      "voice_ev_night_11_08_57b_164": {
+        "url": "/private/pjsk/remote/9211d70c202f8fc25d952f99844ef54911cbede63751b4595ae3726e1980fd12.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_77_08/voice_ev_night_11_08_57b_164.mp3",
+        "sha256": null,
+        "bytes": 35961,
+        "md5": "127832d9490aabda7d3ce40fa5007c0e",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1001023": {
+    "voices": {
+      "voice_ev_night_16_01_16a_164": {
+        "url": "/private/pjsk/remote/c898cff1d6e77d7bb871543d60dee5748519a796627edd39fd2116e6b1256081.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_01/voice_ev_night_16_01_16a_164.mp3",
+        "sha256": null,
+        "bytes": 15690,
+        "md5": "f1b28a2802aa8d5c2975375e32b30fd4",
+        "deferred": true
+      },
+      "voice_ev_night_16_01_25a_164": {
+        "url": "/private/pjsk/remote/d6c4695d997b3fd53d43314a9b6a5fa5b0163d1dcb7d1af254e6583231225f4b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_01/voice_ev_night_16_01_25a_164.mp3",
+        "sha256": null,
+        "bytes": 23631,
+        "md5": "f7495caf925af651f9ba09e520d73c6e",
+        "deferred": true
+      },
+      "voice_ev_night_16_01_27a_164": {
+        "url": "/private/pjsk/remote/f08e6567f65e0350c4555513ffc2aca052124ed9b91185bda516b4e9a0bd609d.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_01/voice_ev_night_16_01_27a_164.mp3",
+        "sha256": null,
+        "bytes": 42021,
+        "md5": "57e0f98c3b5610c82228c5742f5d5f1b",
+        "deferred": true
+      },
+      "voice_ev_night_16_01_27b_164": {
+        "url": "/private/pjsk/remote/3acffaa208adac86cf7ad840ba92c13d78c1bbe63caa74ef6b46a3ef52792a02.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_01/voice_ev_night_16_01_27b_164.mp3",
+        "sha256": null,
+        "bytes": 42230,
+        "md5": "a481b9f5b9cf5a34846b5878a4f1d02b",
+        "deferred": true
+      },
+      "voice_ev_night_16_01_36a_164": {
+        "url": "/private/pjsk/remote/51eebd89e6668aa49cd5e243db690eaa546865c5033493c6b31afaaf00054536.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_01/voice_ev_night_16_01_36a_164.mp3",
+        "sha256": null,
+        "bytes": 47664,
+        "md5": "629168deb06f485dec65d23245e0810c",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1001024": {
+    "voices": {
+      "voice_ev_night_16_01_27a_164": {
+        "url": "/private/pjsk/remote/76064da0a4d71a4cf3a4022bceb010aab2358e91f2ab2378aec1767404290d13.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_01_27a_164.mp3",
+        "sha256": null,
+        "bytes": 42021,
+        "md5": "57e0f98c3b5610c82228c5742f5d5f1b",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_30a_164": {
+        "url": "/private/pjsk/remote/eaf9819c5eaac0c1a0e8cf2bdd25fff58068e2271cbea4332ef4e9baa999b06c.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_30a_164.mp3",
+        "sha256": null,
+        "bytes": 46410,
+        "md5": "bb2b29fd8c9722c08cfe1fe3d37b1c2b",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_32a_164": {
+        "url": "/private/pjsk/remote/9c984331e4ed61b0f34ddb49582065ff45295c8ae9e69b796a04123f427435d9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_32a_164.mp3",
+        "sha256": null,
+        "bytes": 7958,
+        "md5": "a6fe9d1467ff35b15941d3782e0e5850",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_32b_164": {
+        "url": "/private/pjsk/remote/732b9a8ab723b6304755e41e5b229167324dce5bea42f7e0d7aa49611ebb8d78.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_32b_164.mp3",
+        "sha256": null,
+        "bytes": 64382,
+        "md5": "9f9e9b6c80f3c20f32d854026fa99d26",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_32c_164": {
+        "url": "/private/pjsk/remote/5a6ab54e8e7dcb1bea409e3e93ade0dd92b1df5aeeda8e869c0f2f55c26b2a84.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_32c_164.mp3",
+        "sha256": null,
+        "bytes": 69607,
+        "md5": "baea4880f6732c4e3896e48d261dc827",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_33a_164": {
+        "url": "/private/pjsk/remote/6db4c2e96056c4f15d55cdd2607738116965d66b3ce2d2ac327ef844454a3949.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_33a_164.mp3",
+        "sha256": null,
+        "bytes": 5659,
+        "md5": "f29a09ea42354c128c82710295ba2864",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_33b_164": {
+        "url": "/private/pjsk/remote/c6f30bf6d30d0a8534ef1256ebf24ddcbbb552e4220ce78e8dbb9f8657f3ecb9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_33b_164.mp3",
+        "sha256": null,
+        "bytes": 34289,
+        "md5": "b3df149d072153740bf3a4a1a4f8a41e",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_37a_164": {
+        "url": "/private/pjsk/remote/2a23ab27542632d5924d3a3283b91aa25c8584a835db8c936e718b1b43d0f9ef.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_37a_164.mp3",
+        "sha256": null,
+        "bytes": 5659,
+        "md5": "bd4b558911c73aa1713f92e42ba6824f",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_37b_164": {
+        "url": "/private/pjsk/remote/2777e27ff7ff3a37aded56302559a9d355d775993740abdf6562135b3b2216ce.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_37b_164.mp3",
+        "sha256": null,
+        "bytes": 28856,
+        "md5": "2a85267673096c8662fbd6ebcc5cc0de",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_41a_164": {
+        "url": "/private/pjsk/remote/cca2f4807888a79c34f0ba3d4cba1684d4e1d4c27d32f5683c44814bcfcd7b84.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_41a_164.mp3",
+        "sha256": null,
+        "bytes": 4196,
+        "md5": "a7dbd4126ba1ca044cecca7deb5eb097",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_41b_164": {
+        "url": "/private/pjsk/remote/cc91ce2480e12df0674a011b4ce3f47882a255f4ba8cd080235bf8927d5aeadd.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_41b_164.mp3",
+        "sha256": null,
+        "bytes": 17571,
+        "md5": "614e62e90776c126a7c1e024ab7e29a7",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_42a_164": {
+        "url": "/private/pjsk/remote/9d5d0402b10affdc76a5f6fbd346f0bf43b69bd6e38ce4039bc4f6f1c2c865f2.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_42a_164.mp3",
+        "sha256": null,
+        "bytes": 23631,
+        "md5": "3bfd0fe9b1bb8d64fd4808d44757a610",
+        "deferred": true
+      },
+      "voice_ev_night_16_02_42b_164": {
+        "url": "/private/pjsk/remote/0b74af3816741588eb510ac30f72e6df6f9729a5b55885e5293c2f4c52b874bd.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_02/voice_ev_night_16_02_42b_164.mp3",
+        "sha256": null,
+        "bytes": 24258,
+        "md5": "35f723181bbf16a9e69a3378d08b5cbf",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1001026": {
+    "voices": {
+      "voice_ev_night_16_04_20a_164": {
+        "url": "/private/pjsk/remote/11f8b9e69e09ee5425f67fb4107765d154c352ab7937fc3996be6dec36e34317.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_20a_164.mp3",
+        "sha256": null,
+        "bytes": 17780,
+        "md5": "dc24b35921e950cb2c637b1a34b1baa9",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_22a_164": {
+        "url": "/private/pjsk/remote/111bcbbb24a3d1626ef190d792e0cd8c048715a2f52cd725fcd288248e0cf124.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_22a_164.mp3",
+        "sha256": null,
+        "bytes": 77130,
+        "md5": "9febd717981bb67f44b897c2630e844f",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_22b_164": {
+        "url": "/private/pjsk/remote/7bacb526c53bd178c8be12f54c4737beae94b6d979d7d63dea136379ead9dcae.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_22b_164.mp3",
+        "sha256": null,
+        "bytes": 84235,
+        "md5": "4b77f7dc386cec2787a21b5a0d4f89fa",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_25a_164": {
+        "url": "/private/pjsk/remote/7266e35b79e9b6085ea96b6512175118dc867f81fbaba8d00ccc5c2712d4340f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_25a_164.mp3",
+        "sha256": null,
+        "bytes": 53933,
+        "md5": "ac450d5433ea1aa973f06c7f48194c52",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_27a_164": {
+        "url": "/private/pjsk/remote/2301ad0b53f1dced6833519ca4fe86c1924c94e3162a44a3cc02e472767d44c9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_27a_164.mp3",
+        "sha256": null,
+        "bytes": 12764,
+        "md5": "afa8b01f9e91e77149331f1ac71528ba",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_27b_164": {
+        "url": "/private/pjsk/remote/e388998e76797ecd0868df3ec9795b4d1d12458a8088bc52f8f1df0535741b90.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_27b_164.mp3",
+        "sha256": null,
+        "bytes": 16944,
+        "md5": "debd7db68aa1a2d0b379e45744c68dbb",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_30b_164": {
+        "url": "/private/pjsk/remote/c477f3d67f7bddf66d591b37a6c15a91dbc3de1beb722e4b53b521d7c76af583.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_30b_164.mp3",
+        "sha256": null,
+        "bytes": 7540,
+        "md5": "cf44fe74418835db5144b7699c896d2e",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_31a_164": {
+        "url": "/private/pjsk/remote/baac30fb43a5096fc87c611f782ddea89fa8f19423c01cc4c48ddb8266e7ec4a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_31a_164.mp3",
+        "sha256": null,
+        "bytes": 53933,
+        "md5": "62cbec048719c9d1a2c42a6a23666bf4",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_31b_164": {
+        "url": "/private/pjsk/remote/3db5761b1242efec284051ee464492041ea930498065221def6ecf5f50fb1676.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_31b_164.mp3",
+        "sha256": null,
+        "bytes": 43484,
+        "md5": "575b0a232a8cfd30df629cd5efd22a15",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_32a_164": {
+        "url": "/private/pjsk/remote/9572cce93c783170f7f86a3994db01b9f07ba2b4f201af4a7b66de2f24bfcdaf.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_32a_164.mp3",
+        "sha256": null,
+        "bytes": 14227,
+        "md5": "1a3ed3bb1dbc95d557d4989efce3d774",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_32b_164": {
+        "url": "/private/pjsk/remote/072e79ce8c341038064e4ee80a67804d9e4188f7ccb3d863e2924c99111e43e2.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_32b_164.mp3",
+        "sha256": null,
+        "bytes": 42021,
+        "md5": "81a9ab31de0c1d6164918edcd2f09085",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_37a_164": {
+        "url": "/private/pjsk/remote/d2b711c1e046790dc7b6d7b2721893adfbf4a83a45b27e21c632a0d8fa2f770e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_37a_164.mp3",
+        "sha256": null,
+        "bytes": 17989,
+        "md5": "e0fb2373e3f69974f7506350817a1770",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_37b_164": {
+        "url": "/private/pjsk/remote/68cde692e146e68c279bdc64717c4f86e4ffaee8544fcecf0a40fa00f0f80876.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_37b_164.mp3",
+        "sha256": null,
+        "bytes": 38678,
+        "md5": "9c9678077bc5509aa9c5b318f04ef86e",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_37c_164": {
+        "url": "/private/pjsk/remote/5aeec43683e24a3bd5d646f248b9282a80981b479e56138ed82f5c59df8ada60.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_37c_164.mp3",
+        "sha256": null,
+        "bytes": 90923,
+        "md5": "807aa345cf9cc08887e0369a554212e1",
+        "deferred": true
+      },
+      "voice_ev_night_16_04_62a_164": {
+        "url": "/private/pjsk/remote/ef0e4d49b99fd8fcc966da0a53d0edfc607fb176edc9f45b053eb20283f3a8a6.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_04/voice_ev_night_16_04_62a_164.mp3",
+        "sha256": null,
+        "bytes": 6495,
+        "md5": "58219ab6f5d9cdb670ccafafdd638bff",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1001027": {
+    "voices": {
+      "voice_ev_night_16_05_0_164": {
+        "url": "/private/pjsk/remote/cd2a8c31873140c94657c9591676a6a8156ffc25fb3903c308b5475f784553a4.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_0_164.mp3",
+        "sha256": null,
+        "bytes": 17989,
+        "md5": "61584aebb6898709ce89c3df61388b62",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_02a_164": {
+        "url": "/private/pjsk/remote/bf28a9582f26ca061b167b70abaa6a824957e35e1f18674ebaf2b33d3954425b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_02a_164.mp3",
+        "sha256": null,
+        "bytes": 31363,
+        "md5": "8376cef531e23603fd0176d97ddd5f2d",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_03a_164": {
+        "url": "/private/pjsk/remote/e160b5daefa72841ba9c4f4cd4b52dbe2c9bd88d0083089beb32816fa240a79b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_03a_164.mp3",
+        "sha256": null,
+        "bytes": 29901,
+        "md5": "d8469c51bfad72b49a5038560eedd4df",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_05a_164": {
+        "url": "/private/pjsk/remote/639c1ce49db53d2507c0089ccea21e6fc58150f1eb27de1524b4f991244dca5c.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_05a_164.mp3",
+        "sha256": null,
+        "bytes": 6077,
+        "md5": "a94bed778d56b2bc5c5c94296ca42a09",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_05b_164": {
+        "url": "/private/pjsk/remote/4bb5fa9b349f03bc577793eb058a2ad5775e79804afea372965c66dde591411a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_05b_164.mp3",
+        "sha256": null,
+        "bytes": 11301,
+        "md5": "97d53dc2f8e1c79a4c56563ee3db1eab",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_06a_164": {
+        "url": "/private/pjsk/remote/bc1a2b5feaf2182a4ca6cc1c65f5da07d7d16082dde38d653ad0f517aa0e5c58.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_06a_164.mp3",
+        "sha256": null,
+        "bytes": 9839,
+        "md5": "df6385a139c2a7e07c1acfb7718e5a9e",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_06b_164": {
+        "url": "/private/pjsk/remote/4de4b5abe785d9aeffcfe46cd2f868faf7efb7a8b9114a0f110ad0527142ab84.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_06b_164.mp3",
+        "sha256": null,
+        "bytes": 32408,
+        "md5": "fc65a6ddfdf5aa22b45e39e431798f1e",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_09a_164": {
+        "url": "/private/pjsk/remote/5f6902f0fd9d798323e06885c1e7f47e3f87d7994f6ba2173d535c8931a6c3c8.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_09a_164.mp3",
+        "sha256": null,
+        "bytes": 7958,
+        "md5": "b43a9f421e9819be23da0eebad80e89c",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_10a_164": {
+        "url": "/private/pjsk/remote/6fc8f253cabfdc78efd3846551b215cf7589c7b2b9b95646c829d4a554f92b89.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_10a_164.mp3",
+        "sha256": null,
+        "bytes": 25094,
+        "md5": "9ae6f7f5782d79170e5ebd600ba1da71",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_10b_164": {
+        "url": "/private/pjsk/remote/30e6414792f4ed1a814a30303ed6314f0f0297d50be706cb8defcc27ae4c60de.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_10b_164.mp3",
+        "sha256": null,
+        "bytes": 60830,
+        "md5": "229d71811ea012b06dbcb730c65d09e1",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_11a_164": {
+        "url": "/private/pjsk/remote/63524bc598c7553d8acba544eb12fd40573c77c9c5c3cb48e39f851c77491c90.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_11a_164.mp3",
+        "sha256": null,
+        "bytes": 48500,
+        "md5": "b37da1a921931578a1993c8638048db9",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_11b_164": {
+        "url": "/private/pjsk/remote/5c8ee4e5020495acaf1561b98c243077da61080045b62abb15eee68300a28d59.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_11b_164.mp3",
+        "sha256": null,
+        "bytes": 21332,
+        "md5": "383b3d51f6090c48c6deb9bdce2eab5f",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_12a_164": {
+        "url": "/private/pjsk/remote/cabe4a9f13e583e27c71054ffc32857c4a2cc12c366164e201812a03b2a9f258.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_12a_164.mp3",
+        "sha256": null,
+        "bytes": 25303,
+        "md5": "96bf621f9c62f893e7ceeb342fc9b8c8",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_12b_164": {
+        "url": "/private/pjsk/remote/8f834c503bb43fb30920ce66b870d18651261f5032c1b65812863d313f661489.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_12b_164.mp3",
+        "sha256": null,
+        "bytes": 3778,
+        "md5": "bd206860c0463921b716de363d676e57",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_11ab_164": {
+        "url": "/private/pjsk/remote/bb2f61a88d36309aa152d5fa86e3b5bb2f3cc6f2d0f1e7ceea74733d2cd4624e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_11ab_164.mp3",
+        "sha256": null,
+        "bytes": 39305,
+        "md5": "c267164e558c32a2bb380c56b8236873",
+        "deferred": true
+      },
+      "voice_ev_night_16_05_11bb_164": {
+        "url": "/private/pjsk/remote/647d8d3ab90b17993d26bd3cbdfc9b079be176b88828ae304f5300cd58b7d3fc.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_05/voice_ev_night_16_05_11bb_164.mp3",
+        "sha256": null,
+        "bytes": 21332,
+        "md5": "383b3d51f6090c48c6deb9bdce2eab5f",
+        "deferred": true
+      }
+    },
+    "sounds": {
+      "se_walk_men_002_2": {
+        "url": "/private/pjsk/assets/09dd4dfc79b1f1281703d05f84699a378fdd2a1921511ee9c090f8abb2942097.mp3",
+        "sha256": "09dd4dfc79b1f1281703d05f84699a378fdd2a1921511ee9c090f8abb2942097",
+        "bytes": 19243,
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/se/se_pack00001_b/se_walk_men_002_2.mp3"
+      }
+    }
+  },
+  "pjsk-cn-event-1001028": {
+    "voices": {
+      "voice_ev_night_16_06_16a_164": {
+        "url": "/private/pjsk/remote/6e85535d7a6dfb8409641afd6307d10d389a350e23cd54641b647ac885e49c72.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_16a_164.mp3",
+        "sha256": null,
+        "bytes": 6704,
+        "md5": "f500e1ff4f781c61362b3a1665e6d169",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_17a_164": {
+        "url": "/private/pjsk/remote/2260d86de98fa5d7383e0e7b34b3af4e35f58b7acd19533b0cc438025f327ab2.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_17a_164.mp3",
+        "sha256": null,
+        "bytes": 38051,
+        "md5": "eb9f4089462410050e8b3d4d944b1a78",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_19a_164": {
+        "url": "/private/pjsk/remote/30437323d2bd0b105311a9518a27e6dbf33308d0111fd13292a5d593cff3d65f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_19a_164.mp3",
+        "sha256": null,
+        "bytes": 14227,
+        "md5": "6afa8a8c88ba8e14e7a829ea03c9ecdc",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_22a_164": {
+        "url": "/private/pjsk/remote/e094405b3d6c0385784f74c60c040b238197265b5d90af6a3038aa5a0667dae5.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_22a_164.mp3",
+        "sha256": null,
+        "bytes": 29692,
+        "md5": "37f75e56db9042880061cc0b270e0f18",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_30a_164": {
+        "url": "/private/pjsk/remote/3328be59e681128ab3f181e3c2f673c06c82fa5b02e1e0f9cab9d8f0f16d906b.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_30a_164.mp3",
+        "sha256": null,
+        "bytes": 7122,
+        "md5": "5ecb8e438c49d02e7d8e4ff196ce51e6",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_30b_164": {
+        "url": "/private/pjsk/remote/45d8a728d57befdaf1533ff8c1dc7e9fa984cd42d09e4520ea733f9d4d13b79e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_30b_164.mp3",
+        "sha256": null,
+        "bytes": 31990,
+        "md5": "37c90b6aca9a2dcd02c59c6081cdf750",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_31a_164": {
+        "url": "/private/pjsk/remote/c4974b5d236acac06f13c70bd7f6ced8bfd33ce5acd389c6129836bdfd68b224.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_31a_164.mp3",
+        "sha256": null,
+        "bytes": 28020,
+        "md5": "ff1093dbd8994817fe1b61a759ab7b61",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_31b_164": {
+        "url": "/private/pjsk/remote/fa73333b0a4d21aedb9a686b212eb439acad30894d317da3c1c43b3a11647932.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_31b_164.mp3",
+        "sha256": null,
+        "bytes": 23004,
+        "md5": "3d2055c08112cfa27ac6f418c2330f65",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_31c_164": {
+        "url": "/private/pjsk/remote/fc8606ac1840c8ac59fbbb6d8b4a5d4884657bb2680dc218172db34974b3e3bd.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_31c_164.mp3",
+        "sha256": null,
+        "bytes": 62919,
+        "md5": "a955367fbc26900eb8af1c99df630e47",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_31d_164": {
+        "url": "/private/pjsk/remote/650a7f81eb3a5876a9af0859ab5d1980c4d3bd6a1250f0cc9234d1e8203375a0.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_31d_164.mp3",
+        "sha256": null,
+        "bytes": 31154,
+        "md5": "647208ca20f8f032b2c4f4d5dd1fe9f3",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_32a_164": {
+        "url": "/private/pjsk/remote/18d4ca65f9bee59cba928290aef7329a743c7339d8a56f9c077e89b336dc227c.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_32a_164.mp3",
+        "sha256": null,
+        "bytes": 65636,
+        "md5": "d6aa2b4a4e948057923bf45cd867dbc0",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_32b_164": {
+        "url": "/private/pjsk/remote/5a71fae1d42f396649e52d4d21f53ebca334a2844715bdb5fb9c184ceb312949.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_32b_164.mp3",
+        "sha256": null,
+        "bytes": 27184,
+        "md5": "8c5c11fe70144756e47f654c0bc51a2e",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_33a_164": {
+        "url": "/private/pjsk/remote/74b0c34b5dc1659ebf41df08dfe70adce2fa3e0214eabfe80cba8b04c7e0cf62.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_33a_164.mp3",
+        "sha256": null,
+        "bytes": 18407,
+        "md5": "dc68325947fe9251d117dc01a42a1181",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_33b_164": {
+        "url": "/private/pjsk/remote/af5af247282eb84258515a2d1d37a8cd60e070b39b4c03a8759cf19c8e905ccb.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_33b_164.mp3",
+        "sha256": null,
+        "bytes": 42439,
+        "md5": "c471ac8cacd39970f4375ee941b2d377",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_33c_164": {
+        "url": "/private/pjsk/remote/a947a353b9457a3a8c803a991b8db4ffad9cfb9b0cabdf96b3a8f2222a869e38.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_33c_164.mp3",
+        "sha256": null,
+        "bytes": 51634,
+        "md5": "02d22ee3db5c2bc205702268a1ec663c",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35a_164": {
+        "url": "/private/pjsk/remote/f67beb22b9ea5b35e74ef12a5666a6a55e34584d0adb9544af5ed160f781063a.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_35a_164.mp3",
+        "sha256": null,
+        "bytes": 44111,
+        "md5": "4871e29737b18170a13341e32c4d865b",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35b_164": {
+        "url": "/private/pjsk/remote/d81963f47b4d14a0ed28c89a050460d1fcd273c4c1feb423ebd4eb98e7a78408.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_35b_164.mp3",
+        "sha256": null,
+        "bytes": 48918,
+        "md5": "eca2047bc647f649aec5cba93f9e66fd",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35c_164": {
+        "url": "/private/pjsk/remote/7eabeeb130887d35d6d0bccffb44094eece21f192435aef06c0aaaaee4c39203.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_35c_164.mp3",
+        "sha256": null,
+        "bytes": 8376,
+        "md5": "05f668f4ad7a0537df15756de2edf604",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35d_164": {
+        "url": "/private/pjsk/remote/085915373a55a48d8b41fbe225882ed1beed7c766186c1349df58cae6d4db7e7.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_35d_164.mp3",
+        "sha256": null,
+        "bytes": 36797,
+        "md5": "18392da5fe833698bbdf6ff4c36609a2",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_37a_164": {
+        "url": "/private/pjsk/remote/92f2e0a1730ee2afc97b6fd673025b359adf2b0ff6195b3fcd8818414c35ba32.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_37a_164.mp3",
+        "sha256": null,
+        "bytes": 58531,
+        "md5": "539b93c46de68ae57624f58b212a28d4",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_39a_164": {
+        "url": "/private/pjsk/remote/893e59d8eaf8a32adb7566088151e3014c91d846040906d917fe18db4a50e35f.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_39a_164.mp3",
+        "sha256": null,
+        "bytes": 13391,
+        "md5": "14ac0c4d1302287fb6204c01391baccd",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_41a_164": {
+        "url": "/private/pjsk/remote/1a281f5d5fcd8db738a5e507d6aeb37dd8fa0b9240f890d7bd9c4ca40262d816.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_06/voice_ev_night_16_06_41a_164.mp3",
+        "sha256": null,
+        "bytes": 40559,
+        "md5": "215325fd7c43590e2706e8468d6ca45e",
+        "deferred": true
+      }
+    },
+    "sounds": {
+      "se_walk_men_002_1": {
+        "url": "/private/pjsk/assets/11cff43669ba6be90dbfc0153ccc8c737220b0e78b274f8ff85fab9d345e9554.mp3",
+        "sha256": "11cff43669ba6be90dbfc0153ccc8c737220b0e78b274f8ff85fab9d345e9554",
+        "bytes": 19243,
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/se/se_pack00001_b/se_walk_men_002_1.mp3"
+      }
+    }
+  },
+  "pjsk-cn-event-1001029": {
+    "voices": {
+      "voice_ev_night_16_06_31c_164": {
+        "url": "/private/pjsk/remote/a8e24cd607f095c5ebb86d08fdee79f1a24b79f40d467e4620888d33ffcea0b4.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_07/voice_ev_night_16_06_31c_164.mp3",
+        "sha256": null,
+        "bytes": 62919,
+        "md5": "a955367fbc26900eb8af1c99df630e47",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_31d_164": {
+        "url": "/private/pjsk/remote/e66f19d2dd295a032d4924db8d2e3a138e3570988cd1bb1e5cd431b496ae20d1.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_07/voice_ev_night_16_06_31d_164.mp3",
+        "sha256": null,
+        "bytes": 31154,
+        "md5": "647208ca20f8f032b2c4f4d5dd1fe9f3",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35a_164": {
+        "url": "/private/pjsk/remote/361b21676160ca75564ffdbeaa16581ed0a76162c2036e412e4824fb68cbd007.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_07/voice_ev_night_16_06_35a_164.mp3",
+        "sha256": null,
+        "bytes": 44111,
+        "md5": "4871e29737b18170a13341e32c4d865b",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35b_164": {
+        "url": "/private/pjsk/remote/bb65225610de3053875fb5f46a3c95401fcfd05b255598b89fa86bf5c8e81ae9.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_07/voice_ev_night_16_06_35b_164.mp3",
+        "sha256": null,
+        "bytes": 48918,
+        "md5": "eca2047bc647f649aec5cba93f9e66fd",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35c_164": {
+        "url": "/private/pjsk/remote/ac3d515e2cd465f2e9c9af76aea2048874144a5b44f3f6fb65f853a68a1012a5.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_07/voice_ev_night_16_06_35c_164.mp3",
+        "sha256": null,
+        "bytes": 8376,
+        "md5": "05f668f4ad7a0537df15756de2edf604",
+        "deferred": true
+      },
+      "voice_ev_night_16_06_35d_164": {
+        "url": "/private/pjsk/remote/48eaacb7f9a7520cfcb5c5e285bc2b53f347a37f0f1b2160bc0f64eee3b6adbb.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/event_127_07/voice_ev_night_16_06_35d_164.mp3",
+        "sha256": null,
+        "bytes": 36797,
+        "md5": "18392da5fe833698bbdf6ff4c36609a2",
+        "deferred": true
+      }
+    }
+  },
+  "pjsk-cn-event-1001469": {
+    "voices": {
+      "voice_ev_wl_piapro_02_12_127_14": {
+        "url": "/private/pjsk/remote/5491b42694b016da2a5e346d28a3e7d91f3ec82d04e622c288d72ba08a410b2e.mp3",
+        "sourceUrl": "https://storage.sekai.best/sekai-jp-assets/sound/scenario/voice/wl_piapro_02_12/voice_ev_wl_piapro_02_12_127_14.mp3",
+        "sha256": null,
+        "bytes": 24676,
+        "md5": "a0dfafc1e882422ac00e0bdffdfc025e",
+        "deferred": true
+      }
+    }
+  }
+}

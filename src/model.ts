@@ -230,6 +230,7 @@ export interface AppData {
   version: 1;
   preferences: Preferences;
   saves: Record<string, ReadingSave>;
+  readStatus: Record<string, { read: boolean; updatedAt: number }>;
   bookmarks: Bookmark[];
   checkpoints: Bookmark[];
   installed: Record<string, boolean>;
@@ -264,10 +265,42 @@ export const emptyData = (): AppData => ({
   version: 1,
   preferences: { ...defaultPreferences },
   saves: {},
+  readStatus: {},
   bookmarks: [],
   checkpoints: [],
   installed: {},
 });
+export const isRead = (data: AppData, episode: Episode) =>
+  data.readStatus[episode.id]?.read ??
+  data.saves[episode.id]?.completed ??
+  false;
+
+export function setReadStatus(
+  data: AppData,
+  episodes: Pick<Episode, 'id'>[],
+  read: boolean,
+  updatedAt: number,
+): AppData {
+  const readStatus = { ...data.readStatus };
+  for (const { id } of episodes) readStatus[id] = { read, updatedAt };
+  return { ...data, readStatus };
+}
+
+export function saveProgress(
+  data: AppData,
+  save: ReadingSave,
+  now: number,
+): AppData {
+  const id = save.episodeId;
+  // Reopening a saved end card must not undo a manual unread mark. Only
+  // reaching the end again changes it, and re-reading keeps a read mark.
+  const next =
+    save.completed && !data.saves[id]?.completed
+      ? setReadStatus(data, [{ id }], true, now)
+      : data;
+  return { ...next, saves: { ...data.saves, [id]: save } };
+}
+
 export const nodeOf = (episode: Episode, save: ReadingSave) =>
   episode.nodes.find((n) => n.id === save.frames.at(-1)?.node) ??
   episode.nodes[0];
@@ -869,7 +902,26 @@ export function parseData(input: unknown): AppData {
   if (record(input.saves))
     for (const [id, raw] of Object.entries(input.saves)) {
       const save = parseSave(raw);
-      if (save && save.episodeId === id) data.saves[id] = save;
+      if (!save || save.episodeId !== id) continue;
+      data.saves[id] = save;
+      if (save.completed)
+        data.readStatus[id] = {
+          read: true,
+          updatedAt: Date.parse(save.updatedAt) || 0,
+        };
+    }
+  if (record(input.readStatus))
+    for (const [id, marker] of Object.entries(input.readStatus)) {
+      if (
+        record(marker) &&
+        typeof marker.read === 'boolean' &&
+        typeof marker.updatedAt === 'number' &&
+        Number.isFinite(marker.updatedAt)
+      )
+        data.readStatus[id] = {
+          read: marker.read,
+          updatedAt: marker.updatedAt,
+        };
     }
   if (Array.isArray(input.bookmarks))
     for (const raw of input.bookmarks.slice(0, 10000)) {
@@ -953,6 +1005,11 @@ export function parseData(input: unknown): AppData {
 }
 
 export function mergeData(current: AppData, imported: AppData): AppData {
+  const readStatus = { ...current.readStatus };
+  for (const [id, marker] of Object.entries(imported.readStatus)) {
+    if (!readStatus[id] || marker.updatedAt > readStatus[id].updatedAt)
+      readStatus[id] = marker;
+  }
   const saves = { ...current.saves };
   for (const [id, save] of Object.entries(imported.saves)) {
     if (
@@ -976,6 +1033,7 @@ export function mergeData(current: AppData, imported: AppData): AppData {
       },
     },
     saves,
+    readStatus,
     bookmarks: mergePoints(current.bookmarks, imported.bookmarks),
     checkpoints: mergePoints(current.checkpoints, imported.checkpoints),
     installed: current.installed,

@@ -14,6 +14,10 @@ import {
   getUserCatalogSnapshot,
   resetUserCatalogForTests,
 } from './user-catalog';
+import {
+  runCatalogMetadataSync,
+  resetCatalogSyncForTests,
+} from './startup-sync';
 import { resetBaConfigForTests } from './ba-config';
 import { loadSqlJs } from './ba/database.mjs';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
@@ -208,6 +212,65 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(sync2.skipped).toBe(true);
     expect(sync2.upToDate).toBe(true);
     expect(mockReadAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncs through a library server after manual initiation and checks only the version on subsequent startup', async () => {
+    const database = await createMinimalExcelDb(990005);
+    const root = 'https://prod-clientpatch.bluearchiveyostar.com/r123';
+    const requests: string[] = [];
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('fetch', async (input: string, options: RequestInit) => {
+      const url = new URL(input, 'http://localhost');
+      expect(url.origin).toBe('http://localhost');
+      requests.push(url.pathname);
+      if (url.pathname === '/api/ba/capabilities.json')
+        return Response.json({ blueArchiveSync: true });
+      expect(new Headers(options.headers).get('X-Onlystory-Sync')).toBe('1');
+      const target = url.searchParams.get('url');
+      if (target?.includes('yostar-serverinfo'))
+        return Response.json({ resourceBaseUrl: root, version: 'new-JP' });
+      if (target === root + '/TableBundles/TableCatalog.json')
+        return Response.json({
+          Table: { 'ExcelDB.db': { Size: database.length, Crc: 42 } },
+        });
+      if (
+        target === root + '/TableBundles/ExcelDB.db' &&
+        url.searchParams.get('crc') === '42'
+      )
+        return new Response(new Uint8Array(database));
+      return new Response('Missing', { status: 404 });
+    });
+    resetCatalogSyncForTests();
+    try {
+      const options = { games: ['ba'] as ['ba'], isOnline: () => true };
+      const first = await runCatalogMetadataSync({
+        ...options,
+        trigger: 'startup',
+      });
+      expect(first.games.ba.status).toBe('skipped');
+      expect(requests).toEqual([]);
+      const manual = await runCatalogMetadataSync(options);
+      expect(manual.games.ba.status).toBe('updated');
+      expect(getDynamicRecipe('ba-jp-990005')?.kind).toBe('ba-live');
+      expect(requests).toEqual([
+        '/api/ba/capabilities.json',
+        '/api/ba/catalog',
+        '/api/ba/catalog',
+        '/api/ba/database',
+      ]);
+      requests.length = 0;
+      const again = await runCatalogMetadataSync({
+        ...options,
+        trigger: 'startup',
+      });
+      expect(again.games.ba.skippedUnchanged).toBe(true);
+      expect(requests).toEqual([
+        '/api/ba/capabilities.json',
+        '/api/ba/catalog',
+      ]);
+    } finally {
+      resetCatalogSyncForTests();
+    }
   });
 
   it('discovers stories from ExcelDB.db via local folder import without network requests', async () => {

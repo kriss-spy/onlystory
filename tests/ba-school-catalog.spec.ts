@@ -5,6 +5,7 @@ import { preferJapaneseBa } from './helpers/ba-language';
 test.beforeEach(async ({ page }) => preferJapaneseBa(page));
 
 const library = JSON.parse(readFileSync('scripts/ba-library.json', 'utf8')) as {
+  group: number;
   category: string;
   collectionId: string;
   story: string;
@@ -34,7 +35,10 @@ const badgeCount = eventLabels.reduce(
   (total, [, entry]) => total + entry.schools.length,
   0,
 );
-const labelledSearch = (school: string, text: string) => {
+const { cast } = JSON.parse(
+  readFileSync('src/ba-search-index.json', 'utf8'),
+) as { cast: Record<string, string[]> };
+const labelledSearch = (school: string, text: string, includeCast = false) => {
   const labelled = new Set(
     eventLabels
       .filter(([, entry]) => entry.schools.includes(school))
@@ -46,7 +50,8 @@ const labelledSearch = (school: string, text: string) => {
         (definition) =>
           definition.category === 'Event' &&
           labelled.has(definition.collectionId) &&
-          definition.story.includes(text),
+          (definition.story.includes(text) ||
+            (includeCast && cast[definition.group]?.includes(text))),
       )
       .map((definition) => definition.collectionId),
   ).size;
@@ -76,11 +81,12 @@ test('BA school and story filters combine and survive event navigation', async (
   await expect(category).toHaveValue('Event');
   await page.getByRole('searchbox', { name: 'Search events' }).fill('ヒナ');
   await expect(page.locator('.event-row')).toHaveCount(
-    labelledSearch('gehenna', 'ヒナ'),
+    labelledSearch('gehenna', 'ヒナ', true),
   );
   await page.getByRole('link', { name: /ヒナ委員長/ }).click();
-  await expect(page.getByRole('complementary')).toContainText('Gehenna');
-  await expect(page.getByAltText('Gehenna school mark')).toBeVisible();
+  const profile = page.locator('.event-profile');
+  await expect(profile).toContainText('Gehenna');
+  await expect(profile.getByAltText('Gehenna school mark')).toBeVisible();
   await page.getByRole('link', { name: 'Back', exact: true }).click();
   await expect(school).toHaveValue('gehenna');
   await expect(category).toHaveValue('Event');

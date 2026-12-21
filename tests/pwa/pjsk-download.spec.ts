@@ -3,6 +3,10 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, extname } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import {
+  playbackFiles,
+  revisionPath,
+} from '../../src/downloads/pjsk-playback-files';
 import catalog from '../../src/downloads/pjsk-catalog.json' with { type: 'json' };
 const entry = catalog.find((c) => c.episode.id === 'pjsk-cn-unit-30001')!;
 const recipe = {
@@ -57,6 +61,19 @@ const test = base.extend<{ host: { url: string; privateRequests: string[] } }>({
       await new Promise<void>((done) => server.close(() => done()));
     }
   },
+});
+// This suite verifies the bundled recipe inventory, independent of live additions.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('onlystory.v1'))
+      localStorage.setItem(
+        'onlystory.v1',
+        JSON.stringify({
+          version: 1,
+          preferences: { autoSyncOnStartup: false },
+        }),
+      );
+  });
 });
 const route = `/read/pjsk/${recipe.entry.id}`;
 const diagnostics = (page: Page) =>
@@ -116,7 +133,7 @@ test('static-only host downloads PJSK directly, then reads every passage offline
     ),
   ).toBe(0);
   await page
-    .getByRole('button', { name: 'Download story', exact: true })
+    .getByRole('button', { name: 'Download & Read', exact: true })
     .click();
   await expect
     .poll(
@@ -136,7 +153,7 @@ test('static-only host downloads PJSK directly, then reads every passage offline
   await expect(page.getByRole('status')).toContainText('Download canceled');
   await page.reload();
   await page
-    .getByRole('button', { name: 'Download story', exact: true })
+    .getByRole('button', { name: 'Download & Read', exact: true })
     .click();
   await expect
     .poll(
@@ -167,8 +184,11 @@ test('static-only host downloads PJSK directly, then reads every passage offline
   expect(scenarioRequests).toBe(1);
   await ready(page, 0);
   expect(sources.has(recipe.scenario.sourceUrl)).toBe(true);
-  for (const file of recipe.media.files.filter((file) => file.sourceUrl))
+  for (const file of playbackFiles(recipe).filter((file) => file.sourceUrl))
     expect(sources.has(file.sourceUrl!)).toBe(true);
+  expect([...sources].some((url) => url.endsWith('/model_list.json'))).toBe(
+    false,
+  );
   const paths = await page.evaluate(async (id) => {
     const files = JSON.parse(localStorage.getItem('onlystory.v1')!)
       .installations[id].files as string[];
@@ -178,7 +198,28 @@ test('static-only host downloads PJSK directly, then reads every passage offline
     ).match(files[0]);
     return (await response!.json()).files as string[];
   }, recipe.entry.id);
-  expect(paths).toContain(recipe.text.url);
+  const installed = await page.evaluate(
+    async ({ pointer, text, program }) => {
+      const cache = await caches.open('onlystory.media.v1');
+      const record = await cache.match(pointer);
+      const pair = record ? await record.json() : { text, program };
+      const programFile = await cache.match(pair.program);
+      if (!programFile) throw Error('Prepared program missing');
+      const media = (await programFile.json()).media;
+      return {
+        text: pair.text,
+        program: pair.program,
+        voices: Object.values(media.voices) as string[],
+      };
+    },
+    {
+      pointer: revisionPath(recipe.text.url),
+      text: recipe.text.url,
+      program: recipe.program.url,
+    },
+  );
+  expect(paths).toContain(installed.text);
+  expect(paths).toContain(installed.program);
   expect(paths).toContain(recipe.scenario.url);
   await page.evaluate(() => {
     const data = JSON.parse(localStorage.getItem('onlystory.v1')!);
@@ -221,7 +262,7 @@ test('static-only host downloads PJSK directly, then reads every passage offline
         await context.close();
       }
     },
-    [...new Set(Object.values(recipe.media.voices))],
+    [...new Set(installed.voices)],
   );
   expect(decodedVoices).toBe(Object.keys(recipe.media.voices).length);
   for (let index = 1; index < recipe.episode.content.count; index++) {
@@ -250,7 +291,7 @@ test('static-only host downloads PJSK directly, then reads every passage offline
   expect(errors).toEqual([]);
 });
 
-test('catalog downloads select in place and show progress on the same button', async ({
+test('catalog selection starts transfers and shows progress in Downloads', async ({
   page,
   context,
   host,
@@ -298,18 +339,17 @@ test('catalog downloads select in place and show progress on the same button', a
   await page
     .getByRole('button', { name: 'Download selected stories (1)', exact: true })
     .click();
-  const ring = page.getByRole('progressbar', { name: 'Download progress' });
-  await expect(ring).toBeVisible();
-  await expect(
-    page.getByRole('button', { name: /^Downloading 1 stories/ }),
-  ).toBeVisible();
-  await expect(ring).toHaveAttribute('aria-valuenow', '0');
+  const meter = page.getByRole('progressbar', { name: 'Download progress' });
+  await expect(meter).toBeVisible();
+  await expect(meter).toHaveAttribute('aria-valuetext', /^Downloading 1 story/);
+  // Preparing the recipe can advance the transfer before the first file arrives.
+  await expect(meter).toHaveAttribute('aria-valuenow', /^(0|1)$/);
   await expect.poll(() => requested.length).toBeGreaterThan(0);
-  await page.screenshot({ path: info.outputPath('catalog-download-ring.png') });
-  await page
-    .getByRole('button', { name: 'Cancel downloads', exact: true })
-    .click();
-  await expect(ring).toHaveCount(0);
+  await page.screenshot({
+    path: info.outputPath('catalog-download-meter.png'),
+  });
+  await page.locator('.story-card .transfer-action').click();
+  await expect(meter).toHaveCount(0);
   expect(requested.filter((url) => url.endsWith('.asset'))).toHaveLength(1);
   expect(page.url()).toBe(url);
 });
@@ -401,7 +441,7 @@ test('catalog selection works in grid and table layouts in both themes', async (
       await expect(checkbox).toBeChecked();
       await expect(
         page.getByRole('button', { name: /Download selected stories/ }),
-      ).toHaveAttribute('aria-pressed', 'true');
+      ).toBeEnabled();
       await page
         .getByRole('button', { name: 'Cancel download selection', exact: true })
         .click();
@@ -424,7 +464,7 @@ test('failed source downloads are retryable and never marked installed', async (
   );
   await page.goto(host.url + route);
   await page
-    .getByRole('button', { name: 'Download story', exact: true })
+    .getByRole('button', { name: 'Download & Read', exact: true })
     .click();
   await expect(page.getByRole('alert')).toContainText('PJSK download failed');
   await expect(
@@ -448,7 +488,9 @@ test('all PJSK chapters are searchable without rendering or precaching the entir
 }) => {
   await page.goto(host.url + '/manage?game=pjsk&source=online');
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-  await expect(page.locator('.acquisition-link')).toHaveCount(2);
+  await expect(
+    page.getByRole('link', { name: 'Installed', exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.download-item')).toHaveCount(60);
   await expect(
     page.getByRole('navigation', { name: 'Download pages' }),
@@ -463,7 +505,7 @@ test('all PJSK chapters are searchable without rendering or precaching the entir
     .getByRole('searchbox', { name: 'Search downloads' })
     .fill(last.episode.title);
   await expect(
-    page.locator(`.download-item a[href$="/${last.episode.id}"]`),
+    page.locator(`.download-item a[href*="/${last.episode.id}?"]`),
   ).toBeVisible();
   const cachedRecipes = await page.evaluate(async () => {
     const shells = (await caches.keys()).filter((name) =>

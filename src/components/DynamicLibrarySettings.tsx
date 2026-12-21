@@ -1,18 +1,29 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link } from 'react-router-dom';
 import {
   FolderOpen,
   RefreshCw,
   RotateCcw,
+  Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { Panel } from './Primitives';
+import { matchesSearch } from '../search';
+import { titleSearchValues } from '../localized-titles';
 import { useStore } from '../store';
 import { groupStoryEvents, eventUrl } from '../catalog';
 import { gameById } from '../content';
 import { discoverAndImportBaLocalFolder } from '../downloads/ba-live';
+import { hasBaLibraryServer } from '../downloads/ba-library-server';
 import { cancelCatalogSync } from '../downloads/startup-sync';
 import {
   getActiveBaEndpoint,
@@ -26,11 +37,7 @@ import {
   type BaRegion,
 } from '../downloads/ba-config';
 
-export function DynamicLibrarySettings({
-  onNavigate,
-}: {
-  onNavigate?: () => void;
-}) {
+export function DynamicLibrarySettings() {
   const { t, locale } = useI18n();
   const {
     data,
@@ -44,6 +51,18 @@ export function DynamicLibrarySettings({
   useSyncExternalStore(subscribeBaConfig, getBaConfigSnapshot);
 
   const desktop = typeof window !== 'undefined' && !!window.onlystoryDesktop;
+  const [baServer, setBaServer] = useState<boolean>();
+  useEffect(() => {
+    if (desktop) return;
+    let active = true;
+    void hasBaLibraryServer().then((available) => {
+      if (active) setBaServer(available);
+    });
+    return () => {
+      active = false;
+    };
+  }, [desktop]);
+  const baSupported = desktop || baServer;
 
   const [localBusy, setLocalBusy] = useState(false);
   const [localStatus, setLocalStatus] = useState('');
@@ -54,7 +73,9 @@ export function DynamicLibrarySettings({
   const baBusy = catalogSync.games.ba.status === 'syncing';
   const gfl1Busy = catalogSync.games.gfl1.status === 'syncing';
 
-  const [configRegion, setConfigRegion] = useState<BaRegion>('jp');
+  const [configRegion, setConfigRegion] = useState<BaRegion>(
+    userCatalog.syncState.ba?.region ?? 'jp',
+  );
   const [configUrl, setConfigUrl] = useState('');
   const [configBusy, setConfigBusy] = useState(false);
   const [configStatus, setConfigStatus] = useState('');
@@ -69,6 +90,21 @@ export function DynamicLibrarySettings({
     () => groupStoryEvents(userCatalog.episodes),
     [userCatalog.episodes],
   );
+
+  const [query, setQuery] = useState('');
+  const [removal, setRemoval] = useState<{
+    title: string;
+    episodeIds: string[];
+    trigger: HTMLButtonElement;
+  }>();
+  const filteredEvents = query
+    ? discoveredEvents.filter((event) =>
+        matchesSearch(query, [
+          event.title,
+          ...event.stories.flatMap(titleSearchValues),
+        ]),
+      )
+    : discoveredEvents;
 
   const activeSchema = getActiveBaSchema(configRegion);
   const activeEndpoint = getActiveBaEndpoint(configRegion);
@@ -271,13 +307,10 @@ export function DynamicLibrarySettings({
           </button>
           <button
             type="button"
-            disabled={isSyncing || !desktop}
-            title={
-              desktop
-                ? undefined
-                : t(
-                    'Requires the desktop app. On the web, use Blue Archive local folder import below.',
-                  )
+            disabled={isSyncing || !baSupported}
+            aria-busy={baSupported === undefined || baBusy}
+            aria-describedby={
+              baSupported === false ? 'ba-sync-unavailable' : undefined
             }
             onClick={() =>
               void checkForCatalogUpdates({
@@ -348,10 +381,27 @@ export function DynamicLibrarySettings({
             })}
           </p>
         ) : null}
-        {!desktop ? (
+        {baServer && baVersion?.includes(' snapshot ') && (
           <p className="field-note">
             {t(
-              'Blue Archive live sync requires the desktop app. In a web browser, import local BA files below.',
+              'The live version check was unavailable. This Blue Archive snapshot may omit recent releases.',
+            )}
+          </p>
+        )}
+        {baServer &&
+          (!baLastSynced ||
+            configRegion !== userCatalog.syncState.ba?.region) && (
+            <p className="field-note">
+              {t(
+                'The first Blue Archive sync downloads a story database (about {size} MB). Media files are separate.',
+                { size: configRegion === 'jp' ? 220 : 330 },
+              )}
+            </p>
+          )}
+        {baSupported === false ? (
+          <p className="field-note" id="ba-sync-unavailable">
+            {t(
+              'Blue Archive sync needs the desktop app or an Onlystory library server. You can still import local files below.',
             )}
           </p>
         ) : null}
@@ -445,72 +495,119 @@ export function DynamicLibrarySettings({
             )}
           </p>
         ) : (
-          <div className="discovered-list">
-            {discoveredEvents.map((event) => {
-              const diagCount = event.stories.reduce(
-                (sum, ep) => sum + (ep.dynamicSource?.diagnostics?.length ?? 0),
-                0,
-              );
-              return (
-                <div
-                  key={`${event.game}:${event.id}`}
-                  className="discovered-item"
-                >
-                  <div className="discovered-item-info">
-                    <small className="muted">
-                      {gameById(event.game)?.shortName} · {t(event.category)}
-                    </small>
-                    <Link
-                      className="text-link"
-                      to={eventUrl(event)}
-                      onClick={onNavigate}
-                    >
-                      {event.title}
-                    </Link>
-                    <span className="field-note">
-                      {event.stories.length === 1
-                        ? t('1 story')
-                        : t('{count} stories', { count: event.stories.length })}
-                      {diagCount > 0
-                        ? t(' · {count} compatibility notes', {
-                            count: diagCount,
-                          })
-                        : ''}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={t('Remove discovered {title}', {
-                      title: event.title,
-                    })}
-                    onClick={() =>
-                      void removeDiscovered({
-                        game: event.game,
-                        collectionId: event.id,
-                      })
-                    }
+          <>
+            <label className="search-field">
+              <Search size={16} />
+              <input
+                type="search"
+                aria-label={t('Search discovered stories')}
+                placeholder={t('Search discovered stories')}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <div className="discovered-list">
+              {!filteredEvents.length && (
+                <p className="field-note">{t('No matching events')}</p>
+              )}
+              {filteredEvents.map((event) => {
+                const diagCount = event.stories.reduce(
+                  (sum, ep) =>
+                    sum + (ep.dynamicSource?.diagnostics?.length ?? 0),
+                  0,
+                );
+                return (
+                  <div
+                    key={`${event.game}:${event.id}`}
+                    className="discovered-item"
                   >
-                    <Trash2 size={15} aria-hidden="true" />
-                    {t('Remove')}
-                  </button>
-                </div>
-              );
-            })}
-            <div className="button-row">
-              <button
-                type="button"
-                onClick={() =>
-                  void removeDiscovered({
-                    episodeIds: userCatalog.episodes.map((ep) => ep.id),
-                  })
-                }
-              >
-                <Trash2 size={15} aria-hidden="true" />
-                {t('Remove all discovered stories')}
-              </button>
+                    <div className="discovered-item-info">
+                      <small className="muted">
+                        {gameById(event.game)?.shortName} · {t(event.category)}
+                      </small>
+                      <Link className="text-link" to={eventUrl(event)}>
+                        {event.title}
+                      </Link>
+                      <span className="field-note">
+                        {event.stories.length === 1
+                          ? t('1 story')
+                          : t('{count} stories', {
+                              count: event.stories.length,
+                            })}
+                        {diagCount > 0
+                          ? t(' · {count} compatibility notes', {
+                              count: diagCount,
+                            })
+                          : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t('Remove discovered {title}', {
+                        title: event.title,
+                      })}
+                      onClick={(click) =>
+                        setRemoval({
+                          title: event.title,
+                          episodeIds: event.stories.map((story) => story.id),
+                          trigger: click.currentTarget,
+                        })
+                      }
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                      {t('Remove')}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-          </div>
+            {!query && (
+              <div className="button-row">
+                <button
+                  type="button"
+                  onClick={(click) =>
+                    setRemoval({
+                      title: t('Remove all discovered stories'),
+                      episodeIds: userCatalog.episodes.map((ep) => ep.id),
+                      trigger: click.currentTarget,
+                    })
+                  }
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  {t('Remove all discovered stories')}
+                </button>
+              </div>
+            )}
+          </>
         )}
+        <Panel
+          variant="dialog"
+          open={!!removal}
+          title={removal?.title ?? ''}
+          onClose={() => setRemoval(undefined)}
+          returnFocus={removal?.trigger}
+        >
+          <p>
+            {t(
+              'Remove these stories from the catalog and delete their downloaded media? Reading progress and bookmarks will be kept.',
+            )}
+          </p>
+          <div className="button-row">
+            <button onClick={() => setRemoval(undefined)}>{t('Cancel')}</button>
+            <button
+              onClick={() => {
+                if (!removal) return;
+                setRemoval(undefined);
+                void removeDiscovered({ episodeIds: removal.episodeIds }).catch(
+                  () => notify('Could not remove discovered stories.'),
+                );
+              }}
+            >
+              <Trash2 size={15} />
+              {t('Remove stories')}
+            </button>
+          </div>
+        </Panel>
       </section>
 
       <section aria-labelledby="ba-config-heading">

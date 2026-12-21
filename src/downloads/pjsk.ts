@@ -8,14 +8,26 @@ import { decodeScenario } from '../../scripts/pjsk-scenario-core.mjs';
 import recipeData from './pjsk-mmj-01-01.json' with { type: 'json' };
 import { md5 } from '@noble/hashes/legacy.js';
 import { gunzipSync } from 'fflate';
+import {
+  scenarioRevision,
+  withModelRevision,
+  type DownloadFile as File,
+} from './pjsk-revisions';
 import { pjskDownloadById } from './pjsk-catalog';
-import type { PjskRecipe, PjskFile } from './pjsk-recipe';
+import {
+  PjskSourceChangedError,
+  type PjskRecipe,
+  type PjskFile,
+} from './pjsk-recipe';
 import { withMediaLock } from '../media-lock';
-import { isPjskPlaybackFile } from './pjsk-playback-files';
+import { playbackFiles, revisionPath } from './pjsk-playback-files';
+import { createMediaRefresh, mediaLimit } from './pjsk-media-refresh';
 import {
   hydratePjskVerifiedIndex,
   isCachedPjskFileValid,
   recordVerifiedPjskFile,
+  recordPjskRevision,
+  pjskRevision,
   flushPjskVerifiedIndex,
   pjskFileSignature,
 } from './pjsk-verified-index';
@@ -26,7 +38,6 @@ export const PJSK_MAX_CONCURRENT_FILES = 12;
 export const PJSK_PER_HOST_CONCURRENCY = 10;
 const PJSK_CACHE_CHECK_CONCURRENCY = 24;
 
-type File = PjskFile;
 export interface DownloadProgress {
   bytes: number;
   total: number;
@@ -179,11 +190,6 @@ export function compileChapter(
   };
 }
 
-const recipes = import.meta.glob('./pjsk-recipes/*.json.gz', {
-  eager: true,
-  query: '?url',
-  import: 'default',
-}) as Record<string, string>;
 export async function loadPjskRecipe(
   episode: Episode,
   signal: AbortSignal,
@@ -193,7 +199,12 @@ export async function loadPjskRecipe(
   const descriptor = pjskDownloadById.get(episode.id);
   if (!descriptor || episode.acquisition !== descriptor.episode.acquisition)
     throw new Error('No direct download recipe for this chapter.');
-  const url = recipes['./pjsk-recipes/' + descriptor.recipe];
+  // The dev server already serves the pinned bytes at their source paths.
+  const url = import.meta.env.DEV
+    ? `/src/downloads/pjsk-recipes/${descriptor.recipe}?v=${descriptor.sha256}`
+    : (await import('./pjsk-recipe-urls')).default[
+        './pjsk-recipes/' + descriptor.recipe
+      ];
   const instructions = await caches.open('onlystory.pjsk-recipes.v1');
   const response =
     (await instructions.match(url)) ?? (await fetch(url, { signal }));
@@ -342,7 +353,7 @@ interface InFlightFileJob {
   controller: AbortController;
   subscribers: Set<(delta: number) => void>;
   received: number;
-  promise: Promise<void>;
+  promise: Promise<File>;
 }
 
 const inFlightByCache = new WeakMap<Cache, Map<string, InFlightFileJob>>();
@@ -370,17 +381,25 @@ function pjskMimeType(file: PjskFile) {
             : 'application/octet-stream';
 }
 
+async function cachedFile(cache: Cache, file: File) {
+  if (await isCachedPjskFileValid(cache, file, verifyPjskFile)) return file;
+  const current = file.alternate ?? pjskRevision(cache, file);
+  if (current && (await isCachedPjskFileValid(cache, current, verifyPjskFile)))
+    return current;
+}
+
 async function fetchAndCachePjskFile(
   cache: Cache,
-  file: PjskFile,
+  file: File,
   signal: AbortSignal,
   onBytes: (delta: number) => void,
   maxGlobal: number,
   maxPerHost: number,
-): Promise<void> {
+  refresh: ReturnType<typeof createMediaRefresh>,
+): Promise<File> {
   signal.throwIfAborted();
   const inFlight = getInFlightMap(cache);
-  const key = `${file.url}:${pjskFileSignature(file)}`;
+  const key = `${file.url}:${pjskFileSignature(file)}:${file.alternate?.sha256 ?? ''}`;
   let job = inFlight.get(key);
   if (!job) {
     const controller = new AbortController();
@@ -388,7 +407,7 @@ async function fetchAndCachePjskFile(
       controller,
       subscribers: new Set(),
       received: 0,
-      promise: Promise.resolve(),
+      promise: Promise.resolve(file),
     };
     const host = new URL(file.sourceUrl!).host;
     current.promise = (async () => {
@@ -399,22 +418,21 @@ async function fetchAndCachePjskFile(
         maxPerHost,
       );
       try {
-        await withMediaLock(
+        return await withMediaLock(
           `onlystory:asset:${file.url}`,
           controller.signal,
           async () => {
             controller.signal.throwIfAborted();
             // Another window or concurrent chapter may have completed it.
-            if (await isCachedPjskFileValid(cache, file, verifyPjskFile)) {
-              const remaining = Math.max(0, file.bytes - current.received);
-              if (remaining > 0) {
-                current.received += remaining;
-                for (const listener of current.subscribers) listener(remaining);
-              }
-              return;
-            }
+            const cached = await cachedFile(cache, file);
+            if (cached) return cached;
+            const limit = Math.max(
+              mediaLimit(file),
+              file.alternate?.bytes ?? 0,
+            );
             const response = await fetch(file.sourceUrl!, {
               credentials: 'omit',
+              redirect: 'error',
               signal: AbortSignal.any([
                 controller.signal,
                 AbortSignal.timeout(60000),
@@ -432,8 +450,7 @@ async function fetchAndCachePjskFile(
                 controller.signal.throwIfAborted();
                 received += value.byteLength;
                 current.received = received;
-                if (received > file.bytes)
-                  throw new Error('The source file changed.');
+                if (received > limit) throw new PjskSourceChangedError(file);
                 chunks.push(value);
                 for (const listener of current.subscribers)
                   listener(value.byteLength);
@@ -448,13 +465,14 @@ async function fetchAndCachePjskFile(
               bytes.set(chunk, offset);
               offset += chunk.length;
             }
-            if (!(await verifyPjskFile(bytes, file)))
-              throw new Error(
-                'The source file changed or failed its checksum.',
-              );
+            const verified = (await verifyPjskFile(bytes, file))
+              ? file
+              : file.alternate && (await verifyPjskFile(bytes, file.alternate))
+                ? file.alternate
+                : await refresh(file, bytes, controller.signal);
             controller.signal.throwIfAborted();
             await cache.put(
-              file.url,
+              verified.url,
               new Response(bytes, {
                 headers: {
                   'Content-Type': pjskMimeType(file),
@@ -462,7 +480,10 @@ async function fetchAndCachePjskFile(
                 },
               }),
             );
-            recordVerifiedPjskFile(cache, file);
+            recordVerifiedPjskFile(cache, verified);
+            if (verified !== file && verified !== file.alternate)
+              recordPjskRevision(cache, file, verified);
+            return verified;
           },
         );
       } finally {
@@ -485,7 +506,7 @@ async function fetchAndCachePjskFile(
   if (current.received > 0) listener(current.received);
 
   try {
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<File>((resolve, reject) => {
       const abort = () =>
         reject(
           signal.reason ?? new DOMException('Download canceled', 'AbortError'),
@@ -496,11 +517,11 @@ async function fetchAndCachePjskFile(
         return;
       }
       void current.promise.then(
-        () => {
+        (verified) => {
           signal.removeEventListener('abort', abort);
-          const remaining = Math.max(0, file.bytes - accounted);
+          const remaining = Math.max(0, verified.bytes - accounted);
           if (remaining > 0) listener(remaining);
-          resolve();
+          resolve(verified);
         },
         (error) => {
           signal.removeEventListener('abort', abort);
@@ -535,13 +556,40 @@ export async function downloadPjskChapter(
   try {
     const recipe = await loadPjskRecipe(episode, signal);
     await hydratePjskVerifiedIndex(cache);
-    // The importer uses this moving index to discover models. Playback uses the
-    // pinned model references already in the recipe, not the discovery index.
-    // Retain recipe.media unchanged so prepared program hashes stay identical.
-    const mediaFiles = recipe.media.files.filter(isPjskPlaybackFile);
+    const refresh = createMediaRefresh();
+    const revisions = new Map<string, File>();
+    const alternate = await scenarioRevision(recipe);
+    const maxGlobal = Math.max(
+      1,
+      options.maxConcurrentFiles ?? PJSK_MAX_CONCURRENT_FILES,
+    );
+    const maxPerHost = Math.max(
+      1,
+      Math.min(maxGlobal, options.maxPerHost ?? PJSK_PER_HOST_CONCURRENCY),
+    );
+    const script = { ...recipe.scenario, alternate: alternate?.scenario };
+    // A few revised scripts add a character or audio. Resolve those scripts
+    // first so a retained original never depends on the newer assets.
+    let dependencies = recipe;
+    if (alternate && alternate.recipe !== recipe) {
+      if (!isPjskSourceFile(script))
+        throw new Error('Invalid chapter script source.');
+      const selected = await fetchAndCachePjskFile(
+        cache,
+        script,
+        signal,
+        () => {},
+        maxGlobal,
+        maxPerHost,
+        refresh,
+      );
+      if (selected.url === alternate.scenario.url)
+        dependencies = alternate.recipe;
+    }
+    const mediaFiles = playbackFiles(dependencies);
     const files: File[] = [
-      recipe.scenario,
-      ...mediaFiles.filter((file) => file.sourceUrl),
+      script,
+      ...mediaFiles.filter((file) => file.sourceUrl).map(withModelRevision),
       ...(recipe.extraFiles ?? []),
     ];
     for (const file of files) {
@@ -563,7 +611,7 @@ export async function downloadPjskChapter(
       }
     };
 
-    const cachedFlags = new Array<boolean>(files.length).fill(false);
+    const cached = new Array<File | undefined>(files.length);
     let checkCursor = 0;
     await Promise.all(
       Array.from(
@@ -572,19 +620,19 @@ export async function downloadPjskChapter(
           while (checkCursor < files.length) {
             const idx = checkCursor++;
             signal.throwIfAborted();
-            cachedFlags[idx] = await isCachedPjskFileValid(
-              cache,
-              files[idx],
-              verifyPjskFile,
-            );
+            cached[idx] = await cachedFile(cache, files[idx]);
           }
         },
       ),
     );
     const pending: File[] = [];
     for (let i = 0; i < files.length; i++) {
-      if (cachedFlags[i]) {
-        state.bytes += files[i].bytes;
+      const verified = cached[i];
+      if (verified) {
+        if (verified.url !== files[i].url)
+          revisions.set(files[i].url, verified);
+        state.total += verified.bytes - files[i].bytes;
+        state.bytes += verified.bytes;
         state.filesDone++;
       } else {
         pending.push(files[i]);
@@ -605,14 +653,6 @@ export async function downloadPjskChapter(
     void navigator.storage?.persist?.().catch(() => false);
     publish(true);
 
-    const maxGlobal = Math.max(
-      1,
-      options.maxConcurrentFiles ?? PJSK_MAX_CONCURRENT_FILES,
-    );
-    const maxPerHost = Math.max(
-      1,
-      Math.min(maxGlobal, options.maxPerHost ?? PJSK_PER_HOST_CONCURRENCY),
-    );
     const failure = new AbortController();
     const combined = AbortSignal.any([signal, failure.signal]);
     const queue = pending.map((file) => ({
@@ -632,7 +672,7 @@ export async function downloadPjskChapter(
         if (!file) break;
         combined.throwIfAborted();
         try {
-          await fetchAndCachePjskFile(
+          const verified = await fetchAndCachePjskFile(
             cache,
             file,
             combined,
@@ -642,16 +682,22 @@ export async function downloadPjskChapter(
             },
             maxGlobal,
             maxPerHost,
+            refresh,
           );
+          if (verified.url !== file.url) revisions.set(file.url, verified);
+          state.total += verified.bytes - file.bytes;
           state.filesDone++;
           publish(true);
         } catch (error) {
           if (combined.aborted) throw error;
           const reason =
             error instanceof Error ? error.message : 'Network request failed.';
-          const problem = new Error(
-            `PJSK download failed: ${reason} Retry to reuse saved files.`,
-          );
+          const problem =
+            error instanceof PjskSourceChangedError
+              ? error
+              : new Error(
+                  `PJSK download failed: ${reason} Retry to reuse saved files.`,
+                );
           failure.abort(problem);
           throw problem;
         }
@@ -665,13 +711,19 @@ export async function downloadPjskChapter(
     for (const result of results)
       if (result.status === 'rejected') throw result.reason;
 
-    const putGenerated = async (url: string, value: unknown) => {
-      signal.throwIfAborted();
-      const bytes = encode(value);
-      if ((await hash(bytes)) !== expectedHash(url))
+    // Verify the exact historical outputs first. Only then substitute validated
+    // media paths and publish the derived files under their own content hashes.
+    const verifyGenerated = async (url: string, value: unknown) => {
+      if ((await hash(encode(value))) !== expectedHash(url))
         throw new Error(
           'Prepared chapter differs from the reviewed recipe. The app needs an updated recipe.',
         );
+    };
+    const putJson = async (value: unknown, suffix = '.json', path?: string) => {
+      signal.throwIfAborted();
+      const bytes = encode(value);
+      const sha256 = await hash(bytes);
+      const url = path ?? '/private/pjsk/assets/' + sha256 + suffix;
       await cache.put(
         url,
         new Response(bytes, {
@@ -681,28 +733,79 @@ export async function downloadPjskChapter(
           },
         }),
       );
+      return { url, sha256, bytes: bytes.length };
     };
+    function remap<T>(value: T): T {
+      if (!revisions.size) return value;
+      return JSON.parse(
+        JSON.stringify(value, (_, item) =>
+          typeof item === 'string' ? (revisions.get(item)?.url ?? item) : item,
+        ),
+      );
+    }
+    const edition =
+      alternate && revisions.has(recipe.scenario.url) ? alternate : undefined;
+    const chapter = edition?.recipe ?? recipe;
     await Promise.all(
-      recipe.models.map(async (model) => {
+      chapter.models.map(async (model) => {
         const original = await (await cache.match(model.original))?.json();
-        await putGenerated(model.target, rewriteModel(original, model, recipe));
+        const settings = rewriteModel(original, model, chapter);
+        await verifyGenerated(model.target, settings);
+        const updated = await putJson(remap(settings), '.model3.json');
+        if (updated.url !== model.target) revisions.set(model.target, updated);
       }),
     );
-    const original = await (await cache.match(recipe.scenario.url))?.json();
-    const { program, text } = compileChapter(original, recipe);
+    const scenario = edition?.scenario ?? recipe.scenario;
+    const original = await (await cache.match(scenario.url))?.json();
+    // Check each reviewed scenario and its compiled program/text pair
+    // before changing any media references.
+    const { program, text } = compileChapter(original, {
+      ...chapter,
+      scenario,
+    });
     await Promise.all([
-      putGenerated(recipe.program.url, program),
-      putGenerated(recipe.text.url, text),
+      verifyGenerated(edition?.program ?? recipe.program.url, program),
+      verifyGenerated(edition?.text ?? recipe.text.url, text),
     ]);
+    if (revisions.size) {
+      // Some updated scenes insert layout commands before the first line.
+      // Preserve the original catalog entry point for links and saves.
+      if (edition && episode.entryNodeId)
+        program.steps[0].id = episode.entryNodeId;
+      program.media = remap(program.media);
+      program.media.files = mediaFiles.map(
+        (file) =>
+          (revisions.get(file.url) ??
+            file) as Program['media']['files'][number],
+      );
+    }
+    const prepared = await putJson(program);
+    const preparedText = await putJson(
+      revisions.size
+        ? compilePjskDownloadText(
+            program,
+            recipe.version >= 2 ? prepared.url : undefined,
+          )
+        : text,
+    );
+    const pointer = revisionPath(recipe.text.url);
+    if (revisions.size) {
+      await putJson(
+        { text: preparedText.url, program: prepared.url },
+        '.json',
+        pointer,
+      );
+    } else if (await cache.match(pointer)) await cache.delete(pointer);
     await flushPjskVerifiedIndex(cache);
     signal.throwIfAborted();
     return [
       ...new Set([
-        recipe.scenario.url,
-        ...mediaFiles.map((f) => f.url),
+        scenario.url,
+        ...mediaFiles.map((f) => revisions.get(f.url)?.url ?? f.url),
         ...(recipe.extraFiles ?? []).map((f) => f.url),
-        recipe.text.url,
-        recipe.program.url,
+        preparedText.url,
+        prepared.url,
+        ...(revisions.size ? [pointer] : []),
       ]),
     ];
   } finally {

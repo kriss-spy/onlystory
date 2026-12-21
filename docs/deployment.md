@@ -101,6 +101,11 @@ onlystory/
   dist/                     frontend, bundled demo and vendor runtime
   scripts/library-server.mjs
   scripts/local-environment.mjs
+  scripts/pjsk-deferred.mjs
+  scripts/ba-library-server.mjs
+  scripts/ba-jp-schema-1.73.json
+  scripts/ba-gl-schema-1.93.json
+  desktop/source-downloader.cjs
   public/private/           entire imported library, including shared/index.json
 ```
 
@@ -114,11 +119,13 @@ node scripts/library-server.mjs
 
 The frontend deliberately excludes `public/private`. A static `dist` deployment includes the catalog and standalone BA/PJSK acquisition recipes. Existing GFL imports need a library host; a fresh static installation keeps those chapters pending before requesting private files. Keep `shared/index.json` for existing library deployments: older URLs depend on its alias map.
 
+The library server also supports **Downloads → Storage → Sync Blue Archive**. Forward the same origin including `/api/ba/` and allow the `X-Onlystory-Sync` request header. The server downloads the database from approved publisher hosts and caches verified files under `.cache/ba-sync` in its working directory. Keep that path writable and outside the published web root. The browser stores discovered stories in IndexedDB.
+
 ## Standalone static web app
 
 All 1,623 available PJSK CN chapters have pinned original-script and JP-media recipes. All 1,659 BA JP chapters have original-file import recipes, with official English included only for completely aligned released chapters. Serve `dist` on static HTTPS hosting with SPA navigation fallback. No Onlystory backend, asset proxy, private library, Node runtime or game installation is needed by readers. Hosting must return 404 for missing `/private/` files rather than the app HTML. The app and its playback/conversion runtimes still come from the static host.
 
-Use the catalog toolbar's download button to select collections or chapters, then press the same button again to start. PJSK fetches originals from its recorded community mirror and metadata sources. Browser BA opens an original-file/folder chooser because the official hosts do not permit browser Fetch; the native desktop apps fetch these pinned originals directly. Recipes verify inputs, rewrite media references and compile chapters locally. A chapter becomes installed only after every dependency and runtime is ready. Verified files survive cancellation and can be reused after restart. Selection shows incremental and reused bytes before transfer.
+Choose **Download** on a collection or chapter. For a batch, click **Select**, tick the items and choose **Download**. Check progress in **Downloads → Queue**. PJSK fetches originals from its recorded community mirror and metadata sources. Browser BA opens an original-file/folder chooser because the official hosts do not permit browser Fetch; the native desktop apps fetch these pinned originals directly. Recipes verify inputs, rewrite media references and compile chapters locally. A chapter becomes installed only after every dependency and runtime is ready. Verified files survive cancellation and can be reused after restart. Selection shows incremental and reused bytes before transfer.
 
 The existing media cache holds browser source files and generated output. The local device index tracks installation and progress. Ask the browser for persistent storage and keep progress backups: users can clear browser data, and persistence remains browser-controlled. Downloads continue while navigating inside the app; closing it interrupts an unfinished job. Removal offers 30-second Undo before unreachable media is reclaimed. Original source and native conversion caches are retained separately for reuse.
 

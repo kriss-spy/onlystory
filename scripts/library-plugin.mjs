@@ -1,3 +1,4 @@
+import compression from 'compression';
 import { cpSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { libraryMiddleware } from './library-server.mjs';
@@ -66,6 +67,16 @@ export function libraryPlugin() {
       });
       server.middlewares.use(
         libraryMiddleware(libraryRoot, undefined, [pjskLibraryRoot]),
+      );
+      // Compress Vite modules over forwarded ports. Keep media and the raw
+      // recipe bytes above out of HTTP content negotiation.
+      server.middlewares.use(
+        compression({
+          filter: (req, res) =>
+            /^(?:text|application)\/(?:javascript|css|json)\b/i.test(
+              String(res.getHeader('Content-Type')),
+            ),
+        }),
       );
     },
     configurePreviewServer(server) {

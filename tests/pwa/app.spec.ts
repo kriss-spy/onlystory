@@ -82,7 +82,7 @@ test('manifest and icons are installable, and settings expose offline readiness'
   const data = JSON.parse(manifest.data!);
   expect(data).toMatchObject({
     display: 'standalone',
-    start_url: '/library',
+    start_url: '/',
     scope: '/',
   });
   for (const icon of data.icons) {

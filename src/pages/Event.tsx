@@ -1,3 +1,8 @@
+import { StoryActions, useStoryMenu } from '../components/StoryActions';
+import {
+  DownloadSelectionButton,
+  DownloadCheckbox,
+} from '../components/DownloadSelection';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import {
   Link,
@@ -20,7 +25,7 @@ import { EventCover } from '../components/EventCover';
 import { CatalogLayout } from '../components/CatalogLayout';
 import { TextLanguages } from '../components/TextLanguages';
 import { isInstalled, useStore } from '../store';
-import { gamePreferences } from '../model';
+import { gamePreferences, isRead } from '../model';
 import { GettingStarted } from '../components/GettingStarted';
 import { useI18n } from '../i18n';
 import { collectionTitle } from '../localized-titles';
@@ -34,6 +39,7 @@ export function EventPage() {
   const { data, userCatalog } = useStore();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
+  const contextMenu = useStoryMenu();
   const scroll = useRef<HTMLDivElement>(null);
   const { examples, previews, stress } = catalogMode(params);
   const events = useMemo(
@@ -70,83 +76,91 @@ export function EventPage() {
         </EmptyState>
       </main>
     );
+  const target = {
+    episodes: event.stories,
+    scope: 'event' as const,
+    title: collectionTitle(
+      event,
+      gamePreferences(data.preferences, game.id).catalogLocale,
+    ),
+  };
   return (
     <CatalogWorkspace
       className="event-page"
       style={{ '--game-accent': game.accent } as React.CSSProperties}
-      title={collectionTitle(
-        event,
-        gamePreferences(data.preferences, game.id).catalogLocale,
-      )}
+      title={target.title}
       back={from}
       sidebar={
         <>
-          {cover ? (
-            cover.logo ? (
-              <EventCover
-                className={`event-heading-cover${event.game === 'pjsk' ? ' pjsk-event-cover' : ''}`}
-                cover={cover}
-              />
-            ) : (
-              <figure className="event-artwork">
-                <img
+          <div className="event-profile" onContextMenu={contextMenu(target)}>
+            {cover ? (
+              cover.logo ? (
+                <EventCover
                   className={`event-heading-cover${event.game === 'pjsk' ? ' pjsk-event-cover' : ''}`}
-                  src={cover.url}
-                  alt=""
-                  width={cover.width}
-                  height={cover.height}
-                  style={artworkStyle(cover)}
+                  cover={cover}
                 />
-                {cover.credit && cover.page ? (
-                  <figcaption>
-                    <a href={cover.page} target="_blank" rel="noreferrer">
-                      {cover.kind === 'unofficial-art'
-                        ? t('Unofficial artwork')
-                        : t('Official artwork')}{' '}
-                      · {cover.credit}
-                    </a>
-                  </figcaption>
-                ) : null}
-              </figure>
-            )
-          ) : null}
+              ) : (
+                <figure className="event-artwork">
+                  <img
+                    className={`event-heading-cover${event.game === 'pjsk' ? ' pjsk-event-cover' : ''}`}
+                    src={cover.url}
+                    alt=""
+                    width={cover.width}
+                    height={cover.height}
+                    style={artworkStyle(cover)}
+                  />
+                  {cover.credit && cover.page ? (
+                    <figcaption>
+                      <a href={cover.page} target="_blank" rel="noreferrer">
+                        {cover.kind === 'unofficial-art'
+                          ? t('Unofficial artwork')
+                          : t('Official artwork')}{' '}
+                        · {cover.credit}
+                      </a>
+                    </figcaption>
+                  ) : null}
+                </figure>
+              )
+            ) : null}
 
-          <PageTitle
-            eyebrow={`${game.shortName} · ${t(event.category)}`}
-            title={collectionTitle(
-              event,
-              gamePreferences(data.preferences, game.id).catalogLocale,
-            )}
-          >
-            <p className="event-summary">
-              {event.game === 'pjsk' ? (
-                <PjskGroupMark group={event.stories[0]?.group} />
-              ) : null}
-              {event.stories.length === 1
-                ? t('1 story')
-                : t('{count} stories', { count: event.stories.length })}
-              {event.branches.length
-                ? t(' · {value0} main · {value1} side', {
-                    value0: event.main.length,
-                    value1: event.stories.length - event.main.length,
-                  })
-                : ''}
-            </p>
-            <p className="event-download-status">
-              {t('{downloaded} of {total} downloaded · {read} read', {
-                downloaded: event.stories.filter((story) =>
-                  isInstalled(data, story),
-                ).length,
-                total: event.stories.length,
-                read: event.stories.filter(
-                  (story) => data.saves[story.id]?.completed,
-                ).length,
-              })}
-            </p>
-            <TextLanguages stories={event.stories} />
-            {event.notice ? <p role="note">{event.notice}</p> : null}
-            <SchoolMarks event={event} />
-          </PageTitle>
+            <PageTitle
+              eyebrow={`${game.shortName} · ${t(event.category)}`}
+              title={target.title}
+            >
+              <p className="event-summary">
+                {event.game === 'pjsk' ? (
+                  <PjskGroupMark group={event.stories[0]?.group} />
+                ) : null}
+                {event.stories.length === 1
+                  ? t('1 story')
+                  : t('{count} stories', { count: event.stories.length })}
+                {event.branches.length
+                  ? t(' · {value0} main · {value1} side', {
+                      value0: event.main.length,
+                      value1: event.stories.length - event.main.length,
+                    })
+                  : ''}
+              </p>
+              <p className="event-download-status">
+                {t('{downloaded} of {total} downloaded · {read} read', {
+                  downloaded: event.stories.filter((story) =>
+                    isInstalled(data, story),
+                  ).length,
+                  total: event.stories.length,
+                  read: event.stories.filter((story) => isRead(data, story))
+                    .length,
+                })}
+              </p>
+              <TextLanguages stories={event.stories} />
+              {event.notice ? <p role="note">{event.notice}</p> : null}
+              <SchoolMarks event={event} />
+            </PageTitle>
+            <StoryActions {...target} />
+            <DownloadCheckbox
+              episodes={event.stories}
+              label={t('Select {value0}', { value0: target.title })}
+            />
+          </div>
           <GettingStarted game={game.id} />
         </>
       }
@@ -156,6 +170,7 @@ export function EventPage() {
         <span className="muted">
           {rows.main.length + rows.independent.length}
         </span>
+        <DownloadSelectionButton />
       </header>
       <div className="catalog-toolbar">
         <label className="search-field">

@@ -128,7 +128,7 @@ test('settings tabs follow the current game and persist appearance independently
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
   await expect(page.getByRole('dialog')).toHaveCSS(
     'background-color',
-    'rgb(29, 39, 43)',
+    'rgb(28, 32, 40)',
   );
   await expect(
     page.getByRole('slider', { name: 'Dialogue opacity', exact: true }),
@@ -144,7 +144,7 @@ test('settings tabs follow the current game and persist appearance independently
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'ba');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.goto('/games/gfl2');
-  await expect(page.locator('html')).toHaveAttribute('data-palette', 'default');
+  await expect(page.locator('html')).toHaveAttribute('data-palette', 'gfl2');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'system');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Language', exact: true }).click();
@@ -276,11 +276,8 @@ test('reader defaults to compact settings and seeking stops at choices', async (
 test('download progress advances through files and supports cancel and retry', async ({
   page,
 }) => {
-  await page.route('**/demo/**', async (route) => {
-    const response = await route.fetch();
-    await new Promise((resolve) => setTimeout(resolve, 180));
-    await route.fulfill({ response });
-  });
+  // Hold one file until cancellation. The other files can arrive concurrently.
+  await page.route('**/demo/voice.wav', () => {}, { times: 1 });
   await page.goto('/manage?examples=1');
   await page.getByLabel('Search downloads').fill('A signal after midnight');
   const row = page.locator('.download-item').first();

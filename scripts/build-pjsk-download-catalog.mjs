@@ -1,3 +1,4 @@
+import { refreshedDownload } from './pjsk-refreshed-download.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -47,6 +48,12 @@ function modelRecipe(costume, target) {
 }
 const output = 'src/downloads/pjsk-recipes';
 fs.mkdirSync(output, { recursive: true });
+const catalogPath = 'src/downloads/pjsk-catalog.json';
+const refreshed = new Map(
+  (fs.existsSync(catalogPath) ? read(catalogPath) : [])
+    .filter((item) => item.previous)
+    .map((item) => [item.episode.id, item]),
+);
 const catalog = [],
   report = {
     chapters: 0,
@@ -89,13 +96,11 @@ for (const name of fs
     },
     importReport.corrections,
   );
-  const compiled = compilePjskEpisode(
-    {
-      ...playback,
-      report: { sourceIdentity: { sourceSha256: program.sourceHash } },
-    },
-    program.media,
-  );
+  const input = {
+    ...playback,
+    report: { sourceIdentity: { sourceSha256: program.sourceHash } },
+  };
+  const compiled = compilePjskEpisode(input, program.media);
   const programUrl = `/private/pjsk/assets/${sha256(JSON.stringify(compiled))}.json`;
   if (programUrl !== episode.renderer.payload.url) {
     const dialogue = (p) =>
@@ -110,6 +115,23 @@ for (const name of fs
     )
       throw Error(`Passages differ for ${episode.id}`);
     report.refreshedPrograms.push(episode.id);
+  }
+  report.chapters++;
+  report[episode.category === 'Main story' ? 'main' : 'events']++;
+  if (program.steps.some((s) => s.kind === 'choice'))
+    report.choices.push(episode.id);
+  if (program.steps.some((s) => s.kind === 'video'))
+    report.videos.push(episode.id);
+  const existing = refreshed.get(episode.id);
+  if (existing) {
+    const { recipe } = refreshedDownload(existing, input, compiled);
+    catalog.push(existing);
+    report.recipeBytes += existing.bytes;
+    report.models += recipe.models.length;
+    report.deferredVoices += recipe.media.files.filter(
+      (f) => f.deferred,
+    ).length;
+    continue;
   }
   const text = compilePjskDownloadText(compiled, programUrl);
   const textUrl = `/private/pjsk/assets/${sha256(JSON.stringify(text))}.json`;
@@ -188,22 +210,13 @@ for (const name of fs
     bytes: compressed.length,
     downloadBytes: files.reduce((n, f) => n + f.bytes, 0),
   });
-  report.chapters++;
-  report[episode.category === 'Main story' ? 'main' : 'events']++;
   report.models += models.length;
   report.deferredVoices += program.media.files.filter((f) => f.deferred).length;
   report.recipeBytes += compressed.length;
-  if (program.steps.some((s) => s.kind === 'choice'))
-    report.choices.push(episode.id);
-  if (program.steps.some((s) => s.kind === 'video'))
-    report.videos.push(episode.id);
   if (catalog.length % 100 === 0)
     console.log(`Prepared ${catalog.length} chapter recipes`);
 }
-fs.writeFileSync(
-  'src/downloads/pjsk-catalog.json',
-  JSON.stringify(catalog) + '\n',
-);
+fs.writeFileSync(catalogPath, JSON.stringify(catalog) + '\n');
 fs.writeFileSync(
   'docs/pjsk-download-catalog.json',
   JSON.stringify(report, null, 2) + '\n',

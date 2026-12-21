@@ -14,7 +14,7 @@ export function CatalogWorkspace({
   className: string;
   style?: CSSProperties;
   title: string;
-  back: string;
+  back?: string;
   sidebar: ReactNode;
   children: ReactNode;
 }) {
@@ -31,10 +31,12 @@ export function CatalogWorkspace({
   return (
     <main className={`page catalog-workspace ${className}`} style={style}>
       <aside className="catalog-sidebar">
-        <Link className="back-link" to={back}>
-          <ArrowLeft size={16} aria-hidden="true" />
-          {t('Back')}
-        </Link>
+        {back && (
+          <Link className="back-link" to={back}>
+            <ArrowLeft size={16} aria-hidden="true" />
+            {t('Back')}
+          </Link>
+        )}
         <details
           className="catalog-sidebar-disclosure"
           open={expanded}

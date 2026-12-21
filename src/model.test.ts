@@ -4,6 +4,7 @@ import {
   advance,
   canFastForward,
   emptyData,
+  isRead,
   mergeData,
   nodeOf,
   parseData,
@@ -12,6 +13,8 @@ import {
   resumeSave,
   rewind,
   readingPath,
+  saveProgress,
+  setReadStatus,
   startSave,
   type Episode,
   type StoryNode,
@@ -379,6 +382,57 @@ describe('branch-aware reading', () => {
     expect(() =>
       resumeSave(episode, { ...save, frames: [save.frames.at(-1)!] }),
     ).toThrow('no longer matches');
+  });
+});
+
+describe('catalog read status', () => {
+  it('marks a batch without creating or moving saved passages', () => {
+    const initial = emptyData();
+    initial.saves[episode.id] = decision();
+    const marked = setReadStatus(initial, [episode, episodes[1]], true, 10);
+    expect(marked.saves).toBe(initial.saves);
+    expect(isRead(initial, episode)).toBe(false);
+    const restored = parseData(JSON.parse(JSON.stringify(marked)));
+    expect(isRead(restored, episode)).toBe(true);
+    expect(isRead(restored, episodes[1])).toBe(true);
+    expect(restored.saves).toEqual(initial.saves);
+    const newer = setReadStatus(restored, [episode], false, 20);
+    expect(isRead(mergeData(newer, restored), episode)).toBe(false);
+    expect(isRead(mergeData(restored, newer), episode)).toBe(false);
+    expect(isRead(newer, episodes[1])).toBe(true);
+  });
+
+  it('migrates finished saves, respects unread on reopen and marks a new finish read', () => {
+    const completed = restorePassage(
+      episode,
+      'morning',
+      '{"decision":"listen"}',
+    );
+    const finishedAt = Date.parse(completed.updatedAt);
+    const legacy = parseData({
+      version: 1,
+      saves: { [episode.id]: completed },
+      readStatus: { [episode.id]: { read: 'false', updatedAt: 1 } },
+    });
+    expect(isRead(legacy, episode)).toBe(true);
+    const unread = setReadStatus(legacy, [episode], false, finishedAt + 10);
+    const reopened = saveProgress(
+      parseData(unread),
+      completed,
+      finishedAt + 20,
+    );
+    expect(isRead(reopened, episode)).toBe(false);
+    expect(isRead(mergeData(reopened, legacy), episode)).toBe(false);
+    const reading = saveProgress(reopened, decision(), finishedAt + 30);
+    expect(isRead(reading, episode)).toBe(false);
+    const finished = saveProgress(reading, completed, finishedAt + 40);
+    expect(isRead(finished, episode)).toBe(true);
+    const rereading = saveProgress(
+      finished,
+      startSave(episode),
+      finishedAt + 50,
+    );
+    expect(isRead(rereading, episode)).toBe(true);
   });
 });
 

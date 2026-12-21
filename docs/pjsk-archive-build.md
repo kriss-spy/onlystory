@@ -78,3 +78,50 @@ stopped before the first main installation because the retained media-installer
 cache lacks the `mmj_01_00` voice-directory listing. No new full main-media
 installation is claimed by this verification. The separate main restoration
 checks authenticate scenarios and reproduce the currently pinned recipe outputs.
+
+## Nightcord media refresh
+
+The direct downloads for `pjsk-cn-school_refusal-main` use updated media
+checksums and sizes. The mirror changed files at existing URLs. The refresh
+preserved the scenarios and all 1,625 passages across 21 chapters. The new
+recipes omit the model, character and song discovery indexes, which the
+importer already resolved. No original media is included.
+
+Each refreshed catalog entry retains the previous text and program URLs so
+existing offline installations can still open. When rebuilding from the
+historical archive, keep the checked-in download catalog and recipes in place.
+The catalog builder and prepared-file restoration verify the historical pair,
+then recompile with the reviewed media and verify the new pair. A changed source
+or output requires review before the refreshed recipes can be replaced.
+
+## Direct download revisions across the catalog
+
+The browser first checks the original recipe. If the mirror serves different
+audio, video, backgrounds or textures at those same URLs, the downloader
+compares the file type, length and MD5 against the exact key in the mirror's
+current object listing. This confirms consistency with the current mirror.
+It does not prove that a new recording is identical to an older release.
+The downloader stores verified replacements under their own SHA-256 paths.
+It checks the compiled chapter and model settings before rewriting references,
+then records the local program and text together in the installation inventory.
+
+Scenario scripts and Live2D model files require explicit SHA-256 pins for
+each supported revision. The December 2026 update includes alternate scripts
+for 1,362 of the 1,498 event chapters and new pins for 60 Live2D files.
+Some scenes gained a supporting character, voice clips and sound effects.
+The supplemental files describe those dependencies without bundling the
+game assets. Previously installed versions remain readable offline.
+
+To refresh the event pins, stage the unmodified responses from each recipe's
+scenario URL as `<episode-id>.asset` in a local directory. Run
+`node scripts/build-pjsk-scenario-revisions.mjs <directory>` and review the
+reported chapters whose compiled reader text differs. The generator checks
+scenario identity, dependency coverage, strict compilation, passage counts
+and the catalog entry point. The text hash includes asset references, so a
+difference can also indicate added media or changed command positions.
+Keep the old recipe and its original program and text hashes.
+
+To check the full catalog, stage the main-story responses alongside the event
+scripts. Set `PJSK_SCENARIO_DIR` to that directory and run `npm run check`.
+This exercises the browser compiler on every staged script. Live browser
+downloads and offline playback have separate Playwright coverage.

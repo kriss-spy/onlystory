@@ -388,7 +388,9 @@ test('large catalogs keep a bounded DOM, search deep results and restore scroll'
   page,
 }) => {
   await page.goto('/games/gfl2?stress=10000&sort=story');
-  await expect(page.getByText('10,000 events')).toBeVisible();
+  await expect(
+    page.locator('.catalog-content-heading').getByText('10,000'),
+  ).toBeVisible();
   expect(await page.locator('.event-row').count()).toBeLessThan(25);
   const rowHeight = await page
     .locator('.event-row')

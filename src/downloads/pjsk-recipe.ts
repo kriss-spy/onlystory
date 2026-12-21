@@ -1,5 +1,14 @@
 import type { Program } from '../playback/pjsk/types';
 
+export class PjskSourceChangedError extends Error {
+  constructor(file: PjskFile) {
+    const name = file.sourceUrl?.split('/').at(-1) ?? 'media file';
+    super(
+      `PJSK download failed: ${name} no longer matches its expected size or checksum. Check for an updated chapter recipe.`,
+    );
+  }
+}
+
 export interface PjskFile {
   url: string;
   sourceUrl?: string | null;

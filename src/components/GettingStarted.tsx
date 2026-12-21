@@ -33,13 +33,13 @@ export function GettingStarted({ game }: { game: GameId }) {
               <li>
                 {t(
                   window.onlystoryDesktop
-                    ? 'Choose Download and import. The desktop app fetches the pinned original files directly, checks them and prepares the story on your device.'
+                    ? 'Choose Download & Read. The desktop app verifies the files and opens the story when it is ready.'
                     : 'Open the story download page. Download every listed original file, then choose those files or their folder to import. Your browser cannot fetch all game sources directly. Keep the app open while it imports.',
                 )}
               </li>
               <li>
                 {t(
-                  'Use the download button to select several stories or a whole collection. You can add more stories while downloads run. Open Download history with the clock button to review progress and past downloads.',
+                  'Choose Select to download several stories together. Open Downloads to check progress, retry a transfer or manage installed stories.',
                 )}
               </li>
               <li>
@@ -70,7 +70,7 @@ export function GettingStarted({ game }: { game: GameId }) {
             <h2>{t('Download or prepare a local library')}</h2>
             <p>
               {t(
-                'The download button selects stories with a supported downloader. Downloader pending and Unsupported identify stories whose original sources still need preparation. Catalog entries and saved progress alone do not include story files.',
+                'Choose Download on an event or story, or use Select for a batch. Open Downloads to check progress. Stories marked Downloader pending need a prepared local library.',
               )}
             </p>
           </>

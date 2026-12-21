@@ -1,0 +1,256 @@
+{
+  "sub_yukihira": {
+    "model": {
+      "id": 410,
+      "url": "/private/pjsk/assets/beb9f010489dcd5bbd68d5ba2a5044e4e252f10431d8c2a780fbf1d9d33c24e1.model3.json",
+      "motions": [
+        "s-common-angry01",
+        "s-common-blushed01",
+        "s-common-lookdown01",
+        "s-common-nod01",
+        "s-common-pose01",
+        "s-common-sad01",
+        "s-common-shakehead01",
+        "s-common-tilthead01",
+        "s-common-tilthead02"
+      ],
+      "expressions": [
+        "face_closeeye_01",
+        "face_normal_01",
+        "face_sad_02",
+        "face_sad_03",
+        "face_serious_01",
+        "face_smallmouth_01"
+      ]
+    },
+    "settings": {
+      "target": "/private/pjsk/assets/beb9f010489dcd5bbd68d5ba2a5044e4e252f10431d8c2a780fbf1d9d33c24e1.model3.json",
+      "original": "/private/pjsk/assets/dac2a4cfb0c80307c258b90f17c9e7c9143789be184283efb4cdaa42d91dbc0f.json",
+      "references": {
+        "Moc": "/private/pjsk/assets/3fca6a74448ead6a42e0a66f03afd933ce1221b78973b5a93cf95ffdbbbabe6d.moc3",
+        "Textures": [
+          "/private/pjsk/assets/882a3da12b5705fc6188111ffac613d9257747430fca033eae97117cd569e3ca.png"
+        ],
+        "Physics": "/private/pjsk/assets/f299c32464dc3a9ed7410d683c708fae768e05cfaf37d6e5ee7248801db5be32.json",
+        "Motions": {
+          "Motion": [
+            {
+              "Name": "s-common-angry01",
+              "File": "/private/pjsk/assets/f7c07fbc1968c9be036ef476b0a97646df8cb9809bdd0e9668cb264576715da0.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-blushed01",
+              "File": "/private/pjsk/assets/2cbb247db48b3a21b19adbbfa6ba86a831997e7326503372cfa9a7a0220752d9.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-lookdown01",
+              "File": "/private/pjsk/assets/a38a28f8878fc49c983cee26aec167b05d78cc2f02d003feaeb513bb43821088.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-nod01",
+              "File": "/private/pjsk/assets/f4a029274a4b4758fc55ca64e67b666f7dcfdf9d04259150c1d68c4594b604e7.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-pose01",
+              "File": "/private/pjsk/assets/9ea7f453db6062d8d86fd865a3d8d219c7d60cf84a0a4acc600065939a41af06.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-sad01",
+              "File": "/private/pjsk/assets/4352fc901747cf56601c2d2d5b5ff820604e5a9c1a87a94a48deeeb60ead9639.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-shakehead01",
+              "File": "/private/pjsk/assets/6ecb9c9579582c924d9ef3c4c68c2ee9840c1f6101e6d730083c6c5553c40cf5.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-tilthead01",
+              "File": "/private/pjsk/assets/d331769b7c304131afb3813434ab61f742403f65bd4723b9aae32100d84e43aa.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "s-common-tilthead02",
+              "File": "/private/pjsk/assets/ad6e8f289ad23e5871ec857cf21eb9ba7e5501cb5a93cf81db5dcc3bb13aa623.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            }
+          ],
+          "Facial": [
+            {
+              "Name": "face_closeeye_01",
+              "File": "/private/pjsk/assets/a16ae34bf759efaff8421f0e08a33899de026162ad548b74626b031618e82d33.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "face_normal_01",
+              "File": "/private/pjsk/assets/94ef4dfa0e52e2a7fab7c72379c48e010b185e5ed3580c377c2d0923f3afe3d8.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "face_sad_02",
+              "File": "/private/pjsk/assets/ce977fbf62951327d7351d7ddcc995de987c2730251f4c72d32210957958dbd0.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "face_sad_03",
+              "File": "/private/pjsk/assets/e56b671c74721eb0ed3b8043cf4a81b56d36e6d44c44015c427d3285f922c17a.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "face_serious_01",
+              "File": "/private/pjsk/assets/02603991978365fc61e73515347aec916e7aeb77c8b4ab3dd4289dc93bcfee52.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            },
+            {
+              "Name": "face_smallmouth_01",
+              "File": "/private/pjsk/assets/8974eb26106862dfb7552d7b7f0e982db5113a336612ec306d0c271eba24caae.json",
+              "FadeInTime": 0.1,
+              "FadeOutTime": 0.1
+            }
+          ]
+        }
+      }
+    },
+    "files": [
+      {
+        "url": "/private/pjsk/assets/dac2a4cfb0c80307c258b90f17c9e7c9143789be184283efb4cdaa42d91dbc0f.json",
+        "sha256": "dac2a4cfb0c80307c258b90f17c9e7c9143789be184283efb4cdaa42d91dbc0f",
+        "bytes": 342,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/model/v1/sub/sub_yukihira/sub_yukihira_t03.model3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/3fca6a74448ead6a42e0a66f03afd933ce1221b78973b5a93cf95ffdbbbabe6d.moc3",
+        "sha256": "3fca6a74448ead6a42e0a66f03afd933ce1221b78973b5a93cf95ffdbbbabe6d",
+        "bytes": 480256,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/model/v1/sub/sub_yukihira/sub_yukihira_t03.moc3"
+      },
+      {
+        "url": "/private/pjsk/assets/f299c32464dc3a9ed7410d683c708fae768e05cfaf37d6e5ee7248801db5be32.json",
+        "sha256": "f299c32464dc3a9ed7410d683c708fae768e05cfaf37d6e5ee7248801db5be32",
+        "bytes": 5928,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/model/v1/sub/sub_yukihira/sub_yukihira_t03.physics3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/882a3da12b5705fc6188111ffac613d9257747430fca033eae97117cd569e3ca.png",
+        "sha256": "882a3da12b5705fc6188111ffac613d9257747430fca033eae97117cd569e3ca",
+        "bytes": 1200165,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/model/v1/sub/sub_yukihira/sub_yukihira_t03.2048/texture_00.png"
+      },
+      {
+        "url": "/private/pjsk/assets/f7c07fbc1968c9be036ef476b0a97646df8cb9809bdd0e9668cb264576715da0.json",
+        "sha256": "f7c07fbc1968c9be036ef476b0a97646df8cb9809bdd0e9668cb264576715da0",
+        "bytes": 4645,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-angry01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/2cbb247db48b3a21b19adbbfa6ba86a831997e7326503372cfa9a7a0220752d9.json",
+        "sha256": "2cbb247db48b3a21b19adbbfa6ba86a831997e7326503372cfa9a7a0220752d9",
+        "bytes": 4469,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-blushed01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/a38a28f8878fc49c983cee26aec167b05d78cc2f02d003feaeb513bb43821088.json",
+        "sha256": "a38a28f8878fc49c983cee26aec167b05d78cc2f02d003feaeb513bb43821088",
+        "bytes": 4707,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-lookdown01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/f4a029274a4b4758fc55ca64e67b666f7dcfdf9d04259150c1d68c4594b604e7.json",
+        "sha256": "f4a029274a4b4758fc55ca64e67b666f7dcfdf9d04259150c1d68c4594b604e7",
+        "bytes": 4646,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-nod01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/9ea7f453db6062d8d86fd865a3d8d219c7d60cf84a0a4acc600065939a41af06.json",
+        "sha256": "9ea7f453db6062d8d86fd865a3d8d219c7d60cf84a0a4acc600065939a41af06",
+        "bytes": 3199,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-pose01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/4352fc901747cf56601c2d2d5b5ff820604e5a9c1a87a94a48deeeb60ead9639.json",
+        "sha256": "4352fc901747cf56601c2d2d5b5ff820604e5a9c1a87a94a48deeeb60ead9639",
+        "bytes": 4113,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-sad01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/6ecb9c9579582c924d9ef3c4c68c2ee9840c1f6101e6d730083c6c5553c40cf5.json",
+        "sha256": "6ecb9c9579582c924d9ef3c4c68c2ee9840c1f6101e6d730083c6c5553c40cf5",
+        "bytes": 4681,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-shakehead01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/d331769b7c304131afb3813434ab61f742403f65bd4723b9aae32100d84e43aa.json",
+        "sha256": "d331769b7c304131afb3813434ab61f742403f65bd4723b9aae32100d84e43aa",
+        "bytes": 4804,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-tilthead01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/ad6e8f289ad23e5871ec857cf21eb9ba7e5501cb5a93cf81db5dcc3bb13aa623.json",
+        "sha256": "ad6e8f289ad23e5871ec857cf21eb9ba7e5501cb5a93cf81db5dcc3bb13aa623",
+        "bytes": 4721,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/motion/s-common-tilthead02.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/a16ae34bf759efaff8421f0e08a33899de026162ad548b74626b031618e82d33.json",
+        "sha256": "a16ae34bf759efaff8421f0e08a33899de026162ad548b74626b031618e82d33",
+        "bytes": 5521,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/facial/face_closeeye_01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/94ef4dfa0e52e2a7fab7c72379c48e010b185e5ed3580c377c2d0923f3afe3d8.json",
+        "sha256": "94ef4dfa0e52e2a7fab7c72379c48e010b185e5ed3580c377c2d0923f3afe3d8",
+        "bytes": 5521,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/facial/face_normal_01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/ce977fbf62951327d7351d7ddcc995de987c2730251f4c72d32210957958dbd0.json",
+        "sha256": "ce977fbf62951327d7351d7ddcc995de987c2730251f4c72d32210957958dbd0",
+        "bytes": 5587,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/facial/face_sad_02.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/e56b671c74721eb0ed3b8043cf4a81b56d36e6d44c44015c427d3285f922c17a.json",
+        "sha256": "e56b671c74721eb0ed3b8043cf4a81b56d36e6d44c44015c427d3285f922c17a",
+        "bytes": 5915,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/facial/face_sad_03.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/02603991978365fc61e73515347aec916e7aeb77c8b4ab3dd4289dc93bcfee52.json",
+        "sha256": "02603991978365fc61e73515347aec916e7aeb77c8b4ab3dd4289dc93bcfee52",
+        "bytes": 5575,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/facial/face_serious_01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/8974eb26106862dfb7552d7b7f0e982db5113a336612ec306d0c271eba24caae.json",
+        "sha256": "8974eb26106862dfb7552d7b7f0e982db5113a336612ec306d0c271eba24caae",
+        "bytes": 5521,
+        "sourceUrl": "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/sub/sub_yukihira_motion_base/facial/face_smallmouth_01.motion3.json"
+      },
+      {
+        "url": "/private/pjsk/assets/beb9f010489dcd5bbd68d5ba2a5044e4e252f10431d8c2a780fbf1d9d33c24e1.model3.json",
+        "sha256": "beb9f010489dcd5bbd68d5ba2a5044e4e252f10431d8c2a780fbf1d9d33c24e1",
+        "bytes": 2927,
+        "sourceUrl": null
+      }
+    ]
+  }
+}

@@ -42,6 +42,16 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    {
+      name: 'onlystory-catalog-maps',
+      apply: 'serve',
+      enforce: 'pre',
+      transform(code, id) {
+        // Prevent Vite from inlining multi-megabyte fallback source maps for
+        // generated data. Keep normal debugging for application modules.
+        if (id.endsWith('.json')) return { code, map: { mappings: '' } };
+      },
+    },
     libraryPlugin(),
     pwaPlugin(),
     {

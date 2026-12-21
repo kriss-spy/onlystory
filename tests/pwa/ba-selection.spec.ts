@@ -109,8 +109,8 @@ test('BA toolbar selects two stories, imports their original folder, and opens b
       page.getByRole('progressbar', { name: 'Download progress' }),
     ).toBeVisible();
     await expect(
-      page.getByRole('button', { name: /^Downloading 2 stories/ }),
-    ).toBeVisible();
+      page.getByRole('progressbar', { name: 'Download progress' }),
+    ).toHaveAttribute('aria-valuetext', /^Downloading 2 stories/);
     await waitForImports(
       page,
       recipes.map((recipe) => recipe.episode.id),

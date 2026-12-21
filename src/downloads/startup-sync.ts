@@ -1,3 +1,4 @@
+import { baLibraryTransport, hasBaLibraryServer } from './ba-library-server';
 import type { BaRegion } from './ba-config';
 import {
   checkBaCatalogVersion,
@@ -176,7 +177,7 @@ function normalizeGames(games?: SyncGameId[]): SyncGameId[] {
   if (!games?.length) return [...DEFAULT_GAMES];
   const unique: SyncGameId[] = [];
   for (const game of games) {
-    if ((game === 'pjsk' || game === 'ba') && !unique.includes(game)) {
+    if (DEFAULT_GAMES.includes(game) && !unique.includes(game)) {
       unique.push(game);
     }
   }
@@ -358,25 +359,13 @@ export async function runCatalogMetadataSync(
         }
       : snapshot.games.pjsk,
     ba: targetGames.includes('ba')
-      ? isDesktop()
-        ? {
-            status: 'syncing',
-            ...(persisted.ba?.lastSyncedAt
-              ? { lastSyncedAt: persisted.ba.lastSyncedAt }
-              : {}),
-            ...(persisted.ba?.version ? { version: persisted.ba.version } : {}),
-            addedEpisodes: 0,
-            addedEvents: 0,
-          }
-        : {
-            status: 'skipped',
-            ...(persisted.ba?.lastSyncedAt
-              ? { lastSyncedAt: persisted.ba.lastSyncedAt }
-              : {}),
-            ...(persisted.ba?.version ? { version: persisted.ba.version } : {}),
-            addedEpisodes: 0,
-            addedEvents: 0,
-          }
+      ? {
+          status: 'syncing',
+          lastSyncedAt: persisted.ba?.lastSyncedAt,
+          version: persisted.ba?.version,
+          addedEpisodes: 0,
+          addedEvents: 0,
+        }
       : snapshot.games.ba,
     gfl1: targetGames.includes('gfl1')
       ? {
@@ -461,8 +450,15 @@ export async function runCatalogMetadataSync(
   };
 
   const runBa = async (): Promise<GameSyncProgress> => {
-    if (!isDesktop()) {
-      const prev = getUserCatalogSnapshot().syncState.ba;
+    // A first BA sync transfers the full database. Let browser users start
+    // that explicitly, then include it in subsequent automatic checks.
+    const desktop = isDesktop();
+    const prev = getUserCatalogSnapshot().syncState.ba;
+    if (
+      !desktop &&
+      ((trigger === 'startup' && !prev?.tableCatalogUrl) ||
+        !(await hasBaLibraryServer()))
+    ) {
       return {
         status: 'skipped',
         ...(prev?.lastSyncedAt ? { lastSyncedAt: prev.lastSyncedAt } : {}),
@@ -471,14 +467,17 @@ export async function runCatalogMetadataSync(
         addedEvents: 0,
       };
     }
+    if (isStale()) return snapshot.games.ba;
+    const region = options.baRegion ?? prev?.region ?? 'jp';
+    const transport = desktop ? options : baLibraryTransport(signal);
     try {
       updateGameProgress('ba', {
         message: 'Checking Blue Archive catalog version…',
       });
       options.onProgress?.('ba', 'Checking Blue Archive catalog version…');
       const versionCheck = await checkBaVersionFn({
-        region: options.baRegion,
-        fetchImpl: options.fetchImpl,
+        region,
+        fetchImpl: transport.fetchImpl,
         desktopFetch: options.desktopFetch,
         signal,
       });
@@ -497,12 +496,12 @@ export async function runCatalogMetadataSync(
       }
 
       const result = await syncBaFn({
-        region: options.baRegion,
+        region,
         force,
         versionCheck,
-        fetchImpl: options.fetchImpl,
+        fetchImpl: transport.fetchImpl,
         desktopFetch: options.desktopFetch,
-        readCatalogAsset: options.readCatalogAsset,
+        readCatalogAsset: transport.readCatalogAsset,
         signal,
         onProgress: (msg) => {
           updateGameProgress('ba', { message: msg });

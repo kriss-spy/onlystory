@@ -1,73 +1,36 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Check, Download, RotateCw, Search, Trash2, X } from 'lucide-react';
 import { allEpisodes, gameById, games } from '../content';
 import { isInstalled, useStore } from '../store';
 import type { Transfer } from '../store';
-import { gamePreferences, type Episode, type GameId } from '../model';
+import {
+  gamePreferences,
+  passageUrl,
+  startSave,
+  type Episode,
+  type GameId,
+} from '../model';
 import { EmptyState, formatBytes, IconButton } from '../components/Primitives';
-import { PageTitle } from '../components/Shell';
+import { useDownloadSelection } from '../components/DownloadSelection';
+import { transferFraction } from '../download-status';
+import { episodeTitle, titleSearchValues } from '../localized-titles';
+import { matchesSearch } from '../search';
 import { hasOnlineSource, isBaImport } from '../downloads/providers';
-import { useLocalLibrary } from '../hooks';
 import { useI18n } from '../i18n';
 
 export function ManagePage() {
   const { t } = useI18n();
-  const {
-    data,
-    userCatalog,
-    transfers,
-    download,
-    cancel,
-    remove,
-    preferences,
-  } = useStore();
+  const { data, userCatalog, transfers, cancel, remove, preferences } =
+    useStore();
   void userCatalog;
   const episodes = allEpisodes();
-  const localLibrary = useLocalLibrary();
-  const canDownload = (episode: Episode) =>
-    episode.origin !== 'game' ||
-    hasOnlineSource(episode) ||
-    localLibrary === true;
-  const [storage, setStorage] = useState<{
-    bytes: number;
-    quota?: number;
-    usage?: number;
-  }>();
-  const [storageRevision, setStorageRevision] = useState(0);
-  useEffect(() => {
-    const refresh = () => setStorageRevision((revision) => revision + 1);
-    window.addEventListener('onlystory:storage-changed', refresh);
-    return () =>
-      window.removeEventListener('onlystory:storage-changed', refresh);
-  }, []);
-  const downloading = Object.values(transfers).some(
-    (job) => job.status === 'downloading',
-  );
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      const cache = await caches.open('onlystory.media.v1');
-      let bytes = 0;
-      for (const key of await cache.keys()) {
-        const response = await cache.match(key);
-        if (response)
-          bytes +=
-            Number(response.headers.get('content-length')) ||
-            (await response.blob()).size;
-      }
-      const estimate = await navigator.storage?.estimate?.();
-      if (active)
-        setStorage({ bytes, quota: estimate?.quota, usage: estimate?.usage });
-    })().catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [data.installed, downloading, storageRevision]);
+  const { start, eligible } = useDownloadSelection();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [params, setParams] = useSearchParams();
+  const installedOnly = params.get('view') !== 'all';
   const game = games.some((game) => game.id === params.get('game'))
     ? (params.get('game') as GameId)
     : undefined;
@@ -75,27 +38,44 @@ export function ManagePage() {
     ? gamePreferences(data.preferences, game)
     : data.preferences;
   const collection = episodes.filter((e) =>
-    params.get('examples') === '1'
-      ? !e.origin
-      : e.origin === 'game' &&
-        (params.get('previews') === '1' ? e.preview : !e.preview),
+    installedOnly
+      ? data.installed[e.id]
+      : params.get('examples') === '1'
+        ? !e.origin
+        : e.origin === 'game' &&
+          (params.get('previews') === '1' ? e.preview : !e.preview),
   );
   const visible = collection.filter(
     (e) =>
-      (params.get('source') !== 'online' || hasOnlineSource(e)) &&
-      (!window.onlystoryDesktop ||
+      (installedOnly ||
+        params.get('source') !== 'online' ||
+        hasOnlineSource(e)) &&
+      (installedOnly ||
+        !window.onlystoryDesktop ||
         params.get('all') === '1' ||
         hasOnlineSource(e)) &&
       (!game || e.game === game) &&
-      `${e.title} ${e.story} ${gameById(e.game)?.name}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
+      (!query ||
+        matchesSearch(query, [
+          ...titleSearchValues(e),
+          gameById(e.game)?.name ?? '',
+          gameById(e.game)?.shortName,
+        ])),
   );
   const pageCount = Math.max(1, Math.ceil(visible.length / 60));
   const currentPage = Math.min(page, pageCount);
   const pageEpisodes = visible.slice((currentPage - 1) * 60, currentPage * 60);
   const selectable = pageEpisodes.filter(
-    (episode) => canDownload(episode) || isInstalled(data, episode),
+    (episode) =>
+      eligible(episode) ||
+      (data.installed[episode.id] &&
+        transfers[episode.id]?.status !== 'downloading'),
+  );
+  const chosen = visible.filter((episode) => selected.includes(episode.id));
+  const removable = chosen.filter(
+    (episode) =>
+      data.installed[episode.id] &&
+      transfers[episode.id]?.status !== 'downloading',
   );
   const toggle = useCallback(
     (id: string) =>
@@ -104,34 +84,26 @@ export function ManagePage() {
       ),
     [],
   );
-  return (
-    <main className="page manage-page">
-      <PageTitle eyebrow={t('ON THIS DEVICE')} title={t('Episode downloads')}>
-        <p>
-          {t(
-            'Take the stories you want with you. Keep your reading history either way.',
-          )}
-        </p>
-      </PageTitle>
-      <section
-        className="online-stories"
-        aria-label={t('Verified story sources')}
+  if (installedOnly && !collection.length)
+    return (
+      <EmptyState
+        title={t('No stories installed')}
+        action={
+          <div className="button-row">
+            <Link className="button primary-button" to="/">
+              {t('Browse catalog')}
+            </Link>
+            <Link className="button" to="/downloads/installed?view=all">
+              {t('Show all stories')}
+            </Link>
+          </div>
+        }
       >
-        <Link className="acquisition-link" to="/games/ba">
-          <Download size={19} />
-          <span>
-            <strong>{t('Blue Archive')}</strong>
-            <small>{t('Browse stories to download or import')}</small>
-          </span>
-        </Link>
-        <Link className="acquisition-link" to="/games/pjsk">
-          <Download size={19} />
-          <span>
-            <strong>{t('Project SEKAI')}</strong>
-            <small>{t('Browse main stories and events to download')}</small>
-          </span>
-        </Link>
-      </section>
+        {t('Download an event or story to read it offline.')}
+      </EmptyState>
+    );
+  return (
+    <div className="manage-page">
       <div className="catalog-toolbar">
         <label className="search-field">
           <Search size={17} />
@@ -142,6 +114,7 @@ export function ManagePage() {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setSelected([]);
               setPage(1);
             }}
           />
@@ -151,6 +124,7 @@ export function ManagePage() {
           value={game ?? 'all'}
           onChange={(event) => {
             setPage(1);
+            setSelected([]);
             const next = new URLSearchParams(params);
             if (event.target.value === 'all') next.delete('game');
             else next.set('game', event.target.value);
@@ -164,12 +138,14 @@ export function ManagePage() {
             </option>
           ))}
         </select>
-        {window.onlystoryDesktop ? (
+        {!installedOnly && window.onlystoryDesktop ? (
           <label className="check">
             <input
               type="checkbox"
               checked={params.get('all') === '1'}
               onChange={(event) => {
+                setSelected([]);
+                setPage(1);
                 const next = new URLSearchParams(params);
                 if (event.target.checked) next.set('all', '1');
                 else next.delete('all');
@@ -204,31 +180,48 @@ export function ManagePage() {
             </select>
           </label>
         ) : null}
-        {selected.length ? (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={!installedOnly}
+            onChange={(event) => {
+              setPage(1);
+              setSelected([]);
+              const next = new URLSearchParams(params);
+              if (event.target.checked) next.set('view', 'all');
+              else next.delete('view');
+              setParams(next, { replace: true });
+            }}
+          />
+          {t('Show all stories')}
+        </label>
+        {chosen.length ? (
           <div className="button-row">
-            <span>{t('{count} selected', { count: selected.length })}</span>
-            <IconButton
-              label={t('Download selected episodes')}
-              disabled={
-                !episodes.some((e) => selected.includes(e.id) && canDownload(e))
-              }
-              onClick={() =>
-                episodes
-                  .filter((e) => selected.includes(e.id) && canDownload(e))
-                  .forEach((episode) => download(episode))
-              }
-            >
-              <Download size={18} />
-            </IconButton>
-            <IconButton
-              label={t('Remove selected episodes')}
-              onClick={() => {
-                remove(collection.filter((e) => selected.includes(e.id)));
-                setSelected([]);
-              }}
-            >
-              <Trash2 size={18} />
-            </IconButton>
+            <span>{t('{count} selected', { count: chosen.length })}</span>
+            {chosen.some(eligible) && (
+              <button
+                aria-label={t('Download selected episodes')}
+                onClick={() => {
+                  start(chosen.filter(eligible));
+                  setSelected([]);
+                }}
+              >
+                <Download size={16} />
+                {t('Download')}
+              </button>
+            )}
+            {removable.length > 0 && (
+              <button
+                aria-label={t('Remove selected episodes')}
+                onClick={() => {
+                  remove(removable);
+                  setSelected([]);
+                }}
+              >
+                <Trash2 size={16} />
+                {t('Remove')}
+              </button>
+            )}
             <IconButton
               label={t('Clear selection')}
               onClick={() => setSelected([])}
@@ -238,17 +231,6 @@ export function ManagePage() {
           </div>
         ) : null}
       </div>
-      {storage ? (
-        <p className="field-note">
-          {t('{size} cached media', { size: formatBytes(storage.bytes) })}
-          {storage.quota !== undefined && storage.usage !== undefined
-            ? t(' · {size} estimated browser space available', {
-                size: formatBytes(Math.max(0, storage.quota - storage.usage)),
-              })
-            : ''}
-          {t('. Downloads include the selected movie voice.')}
-        </p>
-      ) : null}
       {!visible.length ? (
         <EmptyState title={t('No matching episodes')}>
           {t('Try another title or game.')}
@@ -290,12 +272,21 @@ export function ManagePage() {
             <DownloadItem
               key={episode.id}
               episode={episode}
+              title={episodeTitle(
+                episode,
+                gamePreferences(data.preferences, episode.game).catalogLocale,
+              )}
+              href={passageUrl(
+                episode,
+                data.saves[episode.id] ?? startSave(episode),
+              )}
+              removable={!!data.installed[episode.id]}
               job={transfers[episode.id]}
               installed={isInstalled(data, episode)}
-              canDownload={canDownload(episode)}
+              canDownload={eligible(episode)}
               selected={selected.includes(episode.id)}
               toggle={toggle}
-              download={download}
+              start={start}
               cancel={cancel}
               remove={remove}
             />
@@ -330,15 +321,19 @@ export function ManagePage() {
           'Removing a story keeps its progress and bookmarks. Undo is available for 30 seconds; unused playback media are then reclaimed. Media needed by other stories and native original-file caches are kept.',
         )}
       </p>
-    </main>
+    </div>
   );
 }
 
 type DownloadItemProps = Pick<
   ReturnType<typeof useStore>,
-  'download' | 'cancel' | 'remove'
+  'cancel' | 'remove'
 > & {
   episode: Episode;
+  href: string;
+  title: string;
+  removable: boolean;
+  start: (episodes: Episode[]) => void;
   job?: Transfer;
   installed: boolean;
   canDownload: boolean;
@@ -352,7 +347,10 @@ const DownloadItem = memo(function DownloadItem({
   canDownload,
   selected,
   toggle,
-  download,
+  start,
+  title,
+  href,
+  removable,
   cancel,
   remove,
 }: DownloadItemProps) {
@@ -362,18 +360,18 @@ const DownloadItem = memo(function DownloadItem({
     <article className="download-item">
       <input
         aria-label={t('Select {story}', {
-          story: `${gameById(episode.game)?.shortName} ${episode.title}`,
+          story: `${gameById(episode.game)?.shortName} ${title}`,
         })}
         type="checkbox"
         checked={selected}
-        disabled={!installed && !canDownload}
+        disabled={busy || (!removable && !canDownload)}
         onChange={() => toggle(episode.id)}
       />
       <div className="download-details">
         <small>
           {gameById(episode.game)?.shortName} · {episode.story}
         </small>
-        <Link to={`/read/${episode.game}/${episode.id}`}>{episode.title}</Link>
+        <Link to={href}>{title}</Link>
         <div className="download-status">
           {busy ? (
             <>
@@ -388,14 +386,11 @@ const DownloadItem = memo(function DownloadItem({
                   : t(' · Preparing files')}
               </span>
               <progress
-                aria-label={t('Downloading {story}', { story: episode.title })}
-                max={job.filesTotal || 1}
+                aria-label={t('Downloading {story}', { story: title })}
+                max={1}
                 value={
-                  job.filesTotal
-                    ? Math.min(
-                        (job.filesDone ?? 0) + (job.fileProgress ?? 0),
-                        job.filesTotal,
-                      )
+                  job.fraction != null || job.filesTotal
+                    ? transferFraction(job)
                     : undefined
                 }
               />
@@ -424,43 +419,50 @@ const DownloadItem = memo(function DownloadItem({
             </span>
           ) : (
             <span>
-              {!canDownload
-                ? t('Downloader not available yet')
-                : isBaImport(episode) && !window.onlystoryDesktop
-                  ? t('Import original files for offline reading')
-                  : episode.availability === 'incomplete'
-                    ? t(
-                        'Partial archive · missing scene is disclosed in the reader',
-                      )
-                    : t('Available to download')}
+              {removable
+                ? t(
+                    'Files removed or unavailable for the current voice settings.',
+                  )
+                : !canDownload
+                  ? t('Downloader not available yet')
+                  : isBaImport(episode) && !window.onlystoryDesktop
+                    ? t('Import original files for offline reading')
+                    : episode.availability === 'incomplete'
+                      ? t(
+                          'Partial archive · missing scene is disclosed in the reader',
+                        )
+                      : t('Available to download')}
             </span>
           )}
         </div>
       </div>
       {busy ? (
         <IconButton
-          label={t('Cancel download {story}', { story: episode.title })}
+          key="cancel"
+          label={t('Cancel download {story}', { story: title })}
           onClick={() => cancel(episode.id)}
         >
           <X size={18} />
         </IconButton>
-      ) : installed ? (
+      ) : removable ? (
         <IconButton
-          label={t('Remove download {story}', { story: episode.title })}
+          key="remove"
+          label={t('Remove download {story}', { story: title })}
           onClick={() => remove(episode)}
         >
           <Trash2 size={18} />
         </IconButton>
-      ) : (
+      ) : null}
+      {!busy && !installed && (
         <IconButton
           disabled={!canDownload}
           label={t(
             job?.status === 'failed'
               ? 'Retry download {story}'
               : 'Download {story}',
-            { story: episode.title },
+            { story: title },
           )}
-          onClick={() => download(episode)}
+          onClick={() => start([episode])}
         >
           {job?.status === 'failed' ? (
             <RotateCw size={18} />

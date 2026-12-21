@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActionMenuProvider } from './StoryActions';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AlertCircle,
   BookOpen,
+  PanelsTopLeft,
+  ChevronDown,
   Bookmark,
   Check,
   ChevronRight,
@@ -31,17 +41,20 @@ import { IconButton, Panel } from './Primitives';
 import { Settings } from './Settings';
 import {
   DownloadSelectionProvider,
-  DownloadSelectionButton,
+  DownloadNav,
   useDownloadSelection,
 } from './DownloadSelection';
-import type { GameId } from '../model';
+import { activeGame, rememberGame } from '../active-game';
+import { games, gameById } from '../content';
 import { gamePreferences } from '../model';
 import { useI18n } from '../i18n';
 
 export function Shell({ children }: { children: ReactNode }) {
   return (
     <DownloadSelectionProvider>
-      <ShellContent>{children}</ShellContent>
+      <ActionMenuProvider>
+        <ShellContent>{children}</ShellContent>
+      </ActionMenuProvider>
     </DownloadSelectionProvider>
   );
 }
@@ -57,10 +70,20 @@ function ShellContent({ children }: { children: ReactNode }) {
   const [query, setQuery] = useState('');
   const focus = useRef<HTMLElement | null>(null);
   const inReader = location.pathname.startsWith('/read/');
-  const game = location.pathname.split('/')[2] as GameId;
-  const palette = data.preferences.gameThemes?.[game] ?? 'default';
-  const theme = gamePreferences(data.preferences, game).theme;
-  useEffect(() => {
+  const routeGame = gameById(
+    location.pathname.match(/^\/(?:games|read)\/([^/]+)/)?.[1],
+  )?.id;
+  const game = routeGame ?? activeGame();
+  const palette = data.preferences.gameThemes?.[game] ?? game;
+  const theme = routeGame
+    ? gamePreferences(data.preferences, game).theme
+    : data.preferences.theme;
+  useLayoutEffect(() => {
+    // A previous route can finish rendering after a quick game switch.
+    if (routeGame && location.pathname === window.location.pathname)
+      rememberGame(routeGame);
+  }, [routeGame, location.pathname]);
+  useLayoutEffect(() => {
     document.documentElement.dataset.palette = palette;
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme =
@@ -185,11 +208,27 @@ function ShellContent({ children }: { children: ReactNode }) {
           shortcut: '',
         },
         {
-          label: 'Select stories to download',
-          icon: Download,
-          run: selection.press,
+          label: 'Catalog',
+          icon: PanelsTopLeft,
+          run: () => navigate(`/games/${game}`),
           shortcut: '',
         },
+        {
+          label: 'Downloads',
+          icon: Download,
+          run: () => navigate('/downloads'),
+          shortcut: '',
+        },
+        ...(location.pathname.startsWith('/games/')
+          ? [
+              {
+                label: 'Select stories to download',
+                icon: Download,
+                run: selection.press,
+                shortcut: '',
+              },
+            ]
+          : []),
         {
           label: 'Check for story updates',
           icon: RefreshCw,
@@ -229,7 +268,16 @@ function ShellContent({ children }: { children: ReactNode }) {
           shortcut: '',
         },
       ].map((command) => ({ ...command, label: t(command.label) })),
-    [checkForCatalogUpdates, inReader, navigate, open, selection.press, t],
+    [
+      checkForCatalogUpdates,
+      inReader,
+      navigate,
+      open,
+      selection.press,
+      t,
+      game,
+      location.pathname,
+    ],
   );
   const filtered = commands.filter((c) => {
     let i = 0;
@@ -242,19 +290,48 @@ function ShellContent({ children }: { children: ReactNode }) {
       <div className={`app-shell ${inReader ? 'reading-shell' : ''}`}>
         {!inReader ? (
           <header className="app-header">
-            <Link className="brand" to="/library">
-              <BookOpen size={21} strokeWidth={1.5} />
+            <Link
+              className="brand"
+              to="/library"
+              aria-label={t('Library')}
+              title={t('Library')}
+            >
+              <BookOpen size={23} strokeWidth={2.2} />
               <span>onlystory</span>
             </Link>
+            <label className="game-switch">
+              <select
+                aria-label={t('Switch game')}
+                value={game}
+                onChange={(event) => {
+                  const next = gameById(event.target.value);
+                  if (!next) return;
+                  rememberGame(next.id);
+                  navigate(`/games/${next.id}`);
+                }}
+              >
+                {games.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={15} aria-hidden="true" />
+            </label>
             <nav aria-label={t('Main navigation')}>
-              <NavLink aria-label={t('Library')} to="/library">
-                <Library size={18} />
+              <NavLink to={`/games/${game}`}>
+                <PanelsTopLeft size={17} />
+                {t('Catalog')}
               </NavLink>
-              <NavLink aria-label={t('Bookmarks')} to="/bookmarks">
-                <Bookmark size={18} />
+              <NavLink to="/bookmarks">
+                <Bookmark size={17} />
+                {t('Bookmarks')}
               </NavLink>
-              <DownloadSelectionButton />
-              {catalogSync.status !== 'idle' ? (
+              <DownloadNav />
+            </nav>
+            <div className="app-tools">
+              {catalogSync.status !== 'idle' &&
+              catalogSync.status !== 'up-to-date' ? (
                 <CatalogSyncIndicator
                   status={catalogSync.status}
                   addedEpisodes={catalogSync.addedEpisodes}
@@ -275,7 +352,7 @@ function ShellContent({ children }: { children: ReactNode }) {
               >
                 <Settings2 size={18} />
               </IconButton>
-            </nav>
+            </div>
           </header>
         ) : null}
         {children}

@@ -1,9 +1,12 @@
 // Repair maintainer-only prepared outputs from retained originals. The shipped
 // recipes are immutable expectations: every compiled byte must match their hash.
+import {
+  refreshedDownload,
+  readPinnedRecipe,
+} from './pjsk-refreshed-download.mjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
-import { gunzipSync } from 'node:zlib';
 import { pjskLibraryRoot } from './local-environment.mjs';
 import {
   compilePjskEpisode,
@@ -81,18 +84,15 @@ for (const item of read('src/downloads/pjsk-catalog.json')) {
     { ...pkg, scenario: decoded },
     report.corrections,
   );
-  const program = compilePjskEpisode(
-    { ...playback, report: { sourceIdentity: { sourceSha256: sourceHash } } },
-    previous.media,
-  );
-  const addedMemoryFalseFields = compareLegacy(previous, program);
-  const recipeBytes = fs.readFileSync(
-    'src/downloads/pjsk-recipes/' + item.recipe,
-  );
-  assert.equal(sha256(recipeBytes), item.sha256, episode.id);
-  assert.equal(recipeBytes.length, item.bytes, episode.id);
-  const recipe = JSON.parse(gunzipSync(recipeBytes));
-  assert.equal(recipe.scenario.sha256, sourceHash, episode.id);
+  const input = {
+    ...playback,
+    report: { sourceIdentity: { sourceSha256: sourceHash } },
+  };
+  const historical = compilePjskEpisode(input, previous.media);
+  const addedMemoryFalseFields = compareLegacy(previous, historical);
+  const { program, recipe } = item.previous
+    ? refreshedDownload(item, input, historical)
+    : { program: historical, recipe: readPinnedRecipe(item, sourceHash) };
   assert.deepEqual(recipe.media, program.media, episode.id);
   const programBytes = Buffer.from(JSON.stringify(program));
   const programUrl = `/private/pjsk/assets/${sha256(programBytes)}.json`;
@@ -143,7 +143,7 @@ const evidence = {
     0,
   ),
   legacyProgramComparison:
-    'All historical program fields are identical except newly explicit memory:false in before/after/command state snapshots. Dialogue, IDs, commands and all other state/media fields are unchanged.',
+    'Recompiling historical media adds only explicit memory:false in state snapshots. For refreshed media, the previous and current builds must both reproduce their pinned program and text hashes.',
   policy:
     'Authentic retained scenario bytes are re-decoded and compiled with reviewed media resolutions. Every output must match the existing pinned recipe and catalog URL exactly. No catalog, recipe or historical installation report is changed.',
   episodes,

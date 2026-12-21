@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Link,
   useLocation,
@@ -6,7 +6,14 @@ import {
   useSearchParams,
 } from 'react-router-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Search, Download } from 'lucide-react';
+import {
+  Search,
+  Download,
+  BookOpen,
+  CircleCheck,
+  Layers,
+  HardDrive,
+} from 'lucide-react';
 import { gameById } from '../content';
 import { compareReleaseDates, groupStoryEvents } from '../catalog';
 import { catalogEventUrl, catalogMode, catalogSource } from '../catalog-source';
@@ -16,25 +23,40 @@ import { useI18n } from '../i18n';
 import { EmptyState } from '../components/Primitives';
 import { PageTitle } from '../components/Shell';
 import { CatalogWorkspace } from '../components/CatalogWorkspace';
-import { eventArtwork } from '../covers';
+import { eventArtwork, gameArtwork } from '../covers';
 import { pjskGroups } from '../pjsk-groups';
 import { PjskGroupMark } from '../components/PjskGroupMark';
 import { storyCategories } from '../story-categories';
 import { baSchools, featuredSchools } from '../ba-schools';
 import { SchoolMarks } from '../components/SchoolMarks';
 import { EventCover } from '../components/EventCover';
-import { useNarrow } from '../hooks';
-import { matchesSearch } from '../search';
+import { StoryActions, useStoryMenu } from '../components/StoryActions';
+import { indexCatalog, searchCatalog } from '../catalog-search';
+import { normalizeSearch } from '../search';
 import { CatalogLayout } from '../components/CatalogLayout';
 import { TextLanguages } from '../components/TextLanguages';
-import { gamePreferences } from '../model';
-import { collectionTitle, titleSearchValues } from '../localized-titles';
+import { gamePreferences, isRead } from '../model';
+import { collectionTitle } from '../localized-titles';
 import { SearchInput } from '../components/SearchInput';
 import {
   DownloadCheckbox,
+  DownloadSelectionButton,
   DownloadSupportNotice,
   useDownloadSelection,
 } from '../components/DownloadSelection';
+
+function highlight(text: string, query: string) {
+  const start = text.toLowerCase().indexOf(query.trim().toLowerCase());
+  if (start < 0 || !query.trim()) return text;
+  const end = start + query.trim().length;
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark>{text.slice(start, end)}</mark>
+      {text.slice(end)}
+    </>
+  );
+}
 
 const scrollPositions = new Map<string, number>();
 const eventTypes = [
@@ -54,9 +76,11 @@ export function CatalogPage() {
     : data.preferences.catalogLocale;
   const selection = useDownloadSelection();
   const scroll = useRef<HTMLDivElement>(null);
-  const narrow = useNarrow();
-  const layout = data.preferences.catalogLayout ?? 'list';
-  const columns = layout === 'grid' && !narrow ? 2 : 1;
+  const contextMenu = useStoryMenu();
+  const layout = data.preferences.catalogLayout ?? 'grid';
+  const [gridColumns, setGridColumns] = useState(1);
+  const columns = layout === 'grid' ? gridColumns : 1;
+  const view = params.get('view') ?? 'all';
   const query = params.get('q') ?? '';
   const requestedGroup = params.get('group');
   const group =
@@ -77,8 +101,12 @@ export function CatalogPage() {
     ? (requestedType ?? 'all')
     : 'all';
   const showEventTypes = game?.id === 'gfl1' && category === 'Event';
-  const defaultSort =
-    game?.id === 'ba' && category === 'Main story' ? 'story' : 'release-newest';
+  const searching = !!normalizeSearch(query);
+  const defaultSort = searching
+    ? 'relevance'
+    : game?.id === 'ba' && category === 'Main story'
+      ? 'story'
+      : 'release-newest';
   const sort = [
     'story',
     'release',
@@ -94,6 +122,14 @@ export function CatalogPage() {
     () =>
       groupStoryEvents(catalogSource(game?.id, { examples, previews, stress })),
     [game?.id, examples, previews, stress, userCatalog.episodes],
+  );
+  const index = useMemo(
+    () => (searching ? indexCatalog(events) : []),
+    [events, searching],
+  );
+  const matches = useMemo(
+    () => (searching ? searchCatalog(index, query) : undefined),
+    [index, query, searching],
   );
   const eventOrder = useMemo(
     () => new Map(events.map((event, index) => [event.id, index])),
@@ -113,10 +149,13 @@ export function CatalogPage() {
       events
         .filter(
           (event) =>
-            matchesSearch(query, [
-              event.title,
-              ...event.stories.flatMap(titleSearchValues),
-            ]) &&
+            (!matches || matches.has(event.id)) &&
+            (view !== 'installed' ||
+              event.stories.some((story) => isInstalled(data, story))) &&
+            (view !== 'unread' ||
+              event.stories.some((story) => !isRead(data, story))) &&
+            (view !== 'read' ||
+              event.stories.every((story) => isRead(data, story))) &&
             (category === 'all' || event.category === category) &&
             (group === 'all' ||
               event.stories.some((story) => story.group === group)) &&
@@ -127,6 +166,13 @@ export function CatalogPage() {
               event.eventType === eventType),
         )
         .sort((a, b) => {
+          if (matches && sort === 'relevance') {
+            const left = matches.get(a.id)!;
+            const right = matches.get(b.id)!;
+            return (
+              left.score - right.score || (right.count ?? 0) - (left.count ?? 0)
+            );
+          }
           if (sort === 'story') return 0;
           if (sort === 'title' || sort === 'title-desc')
             return (
@@ -136,8 +182,8 @@ export function CatalogPage() {
             );
           if (sort === 'progress') {
             const fraction = (event: typeof a) =>
-              event.stories.filter((story) => data.saves[story.id]?.completed)
-                .length / event.stories.length;
+              event.stories.filter((story) => isRead(data, story)).length /
+              event.stories.length;
             return (
               fraction(b) - fraction(a) ||
               collectionTitle(a, titleLocale).localeCompare(
@@ -157,26 +203,45 @@ export function CatalogPage() {
     [
       events,
       eventOrder,
-      query,
+      matches,
       category,
       group,
       school,
       sort,
       showEventTypes,
       eventType,
+      view,
+      data.readStatus,
       data.saves,
+      data.installations,
+      data.installed,
+      data.preferences,
       titleLocale,
     ],
   );
   const undated = filtered.filter((event) => !event.date).length;
   const releaseOrder = sort === 'release' || sort === 'release-newest';
   const large = filtered.length > 80;
-  const rowHeight = layout === 'table' ? 92 : layout === 'grid' ? 264 : 124;
+  const hasResults = filtered.length > 0;
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    if (!container || layout !== 'grid') return;
+    const resize = () =>
+      setGridColumns(
+        Math.max(1, Math.floor((container.clientWidth + 18) / 308)),
+      );
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [layout, hasResults]);
+  const rowHeight =
+    layout === 'table' ? (searching ? 115 : 92) : layout === 'grid' ? 264 : 124;
   const virtual = useVirtualizer({
     count: large ? Math.ceil(filtered.length / columns) : 0,
     getScrollElement: () => scroll.current,
     estimateSize: () => rowHeight,
-    overscan: 5,
+    overscan: layout === 'grid' ? 3 : 5,
   });
   useLayoutEffect(() => {
     virtual.measure();
@@ -188,7 +253,8 @@ export function CatalogPage() {
   }, [key]);
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(window.location.search);
-    const defaultValue = key === 'sort' ? defaultSort : 'all';
+    const defaultValue =
+      key === 'sort' ? defaultSort : key === 'q' ? '' : 'all';
     if (key === 'storyType') {
       next.delete('category');
       next.delete('eventType');
@@ -199,6 +265,12 @@ export function CatalogPage() {
     } else if (value && value !== defaultValue) next.set(key, value);
     else next.delete(key);
     if (key === 'category') next.delete('eventType');
+    setParams(next, { replace: true });
+  };
+  const clearFilters = () => {
+    const next = new URLSearchParams(params);
+    for (const key of ['view', 'group', 'school', 'category', 'eventType'])
+      next.delete(key);
     setParams(next, { replace: true });
   };
   if (!game)
@@ -213,6 +285,37 @@ export function CatalogPage() {
   const render = (index: number, start?: number) => {
     const event = filtered[index];
     const cover = eventArtwork(event);
+    const target = {
+      episodes: event.stories,
+      scope: 'event' as const,
+      title: collectionTitle(event, titleLocale),
+    };
+
+    const match = matches?.get(event.id);
+    const url = catalogEventUrl(event, params);
+    const destination = match?.storyQuery
+      ? url +
+        (url.includes('?') ? '&' : '?') +
+        new URLSearchParams({ q: match.storyQuery })
+      : url;
+    const title = highlight(target.title, query);
+    const detail =
+      match && match.label !== target.title ? (
+        <span className="catalog-match" title={match.label}>
+          {match.kind === 'character' ? (
+            t('Featuring {name}', { name: match.label })
+          ) : match.kind === 'story' ? (
+            <>
+              {t('Story')} · {highlight(match.label, query)}
+            </>
+          ) : (
+            highlight(match.label, query)
+          )}
+          {match.count && match.count > 1 ? (
+            <> · {t('{count} matching stories', { count: match.count })}</>
+          ) : null}
+        </span>
+      ) : null;
     const selectEvent = (click: React.MouseEvent) => {
       if (selection.selecting) {
         click.preventDefault();
@@ -227,9 +330,7 @@ export function CatalogPage() {
         })}
       />
     );
-    const read = event.stories.filter(
-      (story) => data.saves[story.id]?.completed,
-    ).length;
+    const read = event.stories.filter((story) => isRead(data, story)).length;
     const downloaded = event.stories.filter((story) =>
       isInstalled(data, story),
     ).length;
@@ -245,6 +346,7 @@ export function CatalogPage() {
       return (
         <tr
           key={event.id}
+          onContextMenu={contextMenu(target)}
           className={`event-row ${large ? 'virtual-event' : ''}`}
           style={{
             height: rowHeight,
@@ -262,10 +364,11 @@ export function CatalogPage() {
                   ? true
                   : undefined
               }
-              to={catalogEventUrl(event, params)}
+              to={destination}
               state={{ from: location.pathname + location.search }}
             >
-              {collectionTitle(event, titleLocale)}
+              {title}
+              {detail}
             </Link>
             <small>{t(event.category)}</small>
             <DownloadSupportNotice episodes={event.stories} />
@@ -283,12 +386,16 @@ export function CatalogPage() {
           <td>
             {t('{read} of {total} read', { read, total: event.stories.length })}
           </td>
+          <td>
+            <StoryActions {...target} />
+          </td>
         </tr>
       );
     return (
       <li
         className={`event-row ${event.game === 'pjsk' ? 'pjsk-event-row' : ''}`}
         key={event.id}
+        onContextMenu={contextMenu(target)}
       >
         {checkbox}
         <Link
@@ -298,7 +405,7 @@ export function CatalogPage() {
               ? true
               : undefined
           }
-          to={catalogEventUrl(event, params)}
+          to={destination}
           state={{ from: location.pathname + location.search }}
         >
           {cover ? (
@@ -306,7 +413,7 @@ export function CatalogPage() {
               className={`event-cover${event.game === 'pjsk' ? ' pjsk-event-cover' : ''}`}
               cover={cover}
             />
-          ) : (
+          ) : searching ? null : (
             <span className="event-number">
               {String(index + 1).padStart(2, '0')}
             </span>
@@ -331,7 +438,8 @@ export function CatalogPage() {
                 ) : null}
               </small>
             </span>
-            <h2>{collectionTitle(event, titleLocale)}</h2>
+            <h2 aria-label={searching ? target.title : undefined}>{title}</h2>
+            {detail}
             <DownloadSupportNotice episodes={event.stories} />
             {downloadedMark}
             <span>
@@ -348,111 +456,146 @@ export function CatalogPage() {
             <TextLanguages stories={event.stories} />
           </span>
         </Link>
+        <StoryActions {...target} />
       </li>
     );
   };
   return (
     <CatalogWorkspace
-      className={`catalog-page catalog-layout-${layout}`}
+      className={`catalog-page catalog-layout-${layout}${searching ? ' catalog-searching' : ''}`}
       style={{ '--game-accent': game.accent } as React.CSSProperties}
       title={game.name}
-      back="/library"
       sidebar={
         <>
-          <PageTitle title={game.name} />
-          <div className="catalog-filters">
-            <select
-              aria-label={
-                game.id === 'gfl1'
-                  ? t('Story type')
-                  : game.id === 'ba'
-                    ? t('Story category')
-                    : t('Event category')
-              }
-              value={
-                showEventTypes && eventType !== 'all'
-                  ? `event:${eventType}`
-                  : category
-              }
-              onChange={(e) =>
-                update(
-                  game.id === 'gfl1' ? 'storyType' : 'category',
-                  e.target.value,
-                )
-              }
-            >
-              <option value="all">{t('All collections')}</option>
-              {game.id === 'gfl1' ? (
-                <>
-                  <option value="Main story">{t('Main story')}</option>
-                  <option value="Event">{t('All Events')}</option>
-                  {eventTypes.map((type) => {
-                    const count = events.filter(
-                      (event) =>
-                        event.category === 'Event' &&
-                        event.eventType === type.value,
-                    ).length;
-                    return (
-                      <option
-                        key={type.value}
-                        value={`event:${type.value}`}
-                        disabled={!count}
-                      >
-                        {t(type.label)} ({count})
-                      </option>
-                    );
-                  })}
-                </>
-              ) : (
-                categories.map((value) => (
-                  <option key={value} value={value}>
-                    {t(value)}
-                    {game.id === 'ba'
-                      ? t(' ({value0})', {
-                          value0: events.filter(
-                            (event) => event.category === value,
-                          ).length,
-                        })
-                      : ''}
-                  </option>
-                ))
-              )}
-            </select>
-            {game.id === 'pjsk' ? (
-              <select
-                aria-label={t('Story group')}
-                value={group ?? 'all'}
-                onChange={(e) => update('group', e.target.value)}
+          <div className="game-heading">
+            <img
+              className="catalog-game-art"
+              alt=""
+              src={gameArtwork(game.id)?.url}
+            />
+            <PageTitle title={game.name} />
+          </div>
+          <div className="view-filters">
+            {(
+              [
+                ['all', 'All collections', Layers],
+                ['unread', 'Unread', BookOpen],
+                ['read', 'Read', CircleCheck],
+                ['installed', 'Downloaded', HardDrive],
+              ] as const
+            ).map(([value, label, Icon]) => (
+              <button
+                key={value}
+                aria-pressed={view === value}
+                onClick={() => update('view', value)}
               >
-                <option value="all">{t('All groups')}</option>
-                {pjskGroups.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
+                <Icon size={16} />
+                {t(label)}
+              </button>
+            ))}
+          </div>
+          <div className="catalog-filters">
+            <label>
+              {t('Story type')}
+              <select
+                aria-label={
+                  game.id === 'gfl1'
+                    ? t('Story type')
+                    : game.id === 'ba'
+                      ? t('Story category')
+                      : t('Event category')
+                }
+                value={
+                  showEventTypes && eventType !== 'all'
+                    ? `event:${eventType}`
+                    : category
+                }
+                onChange={(e) =>
+                  update(
+                    game.id === 'gfl1' ? 'storyType' : 'category',
+                    e.target.value,
+                  )
+                }
+              >
+                <option value="all">{t('All collections')}</option>
+                {game.id === 'gfl1' ? (
+                  <>
+                    <option value="Main story">{t('Main story')}</option>
+                    <option value="Event">{t('All Events')}</option>
+                    {eventTypes.map((type) => {
+                      const count = events.filter(
+                        (event) =>
+                          event.category === 'Event' &&
+                          event.eventType === type.value,
+                      ).length;
+                      return (
+                        <option
+                          key={type.value}
+                          value={`event:${type.value}`}
+                          disabled={!count}
+                        >
+                          {t(type.label)} ({count})
+                        </option>
+                      );
+                    })}
+                  </>
+                ) : (
+                  categories.map((value) => (
+                    <option key={value} value={value}>
+                      {t(value)}
+                      {game.id === 'ba'
+                        ? t(' ({value0})', {
+                            value0: events.filter(
+                              (event) => event.category === value,
+                            ).length,
+                          })
+                        : ''}
+                    </option>
+                  ))
+                )}
               </select>
+            </label>
+            {game.id === 'pjsk' ? (
+              <label>
+                {t('Story group')}
+                <select
+                  aria-label={t('Story group')}
+                  value={group ?? 'all'}
+                  onChange={(e) => update('group', e.target.value)}
+                >
+                  <option value="all">{t('All groups')}</option>
+                  {pjskGroups.map(({ id, label }) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             ) : null}
             {game.id === 'ba' ? (
-              <select
-                aria-label={t('School')}
-                value={school}
-                onChange={(e) => update('school', e.target.value)}
-              >
-                <option value="all">{t('All schools / affiliations')}</option>
-                {baSchools.map((s) => (
-                  <option value={s.id} key={s.id}>
-                    {s.name} (
-                    {
-                      events.filter((event) =>
-                        featuredSchools(event).some(
-                          (school) => school.id === s.id,
-                        ),
-                      ).length
-                    }
-                    )
-                  </option>
-                ))}
-              </select>
+              <label>
+                {t('School')}
+                <select
+                  aria-label={t('School')}
+                  value={school}
+                  onChange={(e) => update('school', e.target.value)}
+                >
+                  <option value="all">{t('All schools / affiliations')}</option>
+                  {baSchools.map((s) => (
+                    <option value={s.id} key={s.id}>
+                      {s.name} (
+                      {
+                        events.filter((event) =>
+                          featuredSchools(event).some(
+                            (school) => school.id === s.id,
+                          ),
+                        ).length
+                      }
+                      )
+                    </option>
+                  ))}
+                </select>
+              </label>
             ) : null}
           </div>
           <GettingStarted game={game.id} />
@@ -461,7 +604,10 @@ export function CatalogPage() {
     >
       <header className="catalog-content-heading">
         <h2>{game.id === 'ba' ? t('Collections') : t('Events')}</h2>
-        <span className="muted">{filtered.length.toLocaleString()}</span>
+        <span className="muted" role="status" aria-atomic="true">
+          {filtered.length.toLocaleString()}
+        </span>
+        <DownloadSelectionButton />
       </header>
       <div className="catalog-toolbar">
         <label className="search-field">
@@ -469,7 +615,11 @@ export function CatalogPage() {
           <SearchInput
             type="search"
             aria-label={t('Search events')}
-            placeholder={t('Find an event or story…')}
+            placeholder={
+              game.id === 'ba'
+                ? t('Search titles, characters or schools…')
+                : t('Find an event or story…')
+            }
             value={query}
             onValueChange={(value) => update('q', value)}
           />
@@ -479,6 +629,9 @@ export function CatalogPage() {
           value={sort}
           onChange={(e) => update('sort', e.target.value)}
         >
+          {searching ? (
+            <option value="relevance">{t('Best match')}</option>
+          ) : null}
           <option value="story">{t('Source order')}</option>
           <option value="release">{t('Release order · oldest first')}</option>
           <option value="release-newest">
@@ -488,7 +641,7 @@ export function CatalogPage() {
           <option value="title-desc">{t('Title · Z–A')}</option>
           <option value="progress">{t('Reading progress')}</option>
         </select>
-        <CatalogLayout />
+        <CatalogLayout defaultLayout="grid" />
       </div>
       {releaseOrder && undated > 0 ? (
         <p className="muted release-order-note" role="note">
@@ -502,36 +655,62 @@ export function CatalogPage() {
       ) : null}
       {!filtered.length ? (
         <EmptyState
+          action={
+            !events.length && !examples && game.id !== 'gfl2' ? (
+              <Link className="button primary-button" to="/downloads/storage">
+                {t('Live story discovery')}
+              </Link>
+            ) : matches?.size ? (
+              <button className="button" onClick={clearFilters}>
+                {t('Clear filters')}
+              </button>
+            ) : searching && events.length ? (
+              <button className="button" onClick={() => update('q', '')}>
+                {t('Clear search')}
+              </button>
+            ) : undefined
+          }
           title={
-            missingCategory
-              ? t('No imported stories in this category')
-              : missingSchool
-                ? t('No imported stories for this school')
-                : !events.length && !examples
-                  ? t('No events imported yet')
-                  : t('No matching events')
+            searching && events.length
+              ? t('No results for “{query}”', { query: query.trim() })
+              : missingCategory
+                ? t('No imported stories in this category')
+                : missingSchool
+                  ? t('No imported stories for this school')
+                  : !events.length && !examples
+                    ? t('No events imported yet')
+                    : t('No matching events')
           }
         >
-          {missingCategory
-            ? t(
-                '{value0} content has not been imported yet. Choose another category to read the available stories.',
-                { value0: category },
-              )
-            : missingSchool
+          {matches?.size
+            ? t('Other collections match. Clear the filters to see them.')
+            : searching && events.length && game.id === 'ba'
               ? t(
-                  'No stories featuring this school have been imported yet. Choose another school to browse the available collection.',
+                  'Try a character name, school or part of a title in English or Japanese.',
                 )
-              : !events.length && !examples
+              : missingCategory
                 ? t(
-                    'This game has not been connected. Its design fixtures are available under Cross-game design checks.',
+                    '{value0} content has not been imported yet. Choose another category to read the available stories.',
+                    { value0: category },
                   )
-                : game.id === 'pjsk'
-                  ? t('Try another title, category or group.')
-                  : t('Try another title or category.')}
+                : missingSchool
+                  ? t(
+                      'No stories featuring this school have been imported yet. Choose another school to browse the available collection.',
+                    )
+                  : !events.length && !examples
+                    ? t(
+                        game.id === 'gfl2'
+                          ? 'Prepare a local library to read these stories.'
+                          : 'Check for story updates in Downloads to populate this catalog.',
+                      )
+                    : game.id === 'pjsk'
+                      ? t('Try another title, category or group.')
+                      : t('Try another title or category.')}
         </EmptyState>
       ) : (
         <div
           className="catalog-scroll"
+          style={{ '--grid-columns': columns } as React.CSSProperties}
           ref={scroll}
           onScroll={(e) => scrollPositions.set(key, e.currentTarget.scrollTop)}
           aria-label={t('Events')}
@@ -590,6 +769,9 @@ export function CatalogPage() {
                     <button onClick={() => update('sort', 'progress')}>
                       {t('Read')}
                     </button>
+                  </th>
+                  <th scope="col">
+                    <span className="sr-only">{t('Downloads')}</span>
                   </th>
                 </tr>
               </thead>

@@ -1,3 +1,4 @@
+import { PjskSourceChangedError } from './downloads/pjsk-recipe';
 import {
   createContext,
   useCallback,
@@ -9,7 +10,14 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
-import { emptyData, mergeData, parseData, gamePreferences } from './model';
+import {
+  emptyData,
+  mergeData,
+  parseData,
+  gamePreferences,
+  saveProgress,
+  setReadStatus,
+} from './model';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   isBaImport,
@@ -106,6 +114,7 @@ interface Store {
   setData: Dispatch<SetStateAction<AppData>>;
   preferences: (patch: Partial<Preferences>) => void;
   save: (save: ReadingSave) => void;
+  markRead: (episodes: Episode[], read: boolean) => void;
   bookmark: (episode: Episode, save: ReadingSave, label: string) => void;
   notify: (
     message: string,
@@ -389,14 +398,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       })),
     [],
   );
-  const save = useCallback(
-    (value: ReadingSave) =>
-      setData((old) => ({
-        ...old,
-        saves: { ...old.saves, [value.episodeId]: value },
-      })),
-    [],
-  );
+  const save = useCallback((value: ReadingSave) => {
+    const now = Date.now();
+    setData((old) => saveProgress(old, value, now));
+  }, []);
+  const markRead = useCallback((episodes: Episode[], read: boolean) => {
+    const now = Date.now();
+    setData((old) => setReadStatus(old, episodes, read, now));
+  }, []);
   const bookmark = useCallback(
     (episode: Episode, snapshot: ReadingSave, label: string) => {
       const id = `${episode.id}:${snapshot.frames.at(-1)!.node}:${JSON.stringify(snapshot.frames.at(-1)!.answers)}`;
@@ -581,8 +590,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const inventory = new Set(
             initialProgram?.files.map((file) => file.url),
           );
+          // The pinned text includes import-only evidence. For direct PJSK
+          // installs the downloader returns the exact runtime dependencies.
+          const assets =
+            directFiles &&
+            episode.game === 'pjsk' &&
+            !isDynamicPjsk(catalogEpisode)
+              ? catalogEpisode.assets.filter(
+                  (path) => path !== catalogEpisode.content?.url,
+                )
+              : episode.assets;
           const paths = [
-            ...new Set([...episode.assets, ...(directFiles ?? [])]),
+            ...new Set([...assets, ...(directFiles ?? [])]),
           ].filter((url) => !inventory.has(url) || allowed?.has(url));
           const queued = new Set(paths);
           let filesDone = 0;
@@ -809,6 +828,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
               finishedAt: Date.now(),
               bytes,
               total,
+              message:
+                error instanceof PjskSourceChangedError
+                  ? 'Source file changed'
+                  : undefined,
               error:
                 error instanceof Error ? error.message : 'Download failed.',
             },
@@ -981,6 +1004,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setData,
       preferences,
       save,
+      markRead,
       bookmark,
       notify,
       notice,
@@ -1000,6 +1024,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       data,
       preferences,
       save,
+      markRead,
       bookmark,
       notify,
       notice,

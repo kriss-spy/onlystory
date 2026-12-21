@@ -6,7 +6,8 @@ export const normalizeSearch = (value: string) =>
     .normalize('NFD')
     .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .normalize('NFC')
-    .replace(/\s+/g, ' ')
+    .replace(/[’‘']/g, '')
+    .replace(/[\p{P}×\s]+/gu, ' ')
     .trim();
 export function matchesSearch(query: string, values: (string | undefined)[]) {
   const text = normalizeSearch(values.filter(Boolean).join(' '));

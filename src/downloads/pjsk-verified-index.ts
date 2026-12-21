@@ -163,3 +163,31 @@ export async function clearPjskVerifiedIndex(cache?: Cache): Promise<void> {
     await caches.delete(VERIFIED_CACHE).catch(() => {});
   }
 }
+
+// Keep the original cache key immutable. The index is only a hint for finding
+// previously verified replacements on retry, including across browser restarts.
+export function recordPjskRevision(
+  cache: Cache,
+  original: PjskFile,
+  current: PjskFile,
+) {
+  const store = getStore(cache);
+  store.entries.set('revision:' + original.url, pjskFileSignature(current));
+  store.dirty = true;
+}
+
+export function pjskRevision(
+  cache: Cache,
+  original: PjskFile,
+): PjskFile | undefined {
+  const signature = getStore(cache).entries.get('revision:' + original.url);
+  const extension = original.url.match(/\.(mp3|png|webp|mp4)$/)?.[0];
+  const parts = signature?.match(/^(\d+):([a-f0-9]{64}):$/);
+  if (!parts || !extension) return;
+  return {
+    url: '/private/pjsk/assets/' + parts[2] + extension,
+    bytes: Number(parts[1]),
+    sha256: parts[2],
+    sourceUrl: original.sourceUrl,
+  };
+}

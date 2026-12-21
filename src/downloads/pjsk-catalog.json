@@ -75223,28 +75223,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/af47dd2aefd8bb6f1b0e3a3cefb9b71b29264e83a8ef9dbbb3c553ba110ea430.json",
+        "/private/pjsk/assets/ef8e9dfad6cc8bee8bf433a63286691c7fa1cdcba1c6afaa5dea91071bd0dc29.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/bec033cf78b68128a1e1ff82959feaeebd763012e2738d23b845d3d83a08b58f.json"
+          "url": "/private/pjsk/assets/96018145ccc3633e275a7ea48b171595227ecef47a19291e9e268cb27fdf5649.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/af47dd2aefd8bb6f1b0e3a3cefb9b71b29264e83a8ef9dbbb3c553ba110ea430.json",
+        "url": "/private/pjsk/assets/ef8e9dfad6cc8bee8bf433a63286691c7fa1cdcba1c6afaa5dea91071bd0dc29.json",
         "count": 68
       },
       "entryNodeId": "nightcode_01_00:1",
       "acquisition": "pjsk-cn-unit-60000-download-v1"
     },
     "recipe": "pjsk-cn-unit-60000.json.gz",
-    "sha256": "def302774356bce97ca49d91e5c67059ea31558d65627162066c512fc51d94b3",
-    "bytes": 12460,
-    "downloadBytes": 19259390
+    "sha256": "f89bdd8d4506995db15a2aea257095b67590fb5ec6a620d6bc7fccac1f47f16e",
+    "bytes": 12314,
+    "downloadBytes": 18833974,
+    "previous": {
+      "text": "/private/pjsk/assets/af47dd2aefd8bb6f1b0e3a3cefb9b71b29264e83a8ef9dbbb3c553ba110ea430.json",
+      "program": "/private/pjsk/assets/bec033cf78b68128a1e1ff82959feaeebd763012e2738d23b845d3d83a08b58f.json"
+    }
   },
   {
     "episode": {
@@ -75270,28 +75274,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/d027d835e6406ac23f754335f5ea5a4834500ecd7cfa140b51b6c7cfc4078579.json",
+        "/private/pjsk/assets/a6cba32efd6c684f0f9116066bed157309fccba5631bd17170838793295e2806.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/b4ae021e83877e68d30c16395afcd3fc06d86ba2d5cd15fc0d61de9c51c1eb3e.json"
+          "url": "/private/pjsk/assets/3e7f09ea68fcde94966333a3c325ef272d135878526332e6dd76ae56ace91eb2.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/d027d835e6406ac23f754335f5ea5a4834500ecd7cfa140b51b6c7cfc4078579.json",
+        "url": "/private/pjsk/assets/a6cba32efd6c684f0f9116066bed157309fccba5631bd17170838793295e2806.json",
         "count": 65
       },
       "entryNodeId": "nightcode_01_01:0",
       "acquisition": "pjsk-cn-unit-60001-download-v1"
     },
     "recipe": "pjsk-cn-unit-60001.json.gz",
-    "sha256": "c7178a940a9375cbd7097d6c74e95651ff58a41f9bfe12e91bd34d92d1dd8855",
-    "bytes": 12694,
-    "downloadBytes": 12898045
+    "sha256": "bb12b1c5a1ce7e5444277dbbf8c095b1e027b3cc3753d4fb4e48ebbf0d597449",
+    "bytes": 12535,
+    "downloadBytes": 12665256,
+    "previous": {
+      "text": "/private/pjsk/assets/d027d835e6406ac23f754335f5ea5a4834500ecd7cfa140b51b6c7cfc4078579.json",
+      "program": "/private/pjsk/assets/b4ae021e83877e68d30c16395afcd3fc06d86ba2d5cd15fc0d61de9c51c1eb3e.json"
+    }
   },
   {
     "episode": {
@@ -75317,28 +75325,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/b5548a9deefed8259570c429264ed8bef5035768e2dd025843916818103b55a2.json",
+        "/private/pjsk/assets/fb544ca3b184b870a86210e189fc77aef1a7f189d2ad8f4de9a22c2c992b133f.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/5a16681e744e501a0336e21a1059455a22788170b14f45123dfefe474e0aa7ca.json"
+          "url": "/private/pjsk/assets/f25ce060a7b57a9b080a73817c1ae8e273d2676666a191c6b980e6cb905e6181.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/b5548a9deefed8259570c429264ed8bef5035768e2dd025843916818103b55a2.json",
+        "url": "/private/pjsk/assets/fb544ca3b184b870a86210e189fc77aef1a7f189d2ad8f4de9a22c2c992b133f.json",
         "count": 53
       },
       "entryNodeId": "nightcode_01_02:6",
       "acquisition": "pjsk-cn-unit-60002-download-v1"
     },
     "recipe": "pjsk-cn-unit-60002.json.gz",
-    "sha256": "526fbdfe4378eb412dc796e7103149121f0c9eedcfbb4d800565e3f322128027",
-    "bytes": 15805,
-    "downloadBytes": 27919502
+    "sha256": "a8adaaec02cbf3799db596296738efc276fdc1af9f2dcce7a9404eed925632f9",
+    "bytes": 15531,
+    "downloadBytes": 27685435,
+    "previous": {
+      "text": "/private/pjsk/assets/b5548a9deefed8259570c429264ed8bef5035768e2dd025843916818103b55a2.json",
+      "program": "/private/pjsk/assets/5a16681e744e501a0336e21a1059455a22788170b14f45123dfefe474e0aa7ca.json"
+    }
   },
   {
     "episode": {
@@ -75364,28 +75376,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/83a673b3da0acfca42f6d266398a346870048958ae0f77e092af7fad88b04b6d.json",
+        "/private/pjsk/assets/b9fe6bce0ec5f79f319efe3fefccdf1bfbe95c8ae2611ccda8d65ebf51a421b9.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/f32f5b4748cf5712946021de5c62427620d462a0270ff742885134d5cb578e12.json"
+          "url": "/private/pjsk/assets/4d6e97fe12ec1e10cbde8766b215e0823935262add04ab033eafcf7886f06d5b.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/83a673b3da0acfca42f6d266398a346870048958ae0f77e092af7fad88b04b6d.json",
+        "url": "/private/pjsk/assets/b9fe6bce0ec5f79f319efe3fefccdf1bfbe95c8ae2611ccda8d65ebf51a421b9.json",
         "count": 94
       },
       "entryNodeId": "nightcode_01_03:2",
       "acquisition": "pjsk-cn-unit-60003-download-v1"
     },
     "recipe": "pjsk-cn-unit-60003.json.gz",
-    "sha256": "63945e7c7611e3300878143c760e1f572cba9c32055aae155a3f680ad6c8c52e",
-    "bytes": 20562,
-    "downloadBytes": 20564688
+    "sha256": "8232ef688598893f7dbd5f5c4770b036067c031028a7397c321e70cb0f52272d",
+    "bytes": 20421,
+    "downloadBytes": 20334491,
+    "previous": {
+      "text": "/private/pjsk/assets/83a673b3da0acfca42f6d266398a346870048958ae0f77e092af7fad88b04b6d.json",
+      "program": "/private/pjsk/assets/f32f5b4748cf5712946021de5c62427620d462a0270ff742885134d5cb578e12.json"
+    }
   },
   {
     "episode": {
@@ -75411,28 +75427,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/dc7487eafcbeab662288d83e511b2160c70d90f42795a4acb9ccff05bf1ebdd4.json",
+        "/private/pjsk/assets/7e180c96d2480694a8f7687ec5cd55884b8deeaef827e96f2a0497fe49ce3d99.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/3150f4550dc2b87bcb838bcf071883ed4edc109e57e2cbf2768342c700235b1d.json"
+          "url": "/private/pjsk/assets/bd89a6bd74fca962a4e4bdcf143aa94a7a9788b38972c77075305a97de70593e.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/dc7487eafcbeab662288d83e511b2160c70d90f42795a4acb9ccff05bf1ebdd4.json",
+        "url": "/private/pjsk/assets/7e180c96d2480694a8f7687ec5cd55884b8deeaef827e96f2a0497fe49ce3d99.json",
         "count": 104
       },
       "entryNodeId": "nightcode_01_04:4",
       "acquisition": "pjsk-cn-unit-60004-download-v1"
     },
     "recipe": "pjsk-cn-unit-60004.json.gz",
-    "sha256": "dab5db29a24fb26f6434ca9a76e64fe0994f79687fe5d0e0fc683c31f73b9dfa",
-    "bytes": 15424,
-    "downloadBytes": 21838109
+    "sha256": "7ddb50629b2ad778cfdba231a23ee9aee68324c79e68809c973b604288a7180a",
+    "bytes": 15224,
+    "downloadBytes": 21602235,
+    "previous": {
+      "text": "/private/pjsk/assets/dc7487eafcbeab662288d83e511b2160c70d90f42795a4acb9ccff05bf1ebdd4.json",
+      "program": "/private/pjsk/assets/3150f4550dc2b87bcb838bcf071883ed4edc109e57e2cbf2768342c700235b1d.json"
+    }
   },
   {
     "episode": {
@@ -75458,28 +75478,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/22ee2dfcc033ef5c3996644a6c069c5679445c0b9071022b8d245091156ec075.json",
+        "/private/pjsk/assets/bf3a2b893707cb2b8c482586b9ee8e190ee2357473b8040d80325b3502522bc0.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/ebe80535337b531b8c4522c04f1b46d1260ae11275015e32df4e025f2111dce6.json"
+          "url": "/private/pjsk/assets/aab25d9087cd88aad73b155b0f14ca6d810eba22ee4417e410f6f2fc5c3fa60d.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/22ee2dfcc033ef5c3996644a6c069c5679445c0b9071022b8d245091156ec075.json",
+        "url": "/private/pjsk/assets/bf3a2b893707cb2b8c482586b9ee8e190ee2357473b8040d80325b3502522bc0.json",
         "count": 74
       },
       "entryNodeId": "nightcode_01_05:2",
       "acquisition": "pjsk-cn-unit-60005-download-v1"
     },
     "recipe": "pjsk-cn-unit-60005.json.gz",
-    "sha256": "2506dd4aeb21e1ef7ec55f7c551fedf27e46c9e82eff142f61d1a44f29992caf",
-    "bytes": 18321,
-    "downloadBytes": 25241925
+    "sha256": "28ce1eae73528e6bf2d7085d088dd9ff03c55052e9ddb7e017764b6d28b72e48",
+    "bytes": 18166,
+    "downloadBytes": 25019784,
+    "previous": {
+      "text": "/private/pjsk/assets/22ee2dfcc033ef5c3996644a6c069c5679445c0b9071022b8d245091156ec075.json",
+      "program": "/private/pjsk/assets/ebe80535337b531b8c4522c04f1b46d1260ae11275015e32df4e025f2111dce6.json"
+    }
   },
   {
     "episode": {
@@ -75505,28 +75529,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/fbb15d2f65b2cddcfcbc86f2540b4d9b4ad10bc82430fd1be668e62e8d0d5716.json",
+        "/private/pjsk/assets/3a47a114c167764f36f012950d5f1b26af80ff5bab91dd14b6243e7e524531be.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/774ad9b0c3c24cbe589803464cb6789aa13d5064babc83921869df897387f6a9.json"
+          "url": "/private/pjsk/assets/b82238b9ba0ef263f0ecd624a18e9ae850a5072bdafed2c46ee292f88018ee4d.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/fbb15d2f65b2cddcfcbc86f2540b4d9b4ad10bc82430fd1be668e62e8d0d5716.json",
+        "url": "/private/pjsk/assets/3a47a114c167764f36f012950d5f1b26af80ff5bab91dd14b6243e7e524531be.json",
         "count": 82
       },
       "entryNodeId": "nightcode_01_06:2",
       "acquisition": "pjsk-cn-unit-60006-download-v1"
     },
     "recipe": "pjsk-cn-unit-60006.json.gz",
-    "sha256": "fc812875a308ab03ffff2007e1fb455998589e5f53cc85e5ee1cddfe5d9b14a1",
-    "bytes": 20056,
-    "downloadBytes": 27751181
+    "sha256": "cb243722779c9cd5f7dd73ace8e137651325b144897a0d87d7161c11b38542da",
+    "bytes": 19906,
+    "downloadBytes": 27487586,
+    "previous": {
+      "text": "/private/pjsk/assets/fbb15d2f65b2cddcfcbc86f2540b4d9b4ad10bc82430fd1be668e62e8d0d5716.json",
+      "program": "/private/pjsk/assets/774ad9b0c3c24cbe589803464cb6789aa13d5064babc83921869df897387f6a9.json"
+    }
   },
   {
     "episode": {
@@ -75552,28 +75580,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/2f9a8afe7e07224bd91dfec5ca9ebe786996150a3d9cd1847edd810d22317782.json",
+        "/private/pjsk/assets/692f3f187060932d0eee7b8061ab9f963967dff2077eb900c7a02dc88acd96b2.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/e23aec3ed71bd48e4dd6dbba759923e9c75c8a6d8f88475676406d29253afdc7.json"
+          "url": "/private/pjsk/assets/cdf45144be3b13ff9a4a8d257010343e6772d37e65766d99f858233025e081e2.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/2f9a8afe7e07224bd91dfec5ca9ebe786996150a3d9cd1847edd810d22317782.json",
+        "url": "/private/pjsk/assets/692f3f187060932d0eee7b8061ab9f963967dff2077eb900c7a02dc88acd96b2.json",
         "count": 91
       },
       "entryNodeId": "nightcode_01_07:2",
       "acquisition": "pjsk-cn-unit-60007-download-v1"
     },
     "recipe": "pjsk-cn-unit-60007.json.gz",
-    "sha256": "79fa7cde73178aa6062107d26c0fbeec63307e95550501a82218fe964d4e97bb",
-    "bytes": 20363,
-    "downloadBytes": 24637444
+    "sha256": "d7ce7dfba4a2f849f0faf341503a1b955519b44d5e869c9d449005ca32907ce4",
+    "bytes": 20235,
+    "downloadBytes": 24378091,
+    "previous": {
+      "text": "/private/pjsk/assets/2f9a8afe7e07224bd91dfec5ca9ebe786996150a3d9cd1847edd810d22317782.json",
+      "program": "/private/pjsk/assets/e23aec3ed71bd48e4dd6dbba759923e9c75c8a6d8f88475676406d29253afdc7.json"
+    }
   },
   {
     "episode": {
@@ -75599,28 +75631,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/add6a88a08c589bc3ab781b264cdfd09aefdae044731823a2a101d957352baec.json",
+        "/private/pjsk/assets/d498fa4fefafce1a940dcfa2750bcdebea19b70c6bd9b8ff8f700d5b1cd4ac66.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/09ca3bfe9be1d4d2f21eac45a5a9ec026114d84f3dc789b5367e6a9e4b18fd6e.json"
+          "url": "/private/pjsk/assets/44cd9fbcdef62e1352e266cdf9a9abe38c3bdc180b29e75ab89ffa3a880c4f8f.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/add6a88a08c589bc3ab781b264cdfd09aefdae044731823a2a101d957352baec.json",
+        "url": "/private/pjsk/assets/d498fa4fefafce1a940dcfa2750bcdebea19b70c6bd9b8ff8f700d5b1cd4ac66.json",
         "count": 86
       },
       "entryNodeId": "nightcode_01_08:2",
       "acquisition": "pjsk-cn-unit-60008-download-v1"
     },
     "recipe": "pjsk-cn-unit-60008.json.gz",
-    "sha256": "89a5e617dea6a314571629f0c8cb05fdb31afdc220f207ea4db207fc2a9cbfc8",
-    "bytes": 22920,
-    "downloadBytes": 25807283
+    "sha256": "6391bc8b858bfe84ab5bae2ba0b22670ca04208d78f9d0cf5e63e95598f0d692",
+    "bytes": 22720,
+    "downloadBytes": 25568656,
+    "previous": {
+      "text": "/private/pjsk/assets/add6a88a08c589bc3ab781b264cdfd09aefdae044731823a2a101d957352baec.json",
+      "program": "/private/pjsk/assets/09ca3bfe9be1d4d2f21eac45a5a9ec026114d84f3dc789b5367e6a9e4b18fd6e.json"
+    }
   },
   {
     "episode": {
@@ -75646,28 +75682,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/39c9470e8725cf9c3152702c7c41a8d62bd9f3c5a9990f2d8c6ddde7ddbdef39.json",
+        "/private/pjsk/assets/e624bea1c21738db1964635ae049b5ee07692fc3afc75bc47bbeb96acb7c26cb.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/0a151afe256da68c67725141360a69ea37b4d645603c14d5e87c8151adb17946.json"
+          "url": "/private/pjsk/assets/1efd11165e7682f1fdc4284e8b9b4bf9ea35f1b5d0ef205a20cbb23a7e2314b6.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/39c9470e8725cf9c3152702c7c41a8d62bd9f3c5a9990f2d8c6ddde7ddbdef39.json",
+        "url": "/private/pjsk/assets/e624bea1c21738db1964635ae049b5ee07692fc3afc75bc47bbeb96acb7c26cb.json",
         "count": 58
       },
       "entryNodeId": "nightcode_01_09:3",
       "acquisition": "pjsk-cn-unit-60009-download-v1"
     },
     "recipe": "pjsk-cn-unit-60009.json.gz",
-    "sha256": "8b51d8f16cfb677ab200211aabea1f819364671b1401584c7b49b86ffedcd513",
-    "bytes": 10373,
-    "downloadBytes": 15300803
+    "sha256": "d9bafdd68d0fb6191fd3df42e5b44babc8b5bb5dfa11190467b0fcfd93239e0c",
+    "bytes": 10187,
+    "downloadBytes": 15056096,
+    "previous": {
+      "text": "/private/pjsk/assets/39c9470e8725cf9c3152702c7c41a8d62bd9f3c5a9990f2d8c6ddde7ddbdef39.json",
+      "program": "/private/pjsk/assets/0a151afe256da68c67725141360a69ea37b4d645603c14d5e87c8151adb17946.json"
+    }
   },
   {
     "episode": {
@@ -75693,28 +75733,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/77275b43b3c454145aa347a8f24ef4d1f1a240e27482819f0030d1c940f35852.json",
+        "/private/pjsk/assets/54af8a04d4979a0a497111c1a3fac3f42c5bf8b0b322e782880c2cea43659964.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/4c00021549d70f05649d4d657045d85650f3ded25be50527381da51bae403bc4.json"
+          "url": "/private/pjsk/assets/ce9b27ea36a11b8b41f25fa35f2e9f89addde0821230d7900f9299111d35da9f.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/77275b43b3c454145aa347a8f24ef4d1f1a240e27482819f0030d1c940f35852.json",
+        "url": "/private/pjsk/assets/54af8a04d4979a0a497111c1a3fac3f42c5bf8b0b322e782880c2cea43659964.json",
         "count": 87
       },
       "entryNodeId": "nightcode_01_10:8",
       "acquisition": "pjsk-cn-unit-60010-download-v1"
     },
     "recipe": "pjsk-cn-unit-60010.json.gz",
-    "sha256": "f3acfb002bc61c61b4d3445e6dfaadc210efcefc2c0c677fc294e0efda2c676f",
-    "bytes": 20078,
-    "downloadBytes": 25738013
+    "sha256": "875b05c04e3178ca343e2a38239159dd43823ac54d469003058969dd800a6618",
+    "bytes": 19926,
+    "downloadBytes": 25495591,
+    "previous": {
+      "text": "/private/pjsk/assets/77275b43b3c454145aa347a8f24ef4d1f1a240e27482819f0030d1c940f35852.json",
+      "program": "/private/pjsk/assets/4c00021549d70f05649d4d657045d85650f3ded25be50527381da51bae403bc4.json"
+    }
   },
   {
     "episode": {
@@ -75740,28 +75784,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/081c70a78c11a6379089df95a614dced00c089baf5fc3278cf72b689f0427932.json",
+        "/private/pjsk/assets/b19b52abf8b28762ffd45d5023d3b019bcc42fb98d7c08f833e5a1dfce7c2242.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/d95bf38ca27dfa1b1b8b891c56f6d58142c16adec9298b6620c690e28f834af2.json"
+          "url": "/private/pjsk/assets/cb62212abcd59dda8b594c0a6cdc0f9581973fd2617136c8721ff69788473359.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/081c70a78c11a6379089df95a614dced00c089baf5fc3278cf72b689f0427932.json",
+        "url": "/private/pjsk/assets/b19b52abf8b28762ffd45d5023d3b019bcc42fb98d7c08f833e5a1dfce7c2242.json",
         "count": 101
       },
       "entryNodeId": "nightcode_01_11:7",
       "acquisition": "pjsk-cn-unit-60011-download-v1"
     },
     "recipe": "pjsk-cn-unit-60011.json.gz",
-    "sha256": "e9e5018f1aa30cb2254ad2122b6f9a16cd183ab3fc0cec06916ebf693f616c6b",
-    "bytes": 15423,
-    "downloadBytes": 14855079
+    "sha256": "4d237ef5c18c123b0f59bf4cf3b1c924f9c86ea9a0cf449a4712b8402d0463cf",
+    "bytes": 15254,
+    "downloadBytes": 14594735,
+    "previous": {
+      "text": "/private/pjsk/assets/081c70a78c11a6379089df95a614dced00c089baf5fc3278cf72b689f0427932.json",
+      "program": "/private/pjsk/assets/d95bf38ca27dfa1b1b8b891c56f6d58142c16adec9298b6620c690e28f834af2.json"
+    }
   },
   {
     "episode": {
@@ -75787,28 +75835,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/a6bd8bd67d830ac30ac24cf08962e92e0a4fb55a66d3cb14f2ec35acc95d27e3.json",
+        "/private/pjsk/assets/f5d19bfa196eb0ac132b2fe18cfb46f04ee00272255f77d3391e13a826510a69.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/60b42be7c182f0e7a1f045f961967cb224e540ebf1d07ef036cbd4172a80b46e.json"
+          "url": "/private/pjsk/assets/84f43c2f0b15e667121e2ce500062ebe5f69de020be8e261bfa7d4e4985bd6bf.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/a6bd8bd67d830ac30ac24cf08962e92e0a4fb55a66d3cb14f2ec35acc95d27e3.json",
+        "url": "/private/pjsk/assets/f5d19bfa196eb0ac132b2fe18cfb46f04ee00272255f77d3391e13a826510a69.json",
         "count": 71
       },
       "entryNodeId": "nightcode_01_12:2",
       "acquisition": "pjsk-cn-unit-60012-download-v1"
     },
     "recipe": "pjsk-cn-unit-60012.json.gz",
-    "sha256": "b7fc68a52854fea21e798e72c862e22354dd962c101285411ab04836546ccff6",
-    "bytes": 13524,
-    "downloadBytes": 17662342
+    "sha256": "c64f400cab8f529f29d4391d5d1f05138678a4315649cff493b7bb04a7b90892",
+    "bytes": 13343,
+    "downloadBytes": 17406101,
+    "previous": {
+      "text": "/private/pjsk/assets/a6bd8bd67d830ac30ac24cf08962e92e0a4fb55a66d3cb14f2ec35acc95d27e3.json",
+      "program": "/private/pjsk/assets/60b42be7c182f0e7a1f045f961967cb224e540ebf1d07ef036cbd4172a80b46e.json"
+    }
   },
   {
     "episode": {
@@ -75834,28 +75886,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/b7257a39965498ca576405884c5e899af52d66762864624177db01b3058aee17.json",
+        "/private/pjsk/assets/6b2693d6e2062faeb260026ea2f41f89b54f67830a6c43c4103241221103f185.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/bce2f678c7a908d6bb55f993f480f1855991677093822d278b419b375b469f9e.json"
+          "url": "/private/pjsk/assets/91c687b8b2f9ca0fed0f5e9f7f216c09390e73262341ff56b8759f932872ca9a.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/b7257a39965498ca576405884c5e899af52d66762864624177db01b3058aee17.json",
+        "url": "/private/pjsk/assets/6b2693d6e2062faeb260026ea2f41f89b54f67830a6c43c4103241221103f185.json",
         "count": 67
       },
       "entryNodeId": "nightcode_01_13:4",
       "acquisition": "pjsk-cn-unit-60013-download-v1"
     },
     "recipe": "pjsk-cn-unit-60013.json.gz",
-    "sha256": "9efa0ecddc583f72f2880a7bcabace47fcd8fdfbb73c9d70423c152f9e5174cf",
-    "bytes": 8227,
-    "downloadBytes": 10066107
+    "sha256": "469de37da51131385536654bee39cab37bac7b00a2c97720d2a478194296fdba",
+    "bytes": 8033,
+    "downloadBytes": 9818069,
+    "previous": {
+      "text": "/private/pjsk/assets/b7257a39965498ca576405884c5e899af52d66762864624177db01b3058aee17.json",
+      "program": "/private/pjsk/assets/bce2f678c7a908d6bb55f993f480f1855991677093822d278b419b375b469f9e.json"
+    }
   },
   {
     "episode": {
@@ -75881,28 +75937,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/4107a4cd3f124b6118f6fac7d5b18fcac89eb6efbde6891e7e114db3cf9a404e.json",
+        "/private/pjsk/assets/bb5cdc42c717e35f7ef543bbb00e755db4bd1c386cd17106b24dea3c68fc81d8.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/888f7cb3bdeb65ce0abb5dcb4dccb4489b6137b067815733bc525769243b3b8b.json"
+          "url": "/private/pjsk/assets/474ad6b35b0de38eed2a32a9387a7837ce5faf6205e223935125f5285411b56f.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/4107a4cd3f124b6118f6fac7d5b18fcac89eb6efbde6891e7e114db3cf9a404e.json",
+        "url": "/private/pjsk/assets/bb5cdc42c717e35f7ef543bbb00e755db4bd1c386cd17106b24dea3c68fc81d8.json",
         "count": 60
       },
       "entryNodeId": "nightcode_01_14:2",
       "acquisition": "pjsk-cn-unit-60014-download-v1"
     },
     "recipe": "pjsk-cn-unit-60014.json.gz",
-    "sha256": "f11d888502b4cff3dc908b51366d8ba6a071e8e09f66ad384a8381d662b05692",
-    "bytes": 15336,
-    "downloadBytes": 19819175
+    "sha256": "c9cbdc6ebc39a21c6c71cf7198582738639da899cb715115703abf815c32282d",
+    "bytes": 15160,
+    "downloadBytes": 19564148,
+    "previous": {
+      "text": "/private/pjsk/assets/4107a4cd3f124b6118f6fac7d5b18fcac89eb6efbde6891e7e114db3cf9a404e.json",
+      "program": "/private/pjsk/assets/888f7cb3bdeb65ce0abb5dcb4dccb4489b6137b067815733bc525769243b3b8b.json"
+    }
   },
   {
     "episode": {
@@ -75928,28 +75988,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/33a759b41286c266470a874935acb7fe17e23ddf663a40efcee91529986ffc75.json",
+        "/private/pjsk/assets/b3a93716e9ffec1e8b5f06ddc7abf18483912688a393fb6236533002217a22b2.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/be25580169a488e3e4675778abacf288d1cdb5ae04ecbbed7c5eaf641ce734d6.json"
+          "url": "/private/pjsk/assets/4dbb5e3b84ca6a1133b3df577671744eb8e1ec1b592b60d0859a3ee3e954a1bb.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/33a759b41286c266470a874935acb7fe17e23ddf663a40efcee91529986ffc75.json",
+        "url": "/private/pjsk/assets/b3a93716e9ffec1e8b5f06ddc7abf18483912688a393fb6236533002217a22b2.json",
         "count": 67
       },
       "entryNodeId": "nightcode_01_15:2",
       "acquisition": "pjsk-cn-unit-60015-download-v1"
     },
     "recipe": "pjsk-cn-unit-60015.json.gz",
-    "sha256": "aebe7742367178b28bd1ba528eb3d4aada30527188e9234fb4a2ba8124ec1e17",
-    "bytes": 15641,
-    "downloadBytes": 20087872
+    "sha256": "d0b187b77cfd647842ab34e4675ec67fc6e4c9ffe2eeb654f0581f909e08925c",
+    "bytes": 15431,
+    "downloadBytes": 19844796,
+    "previous": {
+      "text": "/private/pjsk/assets/33a759b41286c266470a874935acb7fe17e23ddf663a40efcee91529986ffc75.json",
+      "program": "/private/pjsk/assets/be25580169a488e3e4675778abacf288d1cdb5ae04ecbbed7c5eaf641ce734d6.json"
+    }
   },
   {
     "episode": {
@@ -75975,28 +76039,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/0e5d620ed2e742f73e37716b3af0f785fd3be8c5ba5fb45281865bd739b81199.json",
+        "/private/pjsk/assets/f4fd0264e3d0c389893e1c1528d9ee36d0413f257eeeca68391447beb6ce929c.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/da9c460eb82874f949a650af1ec3b4b31a65244b05f7de119771bc3f34fd296b.json"
+          "url": "/private/pjsk/assets/af5efa49a4c2067e8a14c27478d454193b0137a8f9957760278629e11e21ae78.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/0e5d620ed2e742f73e37716b3af0f785fd3be8c5ba5fb45281865bd739b81199.json",
+        "url": "/private/pjsk/assets/f4fd0264e3d0c389893e1c1528d9ee36d0413f257eeeca68391447beb6ce929c.json",
         "count": 64
       },
       "entryNodeId": "nightcode_01_16:2",
       "acquisition": "pjsk-cn-unit-60016-download-v1"
     },
     "recipe": "pjsk-cn-unit-60016.json.gz",
-    "sha256": "9453598c24621d0de52b08492893231f0089f7ab3c260d81cafbe042eabfcc40",
-    "bytes": 14655,
-    "downloadBytes": 30308277
+    "sha256": "4da86dc248ec1aed089c03033603ddc2277fcbf1dc26f7558b633181a44b3cd5",
+    "bytes": 14409,
+    "downloadBytes": 30066864,
+    "previous": {
+      "text": "/private/pjsk/assets/0e5d620ed2e742f73e37716b3af0f785fd3be8c5ba5fb45281865bd739b81199.json",
+      "program": "/private/pjsk/assets/da9c460eb82874f949a650af1ec3b4b31a65244b05f7de119771bc3f34fd296b.json"
+    }
   },
   {
     "episode": {
@@ -76022,28 +76090,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/4db37516d33e95accab35b4f5dbf09c5630960efba689fa396dba8514dc597b5.json",
+        "/private/pjsk/assets/464016b973596b593fe300b21755c0ef7b74a2138d4042676b9ef138d3e87778.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/3411c4f8773c1b6670ddbb34e53b78aebbd61dd8a019c35c00767c3e05bd4416.json"
+          "url": "/private/pjsk/assets/7adb4714fd0437834f7498766c73fdec37cb646b17609c6ee73633545cc222e7.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/4db37516d33e95accab35b4f5dbf09c5630960efba689fa396dba8514dc597b5.json",
+        "url": "/private/pjsk/assets/464016b973596b593fe300b21755c0ef7b74a2138d4042676b9ef138d3e87778.json",
         "count": 69
       },
       "entryNodeId": "nightcode_01_17:2",
       "acquisition": "pjsk-cn-unit-60017-download-v1"
     },
     "recipe": "pjsk-cn-unit-60017.json.gz",
-    "sha256": "81280aea6bd69ffa7aabf098b4a788b4da28baa35ac402284342e7eb4455c2be",
-    "bytes": 14246,
-    "downloadBytes": 22467720
+    "sha256": "58d5a78543705af366b6ab581dd7cc4a5fc87cfd19328e091fb1d3859c6afc36",
+    "bytes": 14072,
+    "downloadBytes": 22205082,
+    "previous": {
+      "text": "/private/pjsk/assets/4db37516d33e95accab35b4f5dbf09c5630960efba689fa396dba8514dc597b5.json",
+      "program": "/private/pjsk/assets/3411c4f8773c1b6670ddbb34e53b78aebbd61dd8a019c35c00767c3e05bd4416.json"
+    }
   },
   {
     "episode": {
@@ -76069,28 +76141,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/07936e3642807609c1d9d574c9f4a32e27ac44323481142c4e8bff85fa4a383b.json",
+        "/private/pjsk/assets/7d23093c0728515f61bbc9fe02546acd79e105648ba020863223bfbb9dee8d14.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/dbee6e6d4f8e2b513fc978bb67f8d0a66217d776a21c85dcc0c258d12d25aadd.json"
+          "url": "/private/pjsk/assets/87d00b0fb69692ca51af592ed99043af1a40eb35b07dc9073b74c5642fa4183c.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/07936e3642807609c1d9d574c9f4a32e27ac44323481142c4e8bff85fa4a383b.json",
+        "url": "/private/pjsk/assets/7d23093c0728515f61bbc9fe02546acd79e105648ba020863223bfbb9dee8d14.json",
         "count": 99
       },
       "entryNodeId": "nightcode_01_18:2",
       "acquisition": "pjsk-cn-unit-60018-download-v1"
     },
     "recipe": "pjsk-cn-unit-60018.json.gz",
-    "sha256": "cdd140014ec5db0ce31fc9a693ddf988117d8685fef67405cb890eaba44edfeb",
-    "bytes": 20143,
-    "downloadBytes": 21582280
+    "sha256": "f0523c7720f8f155916cb9288e1f16f7d1a08e1b29cbb4a31d14b6af186766df",
+    "bytes": 19994,
+    "downloadBytes": 21319642,
+    "previous": {
+      "text": "/private/pjsk/assets/07936e3642807609c1d9d574c9f4a32e27ac44323481142c4e8bff85fa4a383b.json",
+      "program": "/private/pjsk/assets/dbee6e6d4f8e2b513fc978bb67f8d0a66217d776a21c85dcc0c258d12d25aadd.json"
+    }
   },
   {
     "episode": {
@@ -76117,28 +76193,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/2c8fc102eab3644dabac460417ba84dc4152bd2d6e97979b206fb97eeedb9160.json",
+        "/private/pjsk/assets/76b772edb8670d8fb52b927c40063bbd681ebbf0a143815f8256623e5ef14d9b.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/85ce82fd1d020402a5d900cec1b8503d99a9cbd65580f1d2ce2a73220ff39cce.json"
+          "url": "/private/pjsk/assets/1da06e1616635ce252c673dee342c0f0085615ecd6256540cc7dd22df7a52993.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/2c8fc102eab3644dabac460417ba84dc4152bd2d6e97979b206fb97eeedb9160.json",
+        "url": "/private/pjsk/assets/76b772edb8670d8fb52b927c40063bbd681ebbf0a143815f8256623e5ef14d9b.json",
         "count": 88
       },
       "entryNodeId": "nightcode_01_19:3",
       "acquisition": "pjsk-cn-unit-60019-download-v1"
     },
     "recipe": "pjsk-cn-unit-60019.json.gz",
-    "sha256": "16aae7a189ecfa922c6f6430cc56c1f19e82ff8d17d728be63088e439359748e",
-    "bytes": 22244,
-    "downloadBytes": 35554690
+    "sha256": "0c48287d8d208d18426da1a6a11c46be4bef9e9fa9d9e9b9efb644534ad9a336",
+    "bytes": 21861,
+    "downloadBytes": 33706167,
+    "previous": {
+      "text": "/private/pjsk/assets/2c8fc102eab3644dabac460417ba84dc4152bd2d6e97979b206fb97eeedb9160.json",
+      "program": "/private/pjsk/assets/85ce82fd1d020402a5d900cec1b8503d99a9cbd65580f1d2ce2a73220ff39cce.json"
+    }
   },
   {
     "episode": {
@@ -76164,28 +76244,32 @@
       "textLocales": ["zh-CN"],
       "completionLabel": "本话结束",
       "assets": [
-        "/private/pjsk/assets/c24657d511015f4589414cc4d98466e300781fb121a32ab9003c3944d0b565f2.json",
+        "/private/pjsk/assets/7d8b28953f31af3e2f0a02dfff8a40b64caf349ff803667f1d2ded55b66e7279.json",
         "/vendor/live2dcubismcore.min.js"
       ],
       "nodes": [],
       "renderer": {
         "id": "pjsk",
         "payload": {
-          "url": "/private/pjsk/assets/4e4bf84e56238abc9609a3a18946c3cfaf4fd3e145028ee486fc9dce6a0fdee4.json"
+          "url": "/private/pjsk/assets/51496003acb6aab80554683f946e82e3da075a11365ae91a83a11e59f4411d27.json"
         }
       },
       "content": {
         "format": "pjsk-text-v1",
-        "url": "/private/pjsk/assets/c24657d511015f4589414cc4d98466e300781fb121a32ab9003c3944d0b565f2.json",
+        "url": "/private/pjsk/assets/7d8b28953f31af3e2f0a02dfff8a40b64caf349ff803667f1d2ded55b66e7279.json",
         "count": 77
       },
       "entryNodeId": "nightcode_01_20:5",
       "acquisition": "pjsk-cn-unit-60020-download-v1"
     },
     "recipe": "pjsk-cn-unit-60020.json.gz",
-    "sha256": "7202c8c5f5b2bddb09bd835c76546285f9350359f82a33479488e1785ee7dde3",
-    "bytes": 17661,
-    "downloadBytes": 24701477
+    "sha256": "a0dab098173d28892a5f74df71ab96f192d66a6ae6eae23a255589501f7d3dc1",
+    "bytes": 17489,
+    "downloadBytes": 24439857,
+    "previous": {
+      "text": "/private/pjsk/assets/c24657d511015f4589414cc4d98466e300781fb121a32ab9003c3944d0b565f2.json",
+      "program": "/private/pjsk/assets/4e4bf84e56238abc9609a3a18946c3cfaf4fd3e145028ee486fc9dce6a0fdee4.json"
+    }
   },
   {
     "episode": {

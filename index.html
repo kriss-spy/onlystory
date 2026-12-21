@@ -17,15 +17,68 @@
         const p = JSON.parse(
           localStorage.getItem('onlystory.v1') || '{}',
         ).preferences;
+        if (['ja', 'zh-CN'].includes(p?.uiLocale))
+          document.documentElement.lang = p.uiLocale;
         const theme = p?.theme || 'system';
         document.documentElement.dataset.theme = theme;
         document.documentElement.style.colorScheme =
           theme === 'system' ? 'light dark' : theme;
       } catch {}
     </script>
+    <style>
+      #startup {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 14px;
+        background: light-dark(#f5f6f9, #14171d);
+        color: light-dark(#1b2230, #edf1f7);
+        font:
+          500 15px system-ui,
+          sans-serif;
+      }
+      #startup progress {
+        width: 150px;
+        height: 6px;
+        accent-color: light-dark(#4552ad, #b8c5ff);
+      }
+      #startup a {
+        color: inherit;
+        visibility: hidden;
+        animation: show-reload 0s 12s forwards;
+      }
+      @keyframes show-reload {
+        to {
+          visibility: visible;
+        }
+      }
+      #startup [lang] {
+        display: none;
+      }
+      html:lang(en) #startup [lang='en'],
+      html:lang(ja) #startup [lang='ja'],
+      html:lang(zh-CN) #startup [lang='zh-CN'] {
+        display: inline;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="startup" role="status">
+        <img src="/favicon.svg" width="44" height="44" alt="" />
+        <span lang="en">Opening Onlystory…</span>
+        <span lang="ja">Onlystory を開いています…</span>
+        <span lang="zh-CN">正在打开 Onlystory…</span>
+        <progress aria-hidden="true"></progress>
+        <a href="">
+          <span lang="en">Reload</span>
+          <span lang="ja">再読み込み</span>
+          <span lang="zh-CN">重新加载</span>
+        </a>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

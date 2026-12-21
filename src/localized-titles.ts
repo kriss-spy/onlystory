@@ -42,13 +42,21 @@ export const collectionTitle = (
   locale: Preferences['catalogLocale'],
 ) => localizedTitle(event.title, event.titleLocales, locale);
 
-export const titleSearchValues = (episode: Episode) => [
+export const storyTitles = (episode: Episode) => [
   episode.title,
-  episode.story,
   ...(episode.chapter ? [episode.chapter.title] : []),
   ...Object.values(episode.chapter?.titleLocales ?? {}),
   ...Object.values(episode.titleLocales ?? {}),
-  ...Object.values(episode.collectionLocales ?? {}),
   ...(episode.titleAliases ?? []),
+];
+
+export const collectionTitles = (episode: Episode) => [
+  episode.story,
+  ...Object.values(episode.collectionLocales ?? {}),
   ...(episode.collectionAliases ?? []),
+];
+
+export const titleSearchValues = (episode: Episode) => [
+  ...storyTitles(episode),
+  ...collectionTitles(episode),
 ];

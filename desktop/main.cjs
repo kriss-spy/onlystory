@@ -301,7 +301,7 @@ else {
         converter.cancel();
         mainWindow = null;
       });
-      await mainWindow.loadURL(developmentUrl || ORIGIN + '/library');
+      await mainWindow.loadURL(developmentUrl || ORIGIN + '/');
     })
     .catch((error) => {
       console.error(error);

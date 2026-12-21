@@ -20,9 +20,7 @@ test('download history groups attempts, expands stories and survives reload', as
     ),
   );
   await page.reload();
-  await page
-    .getByRole('link', { name: 'Download history', exact: true })
-    .click();
+  await page.getByRole('link', { name: 'Downloads', exact: true }).click();
   const panel = page.getByRole('main', { name: 'Downloads', exact: true });
   await expect(panel).toBeVisible();
   await expect(page).toHaveURL(/\/downloads$/);
@@ -48,8 +46,8 @@ test('download history groups attempts, expands stories and survives reload', as
   await expect(panel.locator('li')).toHaveCount(2);
   await page.goBack();
   await expect(page).toHaveURL(/\/library$/);
-  const download = page.getByRole('button', {
-    name: 'Select stories to download',
+  const download = page.getByRole('link', {
+    name: 'Downloads',
     exact: true,
   });
   await download.hover();
@@ -99,7 +97,7 @@ test('downloads keep progress and allow adding stories without a sidebar', async
   const size = page.locator('.download-selection-size');
   await expect(size).toContainText(/\d.*new/, { timeout: 30000 });
   const history = page.getByRole('link', {
-    name: 'Download history',
+    name: 'Downloads',
     exact: true,
   });
   await expect(history).toBeVisible();
@@ -117,16 +115,16 @@ test('downloads keep progress and allow adding stories without a sidebar', async
   await page
     .getByRole('button', { name: 'Download selected stories (2)', exact: true })
     .click();
-  await page
-    .getByRole('link', { name: 'Download history', exact: true })
-    .click();
+  await page.getByRole('link', { name: 'Downloads', exact: true }).click();
   const panel = page.getByRole('main', { name: 'Downloads', exact: true });
   await expect(panel.getByRole('progressbar')).toHaveCount(2);
   await expect(
     panel.getByRole('button', { name: 'Cancel download', exact: true }),
   ).toHaveCount(2);
   await page.goBack();
-  await page.getByRole('button', { name: /^Downloading 2 stories/ }).click();
+  await page
+    .getByRole('button', { name: 'Select stories to download' })
+    .click();
   await expect(stories.first()).toBeVisible();
   await expect(history).toBeVisible();
   await history.click();
@@ -143,14 +141,18 @@ test('downloads keep progress and allow adding stories without a sidebar', async
   await page
     .getByRole('button', { name: 'Cancel download selection', exact: true })
     .click();
-  await page.getByRole('button', { name: /^Downloading 2 stories/ }).click();
+  await page
+    .getByRole('button', { name: 'Select stories to download' })
+    .click();
   await stories.first().check();
   await page
     .getByRole('button', { name: 'Download selected stories (1)', exact: true })
     .click();
-  await expect(
-    page.getByRole('button', { name: /^Downloading 3 stories/ }),
-  ).toBeVisible();
+  await expect(page.locator('.transfer-meter')).toHaveAttribute(
+    'aria-valuetext',
+    /^Downloading 3 stories/,
+  );
+  await history.click();
   await page
     .getByRole('button', { name: 'Cancel downloads', exact: true })
     .click();
@@ -214,11 +216,9 @@ test('two windows keep live job ownership and preserve both completed histories'
   await expect(first.getByRole('progressbar')).toBeVisible();
   const other = await context.newPage();
   await other.goto('/manage?examples=1&game=gfl2');
-  await other
-    .getByRole('link', { name: 'Download history', exact: true })
-    .click();
+  await other.getByRole('link', { name: 'Downloads', exact: true }).click();
   const history = other.getByRole('main', { name: 'Downloads', exact: true });
-  await expect(history).toContainText('No downloads yet.');
+  await expect(history).toContainText('No downloads yet');
   await expect(history).not.toContainText('Canceled');
   await other.goBack();
   await other.getByLabel('Search downloads').fill('The last train');
@@ -228,9 +228,7 @@ test('two windows keep live job ownership and preserve both completed histories'
   release();
   await expect(first).toContainText('On this device', { timeout: 30000 });
   await expect(second).toContainText('On this device', { timeout: 30000 });
-  await other
-    .getByRole('link', { name: 'Download history', exact: true })
-    .click();
+  await other.getByRole('link', { name: 'Downloads', exact: true }).click();
   await expect(history.locator('li')).toHaveCount(2);
   await expect(history).not.toContainText('Canceled');
   await other.reload();

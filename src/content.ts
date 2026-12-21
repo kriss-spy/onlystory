@@ -4,6 +4,7 @@ import ilionImport from './generated/gfl2-ilion.json';
 import ilionScenes from './generated/gfl2-ilion-scenes.json';
 import sceneImport from './generated/gfl2-scenes.json';
 import packageImport from './generated/gfl2-packages.json';
+import { withBaTitles } from './ba-search';
 import baImport from './generated/ba-stories.json';
 import { decodeBaChapter } from './playback/ba/text';
 import { decodeTextSection } from './playback/gfl2/text';
@@ -16,7 +17,8 @@ import { eventIdFor, groupStoryEvents } from './catalog';
 import { gameArtwork } from './covers';
 import { decodeGfl1Story } from './playback/gfl1/story';
 import pjskDownloadRecipe from './downloads/pjsk-mmj-01-01.json';
-import { pjskDownloads } from './downloads/pjsk-catalog';
+import { pjskDownloads, pjskDownloadById } from './downloads/pjsk-catalog';
+import { readPjskRevision } from './downloads/pjsk-playback-files';
 import pjskTitles from './pjsk-localized-titles.json';
 import {
   getUserCatalogRevision,
@@ -212,7 +214,10 @@ function syncMergedCatalog() {
   if (rev === cachedMergedRevision) return;
   cachedMergedRevision = rev;
   const userEpisodes = getUserCatalogSnapshot().episodes;
-  cachedMergedEpisodes = mergeEpisodesWithUserCatalog(episodes, userEpisodes);
+  cachedMergedEpisodes = mergeEpisodesWithUserCatalog(
+    episodes,
+    userEpisodes.map(withBaTitles),
+  );
   cachedMergedById = new Map(
     cachedMergedEpisodes.map((episode) => [episode.id, episode]),
   );
@@ -259,21 +264,30 @@ export function loadEpisode(
       'caches' in window
         ? await caches.open('onlystory.media.v1').catch(() => null)
         : null;
-    const cachedText = await cache?.match(url);
-    // Keep the original one-chapter build's downloads readable on upgrade.
-    // Its cache paths must never replace another chapter or a current import.
-    const directText =
-      episode.id === pjskDownloadRecipe.entry.id && !cachedText
-        ? await cache?.match(pjskDownloadRecipe.text.url)
+    const revision =
+      cache && episode.content?.format === 'pjsk-text-v1'
+        ? await readPjskRevision(cache, url)
         : undefined;
-    const response = directText ?? cachedText ?? (await fetch(url));
-    const textEpisode = directText
+    const cachedText = await cache?.match(revision?.text ?? url);
+    // A download can have a local media revision or predate a catalog refresh.
+    const previous =
+      episode.id === pjskDownloadRecipe.entry.id
+        ? {
+            text: pjskDownloadRecipe.text.url,
+            program: pjskDownloadRecipe.program.url,
+          }
+        : pjskDownloadById.get(episode.id)?.previous;
+    const previousText =
+      !cachedText && previous ? await cache?.match(previous.text) : undefined;
+    const response = previousText ?? cachedText ?? (await fetch(url));
+    const pair = previousText ? previous : cachedText ? revision : undefined;
+    const textEpisode = pair
       ? {
           ...episode,
           assets: episode.assets.map((path) =>
-            path === episode.content!.url ? pjskDownloadRecipe.text.url : path,
+            path === url ? pair.text : path,
           ),
-          content: { ...episode.content!, url: pjskDownloadRecipe.text.url },
+          content: { ...episode.content!, url: pair.text },
         }
       : episode;
     if (
@@ -354,12 +368,12 @@ export function loadEpisode(
         ? decodePjskText(input, textEpisode)
         : decodeTextSection(input, episode);
     if (!episode.content?.sceneUrl) {
-      if (directText && (await cache?.match(pjskDownloadRecipe.program.url)))
+      if (pair && (await cache?.match(pair.program)))
         return {
           ...decoded,
           renderer: {
             id: 'pjsk',
-            payload: { url: pjskDownloadRecipe.program.url },
+            payload: { url: pair.program },
           },
         };
       return decoded;

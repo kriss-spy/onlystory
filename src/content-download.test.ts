@@ -67,3 +67,43 @@ it('preserves the original one-chapter build download on upgrade', async () => {
   expect(loaded.content!.url).toBe(legacy.text.url);
   expect(loaded.renderer!.payload).toEqual({ url: legacy.program.url });
 });
+
+it('keeps an installed Nightcord chapter readable after its media refresh', async () => {
+  const { episode, previous } = pjskDownloads.find(
+    (entry) => entry.episode.id === 'pjsk-cn-unit-60000',
+  )!;
+  const prior = {
+    [previous!.text]: chapterText(episode),
+    [previous!.program]: {},
+  };
+  cacheWith(prior);
+  const loaded = await loadEpisode(episode, true);
+  expect(loaded.content!.url).toBe(previous!.text);
+  expect(loaded.assets).toContain(previous!.text);
+  expect(loaded.renderer!.payload).toEqual({ url: previous!.program });
+
+  cacheWith({ ...prior, [episode.content!.url]: chapterText(episode) });
+  const updated = await loadEpisode(episode, true);
+  expect(updated.content!.url).toBe(episode.content!.url);
+  expect(updated.renderer).toEqual(episode.renderer);
+});
+
+it('resolves a refreshed chapter to its local text and program after reopening offline', async () => {
+  const { episode } = pjskDownloads.find(
+    (item) => item.episode.id === 'pjsk-cn-unit-50000',
+  )!;
+  const { revisionPath } = await import('./downloads/pjsk-playback-files');
+  const pair = {
+    text: '/private/pjsk/assets/' + 'a'.repeat(64) + '.json',
+    program: '/private/pjsk/assets/' + 'b'.repeat(64) + '.json',
+  };
+  cacheWith({
+    [revisionPath(episode.content!.url)]: pair,
+    [pair.text]: chapterText(episode),
+    [pair.program]: {},
+  });
+  const loaded = await loadEpisode(episode, true);
+  expect(loaded.content!.url).toBe(pair.text);
+  expect(loaded.renderer!.payload).toEqual({ url: pair.program });
+  expect(loaded.assets).not.toContain(episode.content!.url);
+});

@@ -2,6 +2,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve, extname, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { baLibraryServer } from './ba-library-server.mjs';
 import { createPjskDeferred } from './pjsk-deferred.mjs';
 import {
   libraryRoot,
@@ -31,8 +32,9 @@ export function libraryMiddleware(
   publicRoot,
   frontendRoot,
   additionalRoots = [],
-  { deferredFetcher } = {},
+  { deferredFetcher, baDownloader } = {},
 ) {
+  const ba = baLibraryServer(baDownloader);
   let indexTime = -1,
     aliases = {};
   const deferredCaches = [...new Set([...additionalRoots, publicRoot])].map(
@@ -163,6 +165,7 @@ export function libraryMiddleware(
       res.end();
       return;
     }
+    if (pathname.startsWith('/api/ba/')) return ba(req, res);
     if (
       pathname === '/onlystory-local-library.json' &&
       ['GET', 'HEAD'].includes(req.method)

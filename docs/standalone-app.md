@@ -35,11 +35,18 @@ Linux launch, audio, downloads or offline restart; those checks must run on Linu
 The Linux archive is portable and has no installer. Its saved library uses the
 current user's app-data directory, rather than the extracted application folder.
 
-Browse a game's catalog and press the header's download button to enter
-multi-select mode. Select events, or individual stories inside an event, then
-press the same button again to download. The button shows a circular progress
-indicator while the queue runs. The adjacent cancel button stops the queue;
-Escape exits selection before downloading. Supported sources are:
+Onlystory opens the last game you used. Use the game switcher to browse
+another catalog. Click **Download** on an event, chapter or story to save it
+offline. Open a story and choose **Download & Read** to start reading as soon
+as the files are ready. Right-click or use **…** for more actions, including
+marking stories read and removing downloaded media.
+
+For a batch, choose **Select**, tick events or stories, then click **Download**
+with the selected count. Escape exits selection. **Downloads** shows active
+transfers. Open **Queue** to cancel, retry or review past transfers, **Installed**
+to manage offline stories, and **Storage** to check space and sync catalogs.
+
+## Supported sources
 
 - Every imported Blue Archive JP story in the pinned library: Japanese text,
   Spine models, backgrounds, voices, music, effects and supported movies.
@@ -175,7 +182,7 @@ For local development, keep the Vite library server running in the existing
 
 ```powershell
 npm run desktop:prepare
-$env:ONLYSTORY_DEV_URL='http://127.0.0.1:4173/library'
+$env:ONLYSTORY_DEV_URL='http://127.0.0.1:4173/'
 npm run desktop:dev
 ```
 

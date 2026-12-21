@@ -22,6 +22,9 @@ export function SearchInput({
   }, [value]);
   return (
     <input
+      spellCheck={false}
+      autoCapitalize="none"
+      autoCorrect="off"
       {...props}
       value={draft}
       onCompositionStart={() => {

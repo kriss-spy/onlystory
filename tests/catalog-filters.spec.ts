@@ -57,7 +57,7 @@ test('category filter omits Side story and old side-story links show all collect
   await page.getByRole('link', { name: 'Back', exact: true }).click();
   await expect(category).toHaveValue('Event');
   await expect(page.getByRole('combobox', { name: 'Event order' })).toHaveValue(
-    'release-newest',
+    'relevance',
   );
   await expect(page.locator('.event-row')).toHaveCount(1);
 });
@@ -99,12 +99,20 @@ test('BA filters support main, group, mini, relationship and event stories indep
   }
   await category.selectOption('Event');
   await page.getByRole('searchbox', { name: 'Search events' }).fill('ヒナ');
-  await expect(page.locator('.event-row')).toHaveCount(1);
-  await page.getByRole('link', { name: /ヒナ委員長/ }).click();
+  const firstMatch = page.locator('.event-row').first();
+  await expect(firstMatch.locator('h2')).toContainText('ヒナ委員長');
+  await expect(
+    page
+      .locator('.catalog-match')
+      .filter({ hasText: 'Featuring ヒナ' })
+      .first(),
+  ).toBeVisible();
+  const matches = await page.locator('.event-row').count();
+  await firstMatch.getByRole('link').click();
   await page.getByRole('link', { name: 'Back', exact: true }).click();
   await expect(category).toHaveValue('Event');
   await expect(
     page.getByRole('searchbox', { name: 'Search events' }),
   ).toHaveValue('ヒナ');
-  await expect(page.locator('.event-row')).toHaveCount(1);
+  await expect(page.locator('.event-row')).toHaveCount(matches);
 });

@@ -110,3 +110,106 @@ test('serves a separate PJSK library alongside the main media library', async ()
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('BA sync only serves verified databases from an approved, same-origin catalog request', async (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'onlystory-ba-sync-'));
+  const base = 'https://prod-clientpatch.bluearchiveyostar.com/r100';
+  const db = base + '/TableBundles/ExcelDB.db';
+  const file = resolve(root, 'ExcelDB.db');
+  writeFileSync(file, 'test');
+  const requested = [];
+  const baDownloader = {
+    async fetchAllowlisted(url) {
+      requested.push(url);
+      return {
+        bytes: Buffer.from(
+          JSON.stringify({ Table: { 'ExcelDB.db': { Size: 4, Crc: 42 } } }),
+        ),
+      };
+    },
+    async ensureCatalogAsset(spec) {
+      assert.deepEqual(spec, { url: db, bytes: 4, crc: '42' });
+      return { file, bytes: 4 };
+    },
+  };
+  const server = createServer(
+    libraryMiddleware(root, root, [], { baDownloader }),
+  );
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => {
+    server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const api = `http://127.0.0.1:${server.address().port}/api/ba/`;
+  const headers = { 'X-Onlystory-Sync': '1' };
+  const get = (path) => fetch(api + path, { headers });
+  assert.deepEqual(await (await fetch(api + 'capabilities.json')).json(), {
+    blueArchiveSync: true,
+  });
+  const catalog =
+    'catalog?url=' +
+    encodeURIComponent(base + '/TableBundles/TableCatalog.json');
+  const database = 'database?url=' + encodeURIComponent(db) + '&bytes=4&crc=';
+  assert.equal((await get(database + '42')).status, 409);
+  assert.equal((await fetch(api + catalog)).status, 403);
+  assert.equal(
+    (
+      await fetch(api + catalog, {
+        headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' },
+      })
+    ).status,
+    403,
+  );
+  for (const url of [
+    'https://localhost/TableBundles/TableCatalog.json',
+    'https://attacker.example/TableBundles/TableCatalog.json',
+    base + '/unrelated.json',
+    base + '/TableBundles/ExcelDB.db',
+    base + '/../TableBundles/TableCatalog.json',
+  ]) {
+    assert.equal(
+      (await get('catalog?url=' + encodeURIComponent(url))).status,
+      400,
+    );
+  }
+  assert.deepEqual(requested, []);
+  assert.equal((await get(catalog)).status, 200);
+  assert.equal((await get(database + '43')).status, 409);
+  const result = await get(database + '42');
+  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.equal(await result.text(), 'test');
+  baDownloader.ensureCatalogAsset = async () => {
+    throw Error('Catalog checksum mismatch');
+  };
+  assert.equal((await get(database + '42')).status, 502);
+});
+
+test('JP binary table metadata identifies ExcelDB and rejects incomplete entries', async () => {
+  const { excelFromTableBytes } = await import('./ba-library-server.mjs');
+  const name = Buffer.from('ExcelDB.db');
+  const int = (n) => {
+    const b = Buffer.alloc(4);
+    b.writeInt32LE(n);
+    return b;
+  };
+  const text = Buffer.concat([int(~name.length), int(name.length), name]);
+  const data = Buffer.concat([
+    Buffer.from([2]),
+    int(1),
+    text,
+    Buffer.from([8]),
+    text,
+    int(4096),
+    int(0),
+    int(42),
+    int(0),
+    int(0),
+    int(-1),
+  ]);
+  assert.deepEqual(excelFromTableBytes(data), {
+    Name: 'ExcelDB.db',
+    Size: 4096,
+    Crc: 42,
+  });
+  assert.throws(() => excelFromTableBytes(data.subarray(0, -1)));
+});

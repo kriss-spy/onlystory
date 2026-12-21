@@ -14,13 +14,11 @@ Each collection contains several individually readable stories. School filters a
 
 ## Download a whole collection
 
-1. In the catalog, press the **download button** in the top bar to enter selection mode.
-2. Tick the checkbox beside the collection you want. This selects all its downloadable stories without opening the collection. You can select more than one collection.
-3. Press the download button again. Its badge shows how many stories you selected.
-4. Open **Download history**, the clock button beside the download button, to follow downloading and preparation. Keep Onlystory open until the stories show **Downloaded**.
-5. Open the collection and choose its first story to read.
+1. Click **Download** on a collection. Choose **Download remaining** if you already have some stories.
+2. Open **Downloads → Queue** to follow progress. Keep Onlystory open until the stories show **Downloaded**.
+3. Open the collection and choose its first story to read.
 
-To download just one story, open its collection, choose the story and use **Download and import**. You can also select individual stories with the top-bar download button inside a collection.
+To download and read just one story, open it and choose **Download & Read**. For a batch, choose **Select**, tick the collections or stories you want, then click **Download** with the selected count.
 
 The first download can be much larger than the installed story. Several stories depend on the same original asset packs and story databases. Onlystory downloads, checks and converts these files locally, then reuses shared files for later stories. Preparation can continue after the network transfer finishes.
 
@@ -69,6 +67,10 @@ Some original native 3D cutscenes cannot play in the reader. When a notice offer
 
 ## Using the browser version
 
-BA in the browser requires you to download the listed original files yourself, then select those files or their folder for import. The desktop app fetches them directly. Both prepare stories locally, but their downloaded libraries are separate.
+Open **Downloads → Storage → Sync Blue Archive** to discover new stories in the desktop app or a browser connected to an Onlystory library server. A static web host cannot sync the Blue Archive catalog. Use **Import BA local folder** on the same screen to discover stories from your own files.
+
+The first browser sync transfers about 220 MB for JP or 330 MB for Global. Choose the region under **Blue Archive schema & endpoint config**. If the publisher’s version service is unavailable, the server can use the matching verified database for the bundled schema. A version marked **snapshot** may omit recent releases. After the first sync, automatic startup checks skip the database when its version is unchanged.
+
+Catalog sync adds story listings. Playing a pinned story in the browser requires you to download the listed original files yourself, then select those files or their folder for import. The desktop app fetches them directly. Both prepare stories locally, but their downloaded libraries are separate.
 
 Follow [web setup and BA file imports](standalone-app.md#using-the-web-app) for the browser workflow. For development tools and local-library preparation, see the [asset setup guide](asset-setup-for-agents.md#blue-archive).

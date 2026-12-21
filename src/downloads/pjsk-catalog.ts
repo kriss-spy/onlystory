@@ -6,6 +6,7 @@ export const pjskDownloads = (
   data as {
     episode: Episode;
     recipe: string;
+    previous?: { text: string; program: string };
     sha256: string;
     bytes: number;
     downloadBytes: number;
