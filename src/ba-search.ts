@@ -1,3 +1,4 @@
+import routeData from './ba-route-data.json';
 import reference from './ba-search-index.json';
 import translations from './ba-localized-titles.json';
 import { normalizeSearch } from './search';
@@ -33,6 +34,23 @@ export function withBaTitles(episode: Episode): Episode {
       { titleLocales?: TitleLocales; collectionLocales?: TitleLocales }
     >
   )[`ba-jp-${group}`];
+  // SpecialOperation (Decagrammaton) was discovered in generic buckets.
+  // Retain the collection URL, including for catalogs already on disk.
+  const exChapter =
+    routeData.chapters.findIndex((groups) => groups.includes(Number(group))) +
+    1;
+  if (exChapter && /^Blue Archive Collection \d+$/.test(episode.story)) {
+    return {
+      ...episode,
+      category: 'Main story',
+      story: `Vol. EX デカグラマトン編 · 第${exChapter}章`,
+      collectionLocales: {
+        en: `Vol. EX Decagrammaton · Chapter ${exChapter}`,
+        ...episode.collectionLocales,
+      },
+      collectionAliases: [...(episode.collectionAliases ?? []), episode.story],
+    };
+  }
   if (!collection && !localized) return episode;
   const placeholder =
     /^(?:Event \d+|Group Story \d+|Main Vol\.\d+ Ch\.\d+)$/.test(episode.story);

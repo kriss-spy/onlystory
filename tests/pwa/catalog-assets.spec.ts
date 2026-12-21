@@ -33,7 +33,7 @@ test('desktop library renders bundled game covers online and after an offline re
     ).toEqual(Object.keys(covers.games).map(() => true));
   };
   try {
-    await page.goto(host.origin + '/library');
+    await page.goto(host.origin + '/games');
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     await checkCovers();
     await context.setOffline(true);
@@ -84,6 +84,7 @@ test('release catalog artwork and app language survive a cold offline launch', a
     await context.setOffline(true);
     const offline = await context.newPage();
     await offline.goto(host.origin + '/library');
+    await expect(offline).toHaveURL(/\/games\/[^/]+$/);
     await expect(offline.locator('html')).toHaveAttribute('lang', 'ja');
     const failures = await offline.evaluate(async (urls) => {
       const failed = [];

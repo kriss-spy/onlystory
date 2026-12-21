@@ -237,7 +237,7 @@ test('failures stay local, unknown scenes block skipping, and invalid URLs expla
     page.getByRole('heading', { name: 'Server session expired' }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Return to device library' }).click();
-  await expect(page).toHaveURL(/library/);
+  await expect(page).toHaveURL(/\/games$/);
 });
 
 test('download cancellation, retry, navigation and cached media are real', async ({
@@ -254,7 +254,9 @@ test('download cancellation, retry, navigation and cached media are real', async
       }),
     });
   let release!: () => void;
-  await page.route('**/demo/platform.svg', async (route) => {
+  // Hold the asset we fail on retry. Other files may already be cached
+  // before cancellation because the downloader fetches them concurrently.
+  await page.route('**/demo/voice.wav', async (route) => {
     await new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -273,7 +275,7 @@ test('download cancellation, retry, navigation and cached media are real', async
   await row.getByRole('button', { name: /Cancel download/ }).click();
   await expect(row).toContainText('Download canceled');
   release();
-  await page.unroute('**/demo/platform.svg');
+  await page.unroute('**/demo/voice.wav');
   await page.route('**/demo/voice.wav', (route) =>
     route.fulfill({ status: 503, body: 'unavailable' }),
   );
@@ -288,7 +290,9 @@ test('download cancellation, retry, navigation and cached media are real', async
   );
   await page.unroute('**/demo/voice.wav');
   await row.getByRole('button', { name: /Retry download/ }).click();
-  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await page
+    .getByRole('link', { name: 'onlystory · Catalog', exact: true })
+    .click();
   await expect(
     page.getByText('“A signal after midnight” is available on this device.'),
   ).toBeVisible();

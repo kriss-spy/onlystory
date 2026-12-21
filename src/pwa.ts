@@ -115,6 +115,9 @@ export function startAppInstallation() {
       if (restarting) location.reload();
     });
   const checkWhenVisible = () => {
+    // The desktop worker can only refresh the locally bundled shell. It
+    // cannot report whether a newer desktop release is available.
+    if (window.onlystoryDesktop) return;
     if (
       document.visibilityState === 'visible' &&
       navigator.onLine &&

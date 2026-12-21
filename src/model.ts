@@ -168,6 +168,7 @@ export interface Frame {
   answers: Record<string, string>;
 }
 export interface ReadingSave {
+  route?: 'main' | 'chronology';
   episodeId: string;
   frames: Frame[];
   seen: string[];
@@ -225,6 +226,7 @@ export interface Preferences {
   textVariant: 'male' | 'female';
   playerName: string;
   autoSyncOnStartup?: boolean;
+  startupGame?: GameId;
 }
 export interface AppData {
   version: 1;
@@ -570,7 +572,15 @@ export function passageUrl(
 ): string {
   const params = new URLSearchParams(extra);
   const frame = save.frames.at(-1)!;
-  params.set('line', frame.node);
+  // Discovery has no compiled entry yet. Row zero may be a scene command.
+  if (
+    episode.acquisition === 'ba-live-v1' &&
+    !episode.nodes.length &&
+    frame.node === episode.entryNodeId &&
+    save.frames.length === 1
+  )
+    params.delete('line');
+  else params.set('line', frame.node);
   if (
     new Set(save.frames.map((frame) => frame.node)).size !== save.frames.length
   ) {
@@ -589,7 +599,7 @@ export function passageUrl(
   } else if (Object.keys(frame.answers).length)
     params.set('choices', JSON.stringify(frame.answers));
   else params.delete('choices');
-  return `/read/${episode.game}/${episode.id}?${params}`;
+  return `/read/${episode.game}/${episode.id}${params.size ? '?' + params : ''}`;
 }
 
 // GFL1 variants retain their original source row. Canonical links may name that
@@ -616,6 +626,14 @@ export function restorePassage(
   line: string,
   choices: string | null,
 ): ReadingSave {
+  // Older discovery links used :0 for every BA chapter, even before compilation.
+  if (
+    episode.acquisition === 'ba-live-v1' &&
+    !choices &&
+    line === episode.id.split('-').at(-1) + ':0' &&
+    !episode.nodes.some((n) => n.id === line)
+  )
+    return startSave(episode);
   let answers: Record<string, string | string[]> = {};
   if (choices) {
     const value: unknown = JSON.parse(choices);
@@ -793,6 +811,9 @@ export function parseSave(value: unknown): ReadingSave | null {
     return null;
   return {
     episodeId: value.episodeId,
+    ...(value.route === 'main' || value.route === 'chronology'
+      ? { route: value.route }
+      : {}),
     frames: value.frames as Frame[],
     seen: value.seen,
     completed: value.completed === true,
@@ -822,6 +843,7 @@ export function parseData(input: unknown): AppData {
       source: ['device', 'server-preview'],
       textVariant: ['male', 'female'],
       catalogLayout: ['list', 'table', 'grid'],
+      startupGame: ['gfl2', 'pjsk', 'ba', 'gfl1'],
     }))
       if (allowed.includes(p[key] as string))
         Object.assign(data.preferences, { [key]: p[key] });

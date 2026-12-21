@@ -88,7 +88,7 @@ test('real GFL2 opening plays original text, CGs and looped audio through the sh
   test.skip(!available, 'Import the local GFL2 prototype first.');
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto('/library');
+  await page.goto('/games');
   await expect(page.getByText('The last train', { exact: true })).toHaveCount(
     0,
   );
@@ -215,7 +215,7 @@ test('real GFL2 opening plays original text, CGs and looped audio through the sh
   await expect
     .poll(async () => (await diagnostics(page)).playing.length)
     .toBe(0);
-  await page.goto('/library');
+  await page.goto('/games');
   await expect(page.getByRole('heading', { name: 'Your games' })).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -3962,6 +3962,27 @@ input[type='file'].sr-only,
 .catalog-content .catalog-toolbar .search-field {
   min-width: min(220px, 100%);
 }
+.catalog-resume {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  color: var(--accent);
+  background: var(--soft);
+  border-radius: 8px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.catalog-resume:hover {
+  text-decoration: underline;
+}
+.catalog-resume span {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .catalog-content > .release-order-note {
   max-height: 76px;
   overflow: auto;

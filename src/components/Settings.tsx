@@ -6,6 +6,7 @@ import { games, allEpisodes } from '../content';
 import { gamePreferences } from '../model';
 import { useStore } from '../store';
 import type { GameId, Preferences } from '../model';
+import { BaVoiceImport } from './BaVoiceImport';
 import { AppInstallation } from './AppInstallation';
 import { catalogTitleLocales, originalTitleLocales } from '../localized-titles';
 
@@ -456,9 +457,33 @@ export function Settings({ onNavigate }: { onNavigate?: () => void }) {
             {number('voiceVolume', t('Voice volume'), 0, 1, 0.05)}
           </section>
         ) : null}
+        {view === 'audio' && (scope === 'defaults' || scope === 'ba') ? (
+          <BaVoiceImport />
+        ) : null}
         {view === 'library' ? (
           <section>
             <h3>{t('Library')}</h3>
+            <label className="setting">
+              {t('Startup game')}
+              <select
+                aria-label={t('Startup game')}
+                value={data.preferences.startupGame ?? ''}
+                onChange={(event) =>
+                  preferences({
+                    startupGame: games.find(
+                      (game) => game.id === event.target.value,
+                    )?.id,
+                  })
+                }
+              >
+                <option value="">{t('Last opened')}</option>
+                {games.map((game) => (
+                  <option key={game.id} value={game.id}>
+                    {game.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="setting">
               {t('Source')}
               <select

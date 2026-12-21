@@ -274,5 +274,49 @@
   "Choosing the first response in {seconds} seconds.": {
     "zh-CN": "将在 {seconds} 秒后选择第一项。",
     "ja": "{seconds}秒後に最初の選択肢を選びます。"
+  },
+  "Blue Archive voices": {
+    "zh-CN": "蔚蓝档案语音",
+    "ja": "ブルーアーカイブのボイス"
+  },
+  "Add local clips for lines without official voices. Name files group_row.mp3, .ogg or .wav using the zero-based script row, for example {filename}. Matching imports are replaced.": {
+    "zh-CN": "为没有官方语音的台词添加本地录音。文件名格式为组号_行号.mp3、.ogg 或 .wav，脚本行号从 0 开始，例如 {filename}。已导入的同一行语音将被替换。",
+    "ja": "公式ボイスのないセリフに端末の音声を追加します。ファイル名はグループ番号_行番号.mp3、.ogg または .wav です。スクリプトの行番号は 0 から始まります（例：{filename}）。同じ行のインポート済み音声は置き換えられます。"
+  },
+  "Import voice clips": {
+    "zh-CN": "导入语音",
+    "ja": "ボイスをインポート"
+  },
+  "Remove voices": {
+    "zh-CN": "移除语音",
+    "ja": "ボイスを削除"
+  },
+  "Remove all imported voices": {
+    "zh-CN": "移除所有已导入的语音",
+    "ja": "インポートしたボイスをすべて削除"
+  },
+  "Local voice clips: {count}": {
+    "zh-CN": "本地语音：{count} 条",
+    "ja": "端末のボイス：{count} 件"
+  },
+  "Saving voice clips…": {
+    "zh-CN": "正在保存语音…",
+    "ja": "ボイスを保存中…"
+  },
+  "Local voice storage is unavailable.": {
+    "zh-CN": "本地语音存储不可用。",
+    "ja": "端末のボイス保存領域を利用できません。"
+  },
+  "Choose a nonempty audio file for each passage, with no duplicate IDs.": {
+    "zh-CN": "请为每段台词选择一个非空的音频文件，且不要重复使用相同的 ID。",
+    "ja": "各パッセージに空でない音声ファイルを 1 つずつ選択してください。ID の重複はできません。"
+  },
+  "Could not save voice changes. Check available storage and try again.": {
+    "zh-CN": "语音更改无法保存。请检查剩余存储空间后重试。",
+    "ja": "ボイスの変更を保存できませんでした。空き容量を確認して再試行してください。"
+  },
+  "Text mode shows the original script and speaker names. Dialogue uses official voices when available and imported clips for unvoiced lines.": {
+    "zh-CN": "文本模式显示原始剧本和说话人姓名。对话优先使用官方语音，无官方语音的台词会播放已导入的录音。",
+    "ja": "テキストモードでは原文と話者名を表示します。セリフには公式ボイスを優先し、ボイスのない行ではインポートした音声を再生します。"
   }
 }

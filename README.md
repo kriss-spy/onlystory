@@ -14,6 +14,8 @@ Read stories from **Blue Archive, Project SEKAI, and Girls' Frontline 1 & 2** in
 
 Windows apps are unsigned. Linux needs a graphical desktop and Electron's system libraries. See the release notes for verification details and checksums.
 
+To update the desktop app, open **Settings → Library → Check for updates** and follow the GitHub release link. If your version lacks this button, use **Get the latest release** above. Downloads and installation are manual.
+
 ## Get started
 
 [Watch the Blue Archive demo on YouTube](https://youtu.be/5lmKZqsqZWI).

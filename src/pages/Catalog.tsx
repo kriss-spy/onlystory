@@ -11,10 +11,12 @@ import {
   Download,
   BookOpen,
   CircleCheck,
+  Play,
+  Route,
   Layers,
   HardDrive,
 } from 'lucide-react';
-import { gameById } from '../content';
+import { episodeById, gameById } from '../content';
 import { compareReleaseDates, groupStoryEvents } from '../catalog';
 import { catalogEventUrl, catalogMode, catalogSource } from '../catalog-source';
 import { isInstalled, useStore } from '../store';
@@ -36,7 +38,8 @@ import { normalizeSearch } from '../search';
 import { CatalogLayout } from '../components/CatalogLayout';
 import { TextLanguages } from '../components/TextLanguages';
 import { gamePreferences, isRead } from '../model';
-import { collectionTitle } from '../localized-titles';
+import { readerUrl, routeUrl } from '../reading-routes';
+import { collectionTitle, episodeTitle } from '../localized-titles';
 import { SearchInput } from '../components/SearchInput';
 import {
   DownloadCheckbox,
@@ -278,10 +281,24 @@ export function CatalogPage() {
       <main className="page">
         <EmptyState
           title={t('Game not found')}
-          action={<Link to="/library">{t('Return to library')}</Link>}
+          action={<Link to="/games">{t('Return to library')}</Link>}
         />
       </main>
     );
+  const recent = Object.values(data.saves)
+    .filter((save) => {
+      const episode = episodeById(save.episodeId);
+      return (
+        episode?.game === game.id &&
+        !save.completed &&
+        !isRead(data, episode) &&
+        (examples
+          ? !episode.origin
+          : episode.origin === 'game' && !!episode.preview === previews)
+      );
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const resume = recent && episodeById(recent.episodeId);
   const render = (index: number, start?: number) => {
     const event = filtered[index];
     const cover = eventArtwork(event);
@@ -607,8 +624,28 @@ export function CatalogPage() {
         <span className="muted" role="status" aria-atomic="true">
           {filtered.length.toLocaleString()}
         </span>
+        {game.id === 'ba' && !examples && !selection.selecting && (
+          <Link
+            className="button"
+            to={routeUrl(recent?.route ?? 'chronology')}
+            state={{ from: location.pathname + location.search }}
+          >
+            <Route size={16} />
+            {t('Reading routes')}
+          </Link>
+        )}
         <DownloadSelectionButton />
       </header>
+      {resume && !selection.selecting ? (
+        <Link
+          className="catalog-resume"
+          to={readerUrl(resume, recent, recent.route)}
+        >
+          <Play size={15} aria-hidden="true" />
+          {t('Continue reading')}
+          <span>{episodeTitle(resume, titleLocale)}</span>
+        </Link>
+      ) : null}
       <div className="catalog-toolbar">
         <label className="search-field">
           <Search size={17} />

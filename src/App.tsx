@@ -7,14 +7,22 @@ import { LibraryPage } from './pages/Library';
 import { CatalogPage } from './pages/Catalog';
 import { EventPage } from './pages/Event';
 import { ReaderRoute } from './pages/Reader';
+import { ReadingRoutePage } from './pages/ReadingRoute';
 import { BookmarksPage } from './pages/Bookmarks';
 import { DownloadsPage } from './pages/Downloads';
 import { activeGame } from './active-game';
+import { useStore } from './store';
 import { LabPage } from './pages/Lab';
 import { useI18n } from './i18n';
 
 function StartPage() {
-  return <Navigate to={`/games/${activeGame()}`} replace />;
+  const { data } = useStore();
+  return (
+    <Navigate
+      to={`/games/${data.preferences.startupGame ?? activeGame()}`}
+      replace
+    />
+  );
 }
 
 function AppError() {
@@ -24,7 +32,7 @@ function AppError() {
       <EmptyState title={t('This view could not be opened')}>
         {t('Your saved progress is still on this device.')}
       </EmptyState>
-      <button onClick={() => location.assign('/library')}>
+      <button onClick={() => location.assign('/games')}>
         {t('Return to library')}
       </button>
     </main>
@@ -53,8 +61,13 @@ export default function App() {
       <Shell>
         <Routes>
           <Route path="/" element={<StartPage />} />
-          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/library" element={<StartPage />} />
+          <Route path="/games" element={<LibraryPage />} />
           <Route path="/games/:game" element={<CatalogPage />} />
+          <Route
+            path="/games/ba/routes/:route"
+            element={<ReadingRoutePage />}
+          />
           <Route path="/games/:game/events/:event" element={<EventPage />} />
           <Route path="/read/:game/:episode" element={<ReaderRoute />} />
           <Route path="/bookmarks" element={<BookmarksPage />} />
@@ -70,7 +83,7 @@ export default function App() {
               <main className="page">
                 <EmptyState
                   title={t('Page not found')}
-                  action={<Link to="/library">{t('Return to library')}</Link>}
+                  action={<Link to="/games">{t('Return to library')}</Link>}
                 />
               </main>
             }

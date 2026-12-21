@@ -1,6 +1,9 @@
 import type { Episode, StoryNode } from '../../model';
 
 export function decodeBaChapter(input: unknown, episode: Episode): Episode {
+  // Discovery sees raw text rows. Command-only openings, choices and the
+  // synthetic ending make the compiled graph authoritative for live imports.
+  const live = episode.acquisition === 'ba-live-v1';
   const value = input as {
     version?: number;
     format?: string;
@@ -13,14 +16,18 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
     value.version !== 1 ||
     value.format !== 'ba-text-v1' ||
     value.id !== episode.id ||
-    value.entryNodeId !== episode.entryNodeId ||
+    (!live && value.entryNodeId !== episode.entryNodeId) ||
     !Array.isArray(value.nodes) ||
     !value.nodes.length ||
-    value.nodes.length !== episode.content?.count
+    (!live && value.nodes.length !== episode.content?.count)
   )
     throw new Error('The BA chapter does not match this library version.');
   const ids = new Set<string>();
-  const group = episode.id.replace(/^ba-jp-/, '');
+  const group = episode.id.replace(/^ba-(?:jp|gl)-/, '');
+  const liveMedia = episode.id.startsWith('ba-gl-') ? 'ba-gl' : 'ba-live';
+  const liveVoice = new RegExp(
+    `^/private/${liveMedia}/(\\d+)/media/voice_[A-Za-z0-9_-]+\\.ogg$`,
+  );
   const localized = (text: unknown) =>
     !!text &&
     typeof text === 'object' &&
@@ -47,8 +54,11 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
         : node.video) ||
       (node.voice &&
         (!episode.content?.sceneUrl ||
-          !/^\/private\/ba-jp\/(?:\d+|shared)\/media\/voice\/[A-Za-z0-9_-]+\.(?:ogg|mp3|wav)$/.test(
-            node.voice,
+          !(
+            /^\/private\/ba-jp\/(?:\d+|shared)\/media\/voice\/[A-Za-z0-9_-]+\.(?:ogg|mp3|wav)$/.test(
+              node.voice,
+            ) ||
+            (live && liveVoice.exec(node.voice)?.[1] === group)
           ))) ||
       node.bgm ||
       node.female ||
@@ -70,7 +80,7 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
       throw new Error('The BA chapter contains an invalid passage.');
     ids.add(node.id);
   }
-  if (value.nodes[0].id !== episode.entryNodeId)
+  if (value.nodes[0].id !== value.entryNodeId)
     throw new Error('The BA chapter entry has changed.');
   for (const node of value.nodes) {
     if (
@@ -117,6 +127,11 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
     throw new Error('The BA chapter contains unreachable passages.');
   return {
     ...episode,
+    entryNodeId: value.entryNodeId,
+    content: episode.content && {
+      ...episode.content,
+      count: value.nodes.length,
+    },
     nodes: value.nodes,
     readingMode: episode.content?.sceneUrl ? undefined : 'text',
     renderer: {

@@ -12,6 +12,12 @@ Use the [desktop release](https://github.com/kriss-spy/onlystory/releases/latest
 
 Each collection contains several individually readable stories. School filters and search help you find other collections. Event stories can spoil later main stories, so choose stories you have reached in your own game.
 
+## Follow a reading route
+
+Open **Reading routes** in the Blue Archive catalog. Choose **Main story + linked events** for the main chapters and their event breaks, or **Community chronology** for a longer order with selected events and group stories. Search for **Vol F** or **Decagrammaton** to jump to a volume. Open any section and choose a story.
+
+Next, fast-forward and auto reading follow your chosen route across collections. The reader pauses if you need to download the next story. If a story is missing from the catalog, use **Downloads → Storage** to sync or import Blue Archive. To read a single collection in its usual order, open it directly from the catalog.
+
 ## Download a whole collection
 
 1. Click **Download** on a collection. Choose **Download remaining** if you already have some stories.

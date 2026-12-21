@@ -35,8 +35,16 @@ Linux launch, audio, downloads or offline restart; those checks must run on Linu
 The Linux archive is portable and has no installer. Its saved library uses the
 current user's app-data directory, rather than the extracted application folder.
 
-Onlystory opens the last game you used. Use the game switcher to browse
-another catalog. Click **Download** on an event, chapter or story to save it
+To check for a new desktop version, open **Settings → Library → App installation**
+and select **Check for updates**. Onlystory compares your version with the latest
+stable release on GitHub. Select **View release on GitHub** to download the
+installer or portable package for your platform. Close Onlystory before running
+the installer or replacing the portable files. Updates are installed manually.
+
+Onlystory opens the last game you used. Pin a different startup game in
+**Settings → Library**. Use the game switcher or **Ctrl+K** to browse another
+catalog. Choose **Library** in the command palette to see all games and recent
+stories together. Click **Download** on an event, chapter or story to save it
 offline. Open a story and choose **Download & Read** to start reading as soon
 as the files are ready. Right-click or use **…** for more actions, including
 marking stories read and removing downloaded media.
@@ -65,14 +73,16 @@ downloadable. The [source check](pjsk-unavailable-source-check.json) records the
 current responses. This is CN main and event coverage, not every regional,
 card-side or special story in the game.
 
-Fresh standalone and static installations mark GFL1/GFL2 stories pending because
-they have no standalone acquisition recipes. A local library host can serve the
-existing imported chapters. Only a confirmed need for further reverse engineering
-qualifies a story for the Unsupported label.
+For Girls’ Frontline 1, choose **Downloads → Storage → Sync GFL1** if the
+catalog is empty, then select an event and click **Download**. Use the desktop
+app for media downloads. Older builds showing **Downloader pending** for GFL1
+need a version with live GFL1 downloads.
+
+Girls’ Frontline 2 requires a local library host with the imported chapters.
 
 The BA downloader verifies each file's size and SHA-256, keeps verified originals
-for retry, and processes three source downloads concurrently. Cancel stops active
-requests. Already verified complete files are reused after retry or restart;
+for retry, and processes up to eight source downloads concurrently. Cancel
+stops active requests. Verified files are reused after retry or restart;
 interrupted files restart from the beginning. Import progress and cancellation
 also work while navigating within the app. Keep the process open until import
 finishes. Only a completed import marks the chapter installed.
@@ -82,8 +92,8 @@ recipes contain dependency metadata and model-reference edits, with no story or
 media bodies. Recipes are compressed and loaded on selection; the PWA does not
 precache all chapter instructions on startup. Downloaded originals are verified
 with SHA-256, or the pinned upstream size and MD5 for deferred voice files.
-Chapters share a three-request queue and reuse verified cached media. Canceling
-a queued chapter leaves the active chapter running. Completed files survive
+Up to three chapters share a twelve-request queue and reuse verified cached
+media. Canceling a queued chapter leaves active chapters running. Files survive
 retry and restart, and chapters become installed only after all dependencies and
 generated script/model settings pass verification. Queued jobs themselves do not
 survive quitting the app; select unfinished chapters again to resume from saved

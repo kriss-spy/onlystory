@@ -405,6 +405,11 @@ function safeExecTable(
   }
 }
 
+// Preserve existing JP downloads while isolating Global files for the same group.
+function liveBaPrefix(region: BaRegion, group: number) {
+  return `/private/${region === 'gl' ? 'ba-gl' : 'ba-live'}/${group}`;
+}
+
 function cleanRuby(text: string): string {
   return text
     .replace(/\[ruby=[^\]]*\](.*?)\[/g, '$1')
@@ -707,8 +712,9 @@ export async function discoverBaStoriesFromDatabase(
       const textRows = rows.filter(
         (r) => typeof r.TextJp === 'string' && r.TextJp.trim().length > 0,
       ).length;
-      const contentUrl = `/private/ba-live/${item.group}/chapter.json`;
-      const sceneUrl = `/private/ba-live/${item.group}/scene.json`;
+      const prefix = liveBaPrefix(region, item.group);
+      const contentUrl = `${prefix}/chapter.json`;
+      const sceneUrl = `${prefix}/scene.json`;
       const episode: Episode = {
         id: episodeId,
         game: 'ba',
@@ -1063,7 +1069,7 @@ export function planBaChapterAssets(params: {
     files: [],
   };
 
-  const prefix = `/private/ba-live/${group}/media`;
+  const prefix = `${liveBaPrefix(region, group)}/media`;
   const seenBg = new Set<number>();
   const seenBgm = new Set<number>();
   const seenSound = new Set<string>();

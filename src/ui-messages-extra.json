@@ -91,6 +91,22 @@
     "zh-CN": "正在检查更新…",
     "ja": "更新を確認中…"
   },
+  "Could not check for updates. Try again or check GitHub directly.": {
+    "zh-CN": "无法检查更新。请重试或直接前往 GitHub 查看。",
+    "ja": "更新を確認できませんでした。再試行するか、GitHub で直接確認してください。"
+  },
+  "Onlystory {version} is available. Download it from GitHub.": {
+    "zh-CN": "Onlystory {version} 已发布。请前往 GitHub 下载。",
+    "ja": "Onlystory {version} が公開されました。GitHub からダウンロードしてください。"
+  },
+  "View release on GitHub": {
+    "zh-CN": "在 GitHub 查看发布版本",
+    "ja": "GitHub でリリースを見る"
+  },
+  "You’re up to date. Latest stable release is {version}.": {
+    "zh-CN": "无需更新。最新稳定版为 {version}。",
+    "ja": "更新は不要です。最新の安定版は {version} です。"
+  },
   "Chinese text and preserved source scripts": {
     "zh-CN": "简中原文与保留的剧本",
     "ja": "中国語テキストと保存された原本スクリプト"

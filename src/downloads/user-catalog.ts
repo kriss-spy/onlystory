@@ -129,6 +129,30 @@ function normalizeSnapshot(input: unknown): UserCatalogSnapshot {
   const recipes = isRecord(input.recipes)
     ? (input.recipes as Record<string, DynamicRecipeRecord>)
     : {};
+  // Older Global discoveries pointed at JP cache keys. Separate them before
+  // the next import so installing either region cannot overwrite the other.
+  for (const episode of episodes) {
+    if (
+      episode.acquisition !== 'ba-live-v1' ||
+      !episode.id.startsWith('ba-gl-') ||
+      !episode.content?.url?.startsWith('/private/ba-live/')
+    )
+      continue;
+    const regional = (url: string) =>
+      url?.replace('/private/ba-live/', '/private/ba-gl/');
+    const content = episode.content;
+    episode.content = {
+      ...content,
+      url: regional(content.url),
+      sceneUrl: content.sceneUrl && regional(content.sceneUrl),
+    };
+    episode.assets = (episode.assets ?? []).map(regional);
+    const recipe = recipes[episode.id];
+    if (recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local') {
+      recipe.contentUrl = regional(recipe.contentUrl);
+      recipe.sceneUrl = regional(recipe.sceneUrl);
+    }
+  }
   const syncState = isRecord(input.syncState)
     ? (input.syncState as Partial<Record<GameId, GameSyncState>>)
     : {};

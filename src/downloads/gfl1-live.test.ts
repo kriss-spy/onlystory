@@ -187,7 +187,7 @@ describe('GFL1 live catalog & downloader', () => {
             id: 20,
             campaign: -1,
             title: 'story_util-2',
-            start: '-1-1-1',
+            start: '-1-1-99999',
             story_playback_sub_id: 1,
           },
         ]),
@@ -198,7 +198,7 @@ describe('GFL1 live catalog & downloader', () => {
       ],
       [`${GFL1_DATA_BASE}asset/table/story_util.txt`, 'story_util-2,E1-1\n'],
       [
-        `${GFL1_DATA_BASE}asset/avgtxt/-1-1-1.txt`,
+        `${GFL1_DATA_BASE}asset/avgtxt/-1-1-99999.txt`,
         '()||<BIN>0</BIN><Speaker>Kalina</Speaker>:Welcome to Operation Cube, Commander!\n()||<BIN>1</BIN>:Mission briefing complete.\n',
       ],
       [`${GFL1_DATA_BASE}asset/avgtxt/profiles.txt`, 'black\nwhite\n'],
@@ -229,7 +229,7 @@ describe('GFL1 live catalog & downloader', () => {
     expect(sync2.skippedUnchanged).toBe(true);
 
     const episode = getUserCatalogSnapshot().episodes.find(
-      (e) => e.id === 'gfl1--1-1-1',
+      (e) => e.id === 'gfl1--1-1-99999',
     );
     expect(episode).toBeDefined();
 

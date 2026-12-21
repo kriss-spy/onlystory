@@ -49,12 +49,14 @@ for (const view of [
       .poll(() => new URL(page.url()).searchParams.has('q'))
       .toBe(false);
     await search.fill(committed);
-    await page.getByRole('link', { name: 'Library', exact: true }).click();
-    await expect(page).toHaveURL(/\/library$/);
+    await page
+      .getByRole('link', { name: 'onlystory · Catalog', exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/games\/pjsk$/);
     await page.goBack();
     await expect(search).toHaveValue(committed);
     await page.goForward();
-    await expect(page).toHaveURL(/\/library$/);
+    await expect(page).toHaveURL(/\/games\/pjsk$/);
     await page.goBack();
     await page.reload();
     await expect(search).toHaveValue(committed);

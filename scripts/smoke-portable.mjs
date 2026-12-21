@@ -32,7 +32,7 @@ try {
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const context = browser.contexts()[0];
   const page = context.pages()[0] ?? (await context.waitForEvent('page'));
-  await page.waitForURL('**/library');
+  await page.waitForURL('**/games/*');
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await page.goto(new URL(page.url()).origin + '/downloads/ba-jp-11000');
   await expect(

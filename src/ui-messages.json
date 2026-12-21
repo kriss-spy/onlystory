@@ -258,5 +258,49 @@
   "Event and story titles. Missing translations keep their original titles. This does not change dialogue.": {
     "zh-CN": "活动和故事标题。缺少译文时保留原始标题，不影响对话语言。",
     "ja": "イベントとストーリーのタイトルです。翻訳がなければ原文を表示します。会話の言語は変更しません。"
+  },
+  "Reading routes": {
+    "zh-CN": "阅读路线",
+    "ja": "読書ルート"
+  },
+  "Community chronology": {
+    "zh-CN": "社区推荐时间线",
+    "ja": "コミュニティ推奨の時系列"
+  },
+  "Main story + linked events": {
+    "zh-CN": "主线与关联活动",
+    "ja": "メインストーリーと関連イベント"
+  },
+  "Game prerequisites guide the order. You can start anywhere.": {
+    "zh-CN": "顺序参考游戏解锁条件。你可以从任意位置开始阅读。",
+    "ja": "ゲーム内の解放条件を参考にしています。どこからでも読み始められます。"
+  },
+  "Curated from JP scenario and event tables · {version}": {
+    "zh-CN": "依据日服剧情与活动数据编排 · {version}",
+    "ja": "日本版のシナリオ・イベントデータをもとに編集 · {version}"
+  },
+  "Community guide": {
+    "zh-CN": "社区攻略",
+    "ja": "コミュニティガイド"
+  },
+  "(selected events and group stories)": {
+    "zh-CN": "（部分活动与社团剧情）",
+    "ja": "（一部のイベント・グループストーリーを含む）"
+  },
+  "Sync Blue Archive to add missing stories": {
+    "zh-CN": "同步蔚蓝档案以添加缺失剧情",
+    "ja": "ブルーアーカイブを同期して不足しているストーリーを追加"
+  },
+  "Episode {range}": {
+    "zh-CN": "第 {range} 话",
+    "ja": "第{range}話"
+  },
+  "Requires in game": {
+    "zh-CN": "游戏内前置条件",
+    "ja": "ゲーム内の解放条件"
+  },
+  "Not in catalog": {
+    "zh-CN": "未收录",
+    "ja": "カタログに未登録"
   }
 }

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bookmark, Search, Trash2 } from 'lucide-react';
 import { episodeById, gameById } from '../content';
-import { passageUrl } from '../model';
+import { readerUrl } from '../reading-routes';
 import { useStore } from '../store';
 import { EmptyState, IconButton } from '../components/Primitives';
 import { PageTitle } from '../components/Shell';
@@ -42,7 +42,7 @@ export function BookmarksPage() {
           }
           action={
             !query ? (
-              <Link className="button primary-button" to="/library">
+              <Link className="button primary-button" to="/games">
                 {t('Browse the library')}
               </Link>
             ) : undefined
@@ -74,7 +74,7 @@ export function BookmarksPage() {
               <article className="bookmark-item" key={item.id}>
                 <Bookmark size={18} />
                 <Link
-                  to={passageUrl(episode, item.snapshot)}
+                  to={readerUrl(episode, item.snapshot, item.snapshot.route)}
                   state={{ from: '/bookmarks' }}
                 >
                   <small>

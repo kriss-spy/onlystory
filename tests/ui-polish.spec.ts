@@ -290,7 +290,9 @@ test('download progress advances through files and supports cancel and retry', a
   await row.getByRole('button', { name: /^Cancel download/ }).click();
   await expect(row).toContainText('Download canceled');
   await row.getByRole('button', { name: /^Download / }).click();
-  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await page
+    .getByRole('link', { name: 'onlystory · Catalog', exact: true })
+    .click();
   await expect(
     page.getByRole('status').filter({ hasText: 'is available on this device' }),
   ).toBeVisible();

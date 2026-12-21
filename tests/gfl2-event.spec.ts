@@ -46,7 +46,7 @@ test('normal library opens the complete first section and lazily fetches only th
     if (request.url().includes('/gfl2-event/readers/'))
       requests.push(request.url());
   });
-  await page.goto('/library');
+  await page.goto('/games');
   await expect(page.getByRole('heading', { name: 'Your games' })).toBeVisible();
   expect(requests).toHaveLength(0);
   await page.locator('.game-card[href="/games/gfl2"]').click();

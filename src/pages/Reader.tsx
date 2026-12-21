@@ -2,11 +2,13 @@ import { transferFraction } from '../download-status';
 import { eventArtwork } from '../covers';
 import { EventCover } from '../components/EventCover';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { hasOnlineSource, isBaImport } from '../downloads/providers';
 import { Gfl1Effects } from '../playback/gfl1/Gfl1Effects';
 import { Gfl1Interaction } from '../playback/gfl1/Gfl1Interaction';
 import type { Gfl1Program } from '../playback/gfl1/story';
 import type { BaProgram } from '../playback/ba/types';
+import { baVoiceKey, useImportedBaVoice } from '../playback/ba/imported-voices';
 import { isBaScreenTextStep } from '../playback/ba/screen-text';
 import type { CSSProperties, Dispatch, SetStateAction } from 'react';
 import {
@@ -48,6 +50,13 @@ import {
   gameById,
   loadEpisode,
 } from '../content';
+import {
+  readerUrl,
+  routeNames,
+  routePosition,
+  routeUrl,
+  resolveGroup,
+} from '../reading-routes';
 import { eventUrl, nextStory, storySections } from '../catalog';
 import {
   advance,
@@ -86,7 +95,8 @@ import { useI18n } from '../i18n';
 import { sceneMarkers } from '../scene-markers';
 
 type ReaderPanel = 'history' | 'chapters' | 'saves' | 'information';
-type FastForwardControl = {
+type PlaybackControl = {
+  autoTarget: React.RefObject<string | undefined>;
   skipping: boolean;
   setSkipping: Dispatch<SetStateAction<boolean>>;
 };
@@ -95,6 +105,7 @@ export function ReaderRoute() {
   const { userCatalog } = useStore();
   void userCatalog;
   const [skipping, setSkipping] = useState(false);
+  const autoTarget = useRef<string | undefined>(undefined);
   const { game, episode: id } = useParams();
   const episode = episodeById(id);
   if (!episode || episode.game !== game)
@@ -102,7 +113,7 @@ export function ReaderRoute() {
       <main className="page">
         <EmptyState
           title={t('Episode not found')}
-          action={<Link to="/library">{t('Return to library')}</Link>}
+          action={<Link to="/games">{t('Return to library')}</Link>}
         >
           {t('This link does not match an episode in your library.')}
         </EmptyState>
@@ -113,6 +124,7 @@ export function ReaderRoute() {
       key={episode.id}
       episode={episode}
       skipping={skipping}
+      autoTarget={autoTarget}
       setSkipping={setSkipping}
     />
   );
@@ -121,10 +133,11 @@ export function ReaderRoute() {
 function EpisodeReader({
   episode,
   skipping,
+  autoTarget,
   setSkipping,
 }: {
   episode: NonNullable<ReturnType<typeof episodeById>>;
-} & FastForwardControl) {
+} & PlaybackControl) {
   const { t } = useI18n();
   const { data, transfers, download, cancel } = useStore();
   const title = episodeTitle(
@@ -133,9 +146,14 @@ function EpisodeReader({
   );
   const localLibrary = useLocalLibrary();
   const location = useLocation();
-  const back =
-    typeof location.state?.from === 'string' &&
-    location.state.from.startsWith(`/games/${episode.game}/`)
+  const route = routePosition(
+    new URLSearchParams(location.search).get('route'),
+    episode,
+  );
+  const back = route
+    ? routeUrl(route.id, route.group)
+    : typeof location.state?.from === 'string' &&
+        location.state.from.startsWith(`/games/${episode.game}/`)
       ? location.state.from
       : eventUrl(eventForEpisode(episode));
   const installed = data.installed[episode.id] === true;
@@ -167,10 +185,16 @@ function EpisodeReader({
       active = false;
     };
   }, [episode, attempt, setSkipping, acquired, installed]);
-  if (
+  const atGate =
     localLibrary !== null &&
-    (!acquired || (error && !installed && hasOnlineSource(episode)))
-  ) {
+    (!acquired || !!(error && !installed && hasOnlineSource(episode)));
+  useEffect(() => {
+    if (atGate || error) {
+      autoTarget.current = undefined;
+      setSkipping(false);
+    }
+  }, [atGate, error, autoTarget, setSkipping]);
+  if (atGate) {
     const cover = eventArtwork(eventForEpisode(episode));
     const browserImport = isBaImport(episode) && !window.onlystoryDesktop;
     const busy = transfer?.status === 'downloading';
@@ -238,7 +262,11 @@ function EpisodeReader({
                 <Link
                   className="button primary-button"
                   to={`/downloads/${episode.id}`}
-                  state={{ ...location.state, readAfter: true }}
+                  state={{
+                    ...location.state,
+                    readAfter: true,
+                    route: route?.id,
+                  }}
                 >
                   <Download size={17} />
                   {t('Import & Read')}
@@ -270,7 +298,12 @@ function EpisodeReader({
   }
   if (loaded && acquired)
     return (
-      <Reader episode={loaded} skipping={skipping} setSkipping={setSkipping} />
+      <Reader
+        episode={loaded}
+        autoTarget={autoTarget}
+        skipping={skipping}
+        setSkipping={setSkipping}
+      />
     );
   return (
     <main className="reader-gate">
@@ -309,14 +342,15 @@ function EpisodeReader({
 function Reader({
   episode,
   skipping,
+  autoTarget,
   setSkipping,
 }: {
   episode: NonNullable<ReturnType<typeof episodeById>>;
-} & FastForwardControl) {
+} & PlaybackControl) {
   const { t, locale: uiLocale } = useI18n();
   const store = useStore();
   const event = eventForEpisode(episode);
-  const following = nextStory(event, episode);
+
   const p = usePlaybackPreferences();
   const textOnly = episode.readingMode === 'text' || p.layout === 'text';
   const ui = useUi();
@@ -325,6 +359,17 @@ function Reader({
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const route = routePosition(params.get('route'), episode);
+  const following = route
+    ? route.next && resolveGroup(route.next.group, episodeById, route.region)
+    : nextStory(event, episode);
+  const followingUrl =
+    following &&
+    readerUrl(following, store.data.saves[following.id], route?.id);
+  const nextSection = route?.next?.section;
+  const nextTitle =
+    nextSection &&
+    (p.catalogLocale === 'en' ? nextSection.english : nextSection.title);
   const fixture = (params.get('fixture') ?? 'normal') as Fixture;
   const game = gameById(episode.game)!;
   const [initial] = useState(() => {
@@ -362,16 +407,23 @@ function Reader({
     }
   });
   const [linkError, setLinkError] = useState(initial.error);
-  const [save, setSave] = useState<ReadingSave>(initial.save);
+  const [save, setSave] = useState<ReadingSave>(() => ({
+    ...initial.save,
+    route: route?.id,
+  }));
   const [sceneRevision, setSceneRevision] = useState(0);
   const latest = useRef(save);
-  latest.current = save;
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [onlyBookmarks, setOnlyBookmarks] = useState(false);
   const [includeUnread, setIncludeUnread] = useState(false);
-  const [auto, setAuto] = useState(false);
+  const [auto, setAuto] = useState(
+    () => !!route && autoTarget.current === episode.id,
+  );
+  useEffect(() => {
+    autoTarget.current = undefined;
+  }, [autoTarget]);
   const [hidden, setHidden] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [videoDone, setVideoDone] = useState(false);
@@ -453,10 +505,10 @@ function Reader({
   const sceneKey = `${node.id}:${sceneRevision}`;
   const skippedBattle = battleNotice(episode, node);
   useEffect(() => {
-    if (!skippedBattle) return;
+    if (!skippedBattle || route) return;
     setAuto(false);
     setSkipping(false);
-  }, [skippedBattle, setSkipping]);
+  }, [skippedBattle, setSkipping, route?.id]);
   const setSceneReady = useCallback(
     (ready: boolean) => {
       setReadySceneKey(ready ? sceneKey : null);
@@ -572,7 +624,7 @@ function Reader({
     episode.readingMode !== 'text';
   const needsDownload =
     !installed && episode.availability === 'remote' && !offline;
-  const activeVoice =
+  const originalVoice =
     (episode.renderer?.id !== 'ba-scene' || (sceneReady && !skipping)) &&
     p.voiceVolume > 0 &&
     node.voice
@@ -580,7 +632,13 @@ function Reader({
         ? '/demo/voice-unavailable.wav'
         : node.voice
       : undefined;
-  const voiceUrl = useMediaUrl(activeVoice);
+  const importedVoice = useImportedBaVoice(
+    episode.game === 'ba' && sceneReady && !skipping && p.voiceVolume > 0
+      ? baVoiceKey(node)
+      : undefined,
+  );
+  const activeVoice = originalVoice ?? importedVoice.url;
+  const voiceUrl = useMediaUrl(originalVoice) ?? importedVoice.url;
   const musicUrl = useMediaUrl(
     episode.renderer?.id === 'gfl1'
       ? node.bgm
@@ -590,16 +648,19 @@ function Reader({
   );
   const bookmarkKey = `${episode.id}:${node.id}:${JSON.stringify(save.frames.at(-1)!.answers)}`;
   const bookmarked = store.data.bookmarks.some((b) => b.id === bookmarkKey);
-  const from =
-    typeof location.state?.from === 'string' &&
-    location.state.from.startsWith('/')
+  const from = route
+    ? routeUrl(route.id, route.group)
+    : typeof location.state?.from === 'string' &&
+        location.state.from.startsWith('/')
       ? location.state.from
       : eventUrl(event) +
         (episode.preview ? '?previews=1' : episode.origin ? '' : '?examples=1');
   const returnState = { from: location.state?.catalogFrom };
   const blocked = !!linkError || expired || unavailable || needsDownload;
   const canAutoRead =
-    node.kind === 'text' || (showChoices && !!node.choices?.length);
+    node.kind === 'text' ||
+    (showChoices && !!node.choices?.length) ||
+    (node.kind === 'end' && !!route && !!following);
   const autoReady =
     auto &&
     (textOnly || sceneReady) &&
@@ -610,11 +671,15 @@ function Reader({
     !unsupported &&
     complete &&
     canAutoRead &&
-    !(p.waitVoice && activeVoice && !voiceDone && !voiceError);
+    !(
+      p.waitVoice &&
+      (importedVoice.pending || (activeVoice && !voiceDone && !voiceError))
+    );
   const autoChoicePending = autoReady && showChoices;
   const commit = useCallback(
     (next: ReadingSave, mode: 'advance' | 'seek' = 'seek') => {
       if (mode === 'seek') setSceneRevision((value) => value + 1);
+      next = { ...next, route: route?.id };
       latest.current = next;
       setSave(next);
       store.save(next);
@@ -623,7 +688,7 @@ function Reader({
         { replace: true, state: location.state },
       );
     },
-    [store.save, navigate, episode, location.search, location.state],
+    [store.save, navigate, episode, location.search, location.state, route?.id],
   );
   const pausePlayback = useCallback(() => {
     setAuto(false);
@@ -656,7 +721,11 @@ function Reader({
       pausePlayback();
       try {
         const restored = restorePassage(episode, line, params.get('choices'));
-        const merged = { ...restored, seen: latest.current.seen };
+        const merged = {
+          ...restored,
+          seen: latest.current.seen,
+          route: route?.id,
+        };
         latest.current = merged;
         setSave(merged);
         setSceneRevision((value) => value + 1);
@@ -723,6 +792,8 @@ function Reader({
     setRevealed,
   ]);
   useEffect(() => {
+    // A quick rewind can commit a new passage before this effect runs.
+    if (latest.current !== save) return;
     if (!blocked && complete && !save.seen.includes(node.id)) {
       const next = markSeen(save);
       latest.current = next;
@@ -816,14 +887,10 @@ function Reader({
         return;
       }
       if (node.kind === 'end') {
-        if (following)
-          navigate(
-            passageUrl(
-              following,
-              store.data.saves[following.id] ?? startSave(following),
-            ),
-            { state: location.state },
-          );
+        if (followingUrl && following) {
+          if (auto && route) autoTarget.current = following.id;
+          navigate(followingUrl, { state: location.state });
+        }
         return;
       }
       if (node.kind === 'video' && !videoDone && !skipMovie) return;
@@ -844,9 +911,12 @@ function Reader({
       videoDone,
       episode,
       following,
+      followingUrl,
+      auto,
+      autoTarget,
+      route?.id,
       commit,
       navigate,
-      store.data.saves,
       location.state,
     ],
   );
@@ -924,8 +994,9 @@ function Reader({
     // Navigation can update the URL before React commits the new save state.
     // A quick rewind must use the passage just committed by the previous input.
     const current = latest.current;
+    // Show the rewound choices before another keyboard command can arrive.
     if (current.frames.length > 1)
-      commit(rewind(current, current.frames.length - 2));
+      flushSync(() => commit(rewind(current, current.frames.length - 2)));
   }, [commit, setSkipping]);
   const retryScene = () => {
     const nextParams = new URLSearchParams(params);
@@ -1075,7 +1146,11 @@ function Reader({
               <Link
                 className={`${e.id === episode.id ? 'current' : ''} ${branch ? 'chapter-side' : ''}`}
                 key={e.id}
-                to={passageUrl(e, store.data.saves[e.id] ?? startSave(e))}
+                to={readerUrl(
+                  e,
+                  store.data.saves[e.id],
+                  routePosition(route?.id, e)?.id,
+                )}
                 state={{ from, catalogFrom: location.state?.catalogFrom }}
                 onClick={() => setPanel(null)}
               >
@@ -1207,7 +1282,7 @@ function Reader({
               <button
                 onClick={() => {
                   store.preferences({ source: 'device' });
-                  navigate('/library');
+                  navigate('/games');
                 }}
               >
                 {t('Return to device library')}
@@ -1267,7 +1342,7 @@ function Reader({
             {textOnly ? (
               <span className="mobile-reading-mode">文字模式 · </span>
             ) : null}
-            {game.name} <span> / </span>{' '}
+            {route ? t(routeNames[route.id]) : game.name} <span> / </span>{' '}
             {localizedTitle(
               episode.story,
               episode.collectionLocales,
@@ -1538,7 +1613,7 @@ function Reader({
               ))}
             </p>
             {node.kind === 'end' ? (
-              <div className="episode-end">
+              <div className={route ? 'episode-end route-end' : 'episode-end'}>
                 <span>
                   <Check size={14} />
                   {episode.completionLabel ?? t('Episode finished')}
@@ -1547,18 +1622,22 @@ function Reader({
                   {t('Back to stories')}
                   <ChevronRight size={14} />
                 </Link>
-                {following?.id ? (
+                {following && followingUrl ? (
                   <Link
                     className="text-link"
-                    to={passageUrl(
-                      following!,
-                      store.data.saves[following?.id] ?? startSave(following!),
-                    )}
+                    to={followingUrl}
                     state={location.state}
                   >
-                    {t('Next section ·')}{' '}
+                    {t('Next section ·')} {nextTitle && nextTitle + ' · '}
                     {episodeTitle(following, p.catalogLocale)}
                     <ChevronRight size={14} />
+                  </Link>
+                ) : route?.next ? (
+                  <Link
+                    className="text-link"
+                    to={routeUrl(route.id, route.next.group)}
+                  >
+                    {t('Not in catalog')} · {nextTitle}
                   </Link>
                 ) : null}
               </div>
@@ -1951,6 +2030,10 @@ function Reader({
               ) : episode.renderer?.id === 'ba-scene' && !textOnly ? (
                 t(
                   'This chapter plays original JP backgrounds, Spine character animations and expressions, Japanese dialogue voices, music and sound effects. Scene commands and waits follow the archived source script. Assets are stored locally and included in episode downloads.',
+                )
+              ) : episode.game === 'ba' && textOnly ? (
+                t(
+                  'Text mode shows the original script and speaker names. Dialogue uses official voices when available and imported clips for unvoiced lines.',
                 )
               ) : episode.renderer?.id === 'gfl2-event' && !textOnly ? (
                 t(

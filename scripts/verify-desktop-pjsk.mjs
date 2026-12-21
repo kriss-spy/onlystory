@@ -80,7 +80,7 @@ const errors = [];
 async function pageOf(application) {
   const page = await application.firstWindow();
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.waitForURL('**/library');
+  await page.waitForURL('**/games/*');
   await page.waitForLoadState('domcontentloaded');
   return page;
 }

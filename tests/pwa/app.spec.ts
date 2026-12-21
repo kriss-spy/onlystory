@@ -60,7 +60,7 @@ const test = base.extend<{
 });
 
 async function ready(page: import('@playwright/test').Page, url: string) {
-  await page.goto(url + '/library');
+  await page.goto(url + '/games');
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
 }
 
@@ -229,7 +229,7 @@ test('updates wait for restart and preserve progress, downloads and another open
       'still reading';
   });
   const other = await context.newPage();
-  await other.goto(host.url + '/library');
+  await other.goto(host.url + '/games');
   await other.evaluate(() => {
     (window as Window & { updateMarker?: string }).updateMarker =
       'other window';
@@ -277,7 +277,7 @@ test('failed offline setup can be retried without replacing the working page', a
   host,
 }) => {
   host.failAsset(true);
-  await page.goto(host.url + '/library');
+  await page.goto(host.url + '/games');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Library', exact: true }).click();
   await expect(

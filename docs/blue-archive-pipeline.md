@@ -137,6 +137,45 @@ launch. Representative playback does not mean every chapter was played manually.
 The [English browser verification record](ba-english-browser-verification.json)
 records the focused browser run and its retained screenshot.
 
+## Live chapter identity
+
+Live discovery estimates the number of passages from text rows. The imported
+chapter supplies the actual entry and passage count because opening commands
+can precede dialogue and compilation adds an ending. The reader still checks
+chapter identity, graph integrity and scene alignment. Pinned chapters must
+also match their exact catalog count and entry.
+
+Live JP files use `/private/ba-live/{group}/` and Global files use
+`/private/ba-gl/{group}/`. Earlier Global discoveries reused JP paths and
+wrote JP IDs. Existing Global catalog entries move to the separate paths on
+load. If a previously downloaded Global story is unavailable, remove that
+story download and import it again. Reading progress is retained.
+
+## Importing local voice clips
+
+Open **Settings → Audio → Blue Archive voices** in the BA catalog or reader.
+Choose **Import voice clips** and select one or more MP3, Ogg or WAV files.
+Use the numeric scenario group and zero-based script row from each passage ID.
+For example, a reader link with `line=11000%3A4` identifies `11000:4`, so the
+clip filename is `11000_4.wav`. The reader settings show an example using the
+current passage. Use the original row in `ScenarioScriptExcel`, including
+command rows in the count. The passage number shown by the progress bar can
+differ. Match your recordings to the version of the script you are reading.
+
+Original dialogue voices take priority. Imported audio plays on unvoiced text
+passages in any text language, including in text layout. It uses the existing
+voice volume and **Wait for voice before auto advance** controls. Choice prompts,
+movies and automatic command steps do not use imported clips. A missing or
+undecodable clip leaves the passage readable. Onlystory does not supply or
+generate recordings.
+
+You can import clips before downloading a story. A selection containing duplicate
+passage IDs, empty files or malformed names is rejected as a whole. Reimport a
+passage to replace its clip. The local clip count includes clips for stories you
+have yet to install. Audio is stored in IndexedDB on this device, outside story
+downloads and progress backups. Keep the original files. **Remove voices**
+clears all imported recordings after confirmation.
+
 ## Playback and verification
 
 The BA player handles scene fades/crossfades, source waits, camera movement, character entrances/exits, highlighting, expressions, blinking, greetings, movement, emotions, communication portraits, screen captions and location text. Command-only rows run before their next readable passage. Finish scene skips waits; seeking reconstructs only the selected branch and cancels obsolete scene/audio work. BGM honors source volume and loop points. Voice uses the shared voice controls; music and sound effects have independent volume controls. Browser autoplay restrictions expose an audio-enable button.

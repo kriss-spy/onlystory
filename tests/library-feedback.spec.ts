@@ -4,6 +4,8 @@ test('download history groups attempts, expands stories and survives reload', as
   page,
 }) => {
   await page.goto('/library');
+  await expect(page).toHaveURL(/\/games\/[^/]+$/);
+  const catalog = page.url();
   await page.evaluate(() =>
     localStorage.setItem(
       'onlystory.download-history.v1',
@@ -45,14 +47,14 @@ test('download history groups attempts, expands stories and survives reload', as
   await page.reload();
   await expect(panel.locator('li')).toHaveCount(2);
   await page.goBack();
-  await expect(page).toHaveURL(/\/library$/);
+  await expect(page).toHaveURL(catalog);
   const download = page.getByRole('link', {
     name: 'Downloads',
     exact: true,
   });
   await download.hover();
   await page.waitForTimeout(1100);
-  await expect(page).toHaveURL(/\/library$/);
+  await expect(page).toHaveURL(catalog);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goForward();
   await expect(panel).toBeVisible();

@@ -198,7 +198,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         {
           label: 'Library',
           icon: Library,
-          run: () => navigate('/library'),
+          run: () => navigate('/games'),
           shortcut: '',
         },
         {
@@ -213,13 +213,19 @@ function ShellContent({ children }: { children: ReactNode }) {
           run: () => navigate(`/games/${game}`),
           shortcut: '',
         },
+        ...games.map((target) => ({
+          label: `${target.name} (${target.shortName})`,
+          icon: BookOpen,
+          run: () => navigate(`/games/${target.id}`),
+          shortcut: '',
+        })),
         {
           label: 'Downloads',
           icon: Download,
           run: () => navigate('/downloads'),
           shortcut: '',
         },
-        ...(location.pathname.startsWith('/games/')
+        ...(/^\/games\/[^/]+(?:\/events\/[^/]+)?\/?$/.test(location.pathname)
           ? [
               {
                 label: 'Select stories to download',
@@ -292,9 +298,9 @@ function ShellContent({ children }: { children: ReactNode }) {
           <header className="app-header">
             <Link
               className="brand"
-              to="/library"
-              aria-label={t('Library')}
-              title={t('Library')}
+              to={`/games/${game}`}
+              aria-label={`onlystory · ${t('Catalog')}`}
+              title={`onlystory · ${t('Catalog')}`}
             >
               <BookOpen size={23} strokeWidth={2.2} />
               <span>onlystory</span>

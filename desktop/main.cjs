@@ -9,7 +9,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const { createServer } = require('node:http');
-const { randomBytes, timingSafeEqual } = require('node:crypto');
+const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { SourceDownloader } = require('./source-downloader.cjs');
 const { MediaConverter } = require('./media-converter.cjs');
 
@@ -35,6 +35,18 @@ else {
     .whenReady()
     .then(async () => {
       const root = path.join(__dirname, 'web');
+      // Allow only the bundled startup script that restores theme and language
+      // before the application loads. Browsers normalize HTML line endings.
+      const startup = fs
+        .readFileSync(path.join(root, 'index.html'), 'utf8')
+        .match(/<script>([\s\S]*?)<\/script>/)?.[1];
+      const startupPolicy = startup
+        ? " 'sha256-" +
+          createHash('sha256')
+            .update(startup.replace(/\r\n?/g, '\n'))
+            .digest('base64') +
+          "'"
+        : '';
       // Static loopback hosting runs inside this executable, costs nothing, and
       // needs no external service. Keep its origin stable for the saved library.
       const portFile = path.join(app.getPath('userData'), 'runtime-port.json');
@@ -126,6 +138,9 @@ else {
         } catch {
           return response.writeHead(400).end();
         }
+        // The startup URL is the web root. Resolve it to a file before the
+        // containment check, which only accepts children of the web directory.
+        if (relative === '/') relative = '/index.html';
         let file = path.resolve(root, '.' + relative);
         if (!file.startsWith(root + path.sep))
           return response.writeHead(403).end();
@@ -141,7 +156,7 @@ else {
         const codecWorker = /^worker-.*\.js$/.test(path.basename(file));
         response.setHeader(
           'Content-Security-Policy',
-          `default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'${codecWorker ? " 'unsafe-eval'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://storage.sekai.best; media-src 'self' blob:; connect-src 'self' https: blob:; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'`,
+          `default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'${file === path.join(root, 'index.html') ? startupPolicy : ''}${codecWorker ? " 'unsafe-eval'" : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://storage.sekai.best; media-src 'self' blob:; connect-src 'self' https: blob:; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'`,
         );
         if (request.method === 'HEAD') return response.end();
         fs.createReadStream(file).pipe(response);

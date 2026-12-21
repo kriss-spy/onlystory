@@ -237,7 +237,7 @@ async function launchPackaged(offline) {
     page.on('pageerror', (error) =>
       errors.push({ phase, error: error.message }),
     );
-    await page.waitForURL('**/library');
+    await page.waitForURL('**/games/*');
     await page.waitForFunction(
       () => !!navigator.serviceWorker.controller,
       null,
@@ -316,7 +316,7 @@ require(${JSON.stringify(path.join(root, 'desktop/main.cjs'))});
   const context = browser.contexts()[0];
   const page = context.pages()[0] ?? (await context.waitForEvent('page'));
   page.on('pageerror', (error) => errors.push({ phase, error: error.message }));
-  await page.waitForURL('**/library');
+  await page.waitForURL('**/games/*');
   await page.waitForLoadState('domcontentloaded');
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, {
     timeout: 90000,

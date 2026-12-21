@@ -752,6 +752,18 @@ export async function run({
             ),
           };
     const chapter = compileStory(source, names, { tolerant });
+    // The pinned compiler defaults to JP. A live Global import must retain
+    // its regional identity in both chapter and program.
+    if (recipe.inlineSource) {
+      if (
+        source.GroupId !== recipe.group ||
+        ![`ba-jp-${recipe.group}`, `ba-gl-${recipe.group}`].includes(
+          recipe.episode.id,
+        )
+      )
+        throw Error('The BA source does not match the selected chapter.');
+      chapter.id = recipe.episode.id;
+    }
     const assets = structuredClone(recipe.assets);
     if (recipe.localization) {
       const english =
@@ -808,7 +820,12 @@ export async function run({
 
     // Commit chapter metadata directly to onlystory.media.v1 only after all
     // pinned inputs and derived outputs have succeeded.
-    const prefix = `/private/ba-jp/${recipe.group}`;
+    const prefix = recipe.inlineSource
+      ? recipe.episode.content.url.slice(
+          0,
+          recipe.episode.content.url.lastIndexOf('/'),
+        )
+      : `/private/ba-jp/${recipe.group}`;
     const metadata = [
       [recipe.episode.content.url, chapter],
       [recipe.episode.content.sceneUrl, program],

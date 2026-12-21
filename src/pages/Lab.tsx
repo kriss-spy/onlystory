@@ -85,7 +85,7 @@ export function LabPage() {
       <PageTitle
         eyebrow={t('MILESTONE ONE')}
         title={t('Cross-game design checks')}
-        back="/library"
+        back="/games"
       >
         <p>
           {t(

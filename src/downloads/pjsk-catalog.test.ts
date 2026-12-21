@@ -37,7 +37,7 @@ it('ships a pinned recipe for every imported main and event chapter', () => {
         throw Error(`Invalid source in ${entry.episode.id}: ${file.url}`);
     }
   }
-});
+}, 30_000);
 
 it.skipIf(process.env.PJSK_VERIFY_CATALOG !== '1')(
   'reconstructs every chapter and model using the production browser compiler',

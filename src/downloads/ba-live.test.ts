@@ -19,6 +19,9 @@ import {
   resetCatalogSyncForTests,
 } from './startup-sync';
 import { resetBaConfigForTests } from './ba-config';
+import { loadEpisode } from '../content';
+import { decodeBaChapter } from '../playback/ba/text';
+import { run as runBaWorker } from './ba/worker.mjs';
 import { loadSqlJs } from './ba/database.mjs';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
 
@@ -307,6 +310,73 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     });
     expect(again.episodes).toHaveLength(0);
     expect(again.totalGroupsInDb).toBe(1);
+  });
+
+  it('opens compiled live JP and Global chapters with command-only openings and independent cache keys', async () => {
+    const group = 990081;
+    const db = await createMinimalExcelDb(group);
+    const cache = new Map<string, Response>();
+    vi.stubGlobal('window', { caches: {} });
+    vi.stubGlobal('caches', {
+      open: async () => ({
+        put: async (key: string, value: Response) => cache.set(key, value),
+        match: async (key: string) => cache.get(key)?.clone(),
+      }),
+    });
+    const urls = new Set<string>();
+    for (const region of ['jp', 'gl'] as const) {
+      const { episodes, recipes } = await discoverBaStoriesFromDatabase(db, {
+        region,
+      });
+      const episode = episodes[0];
+      const source = recipes[episode.id].cachedSource!;
+      source.content.unshift({
+        ...source.content[0],
+        ScriptKr: '',
+        TextJp: '',
+      });
+      const names = recipes[episode.id].cachedCharacters!;
+      const { assets } = planBaChapterAssets({
+        region,
+        group,
+        rows: source.content,
+        characters: names.DataList,
+        mediaCatalog: [],
+        bundleCatalog: [],
+      });
+      const result = await runBaWorker({
+        recipe: {
+          version: 2,
+          group,
+          tolerant: true,
+          episode,
+          inputs: [],
+          outputs: [],
+          assets,
+          inlineSource: { source, names },
+        },
+        files: [],
+      });
+      for (const url of result.installationFiles) {
+        expect(urls.has(url)).toBe(false);
+        urls.add(url);
+      }
+      const chapter = await cache.get(episode.content!.url)!.clone().json();
+      const loaded = await loadEpisode(episode, true);
+      expect(episode.entryNodeId).toBe(group + ':0');
+      expect(loaded.entryNodeId).toBe(group + ':1');
+      expect(loaded.content!.count).toBe(episode.content!.count + 1);
+      expect(loaded.renderer!.payload).toMatchObject({ id: episode.id });
+      expect(() =>
+        decodeBaChapter(chapter, { ...episode, acquisition: undefined }),
+      ).toThrow('library version');
+      expect(() =>
+        decodeBaChapter({ ...chapter, entryNodeId: group + ':0' }, episode),
+      ).toThrow('entry');
+      expect(() =>
+        decodeBaChapter({ ...chapter, id: 'ba-jp-1234' }, episode),
+      ).toThrow('library version');
+    }
   });
 
   it('plans on-demand BA assets from MediaCatalog and bundleDownloadInfo by Unity asset path/name', () => {

@@ -30,7 +30,7 @@ await writer.add(
   'START-HERE.txt',
   new Uint8ArrayReader(
     new TextEncoder().encode(
-      'Onlystory web app (Linux and Windows)\n\nInstall Node.js 22.12 or newer. Extract this archive, open a terminal here, and run:\n\n  node serve.mjs\n\nOpen http://127.0.0.1:4173 in Chrome or Chromium. Keep the terminal open during initial setup and downloads. Do not open index.html through file://.\n\nBA requires original-file imports in the browser. PJSK supports downloads. GFL1/2 require a separate prepared library host and are pending here. Progress and downloads are specific to this browser profile and address.\n\nPublic hosting requires HTTPS and SPA fallback. Missing /private/ files must return 404. This local runner listens on loopback only.\n',
+      'Onlystory web app (Linux and Windows)\n\nInstall Node.js 22.12 or newer. Extract this archive, open a terminal here, and run:\n\n  node serve.mjs\n\nOpen http://127.0.0.1:4173 in Chrome or Chromium. Keep the terminal open during initial setup and downloads. Do not open index.html through file://.\n\nBA requires original-file imports in the browser. PJSK supports downloads. Use the desktop app for GFL1 downloads. GFL2 needs a separate prepared library host. Progress and downloads are specific to this browser profile and address.\n\nPublic hosting requires HTTPS and SPA fallback. Missing /private/ files must return 404. This local runner listens on loopback only.\n',
     ),
   ),
 );

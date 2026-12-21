@@ -1,4 +1,12 @@
 {
+  "Startup game": {
+    "zh-CN": "启动游戏",
+    "ja": "起動時のゲーム"
+  },
+  "Last opened": {
+    "zh-CN": "上次打开的游戏",
+    "ja": "最後に開いたゲーム"
+  },
   "About {size} of original files.": {
     "zh-CN": "原始文件约 {size}。",
     "ja": "元ファイルは約 {size} です。"

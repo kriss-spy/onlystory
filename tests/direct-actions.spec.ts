@@ -216,3 +216,81 @@ test('a changed PJSK asset explains the failure on the story row without install
     ),
   ).toBeFalsy();
 });
+
+test('legacy launch, command palette and pinned startup preserve direct catalog links', async ({
+  page,
+}) => {
+  await page.goto('/games/gfl1');
+  const switcher = page.getByLabel('Switch game');
+  await expect(switcher).toHaveValue('gfl1');
+  await page.goto('/library');
+  await expect(page).toHaveURL(/\/games\/gfl1$/);
+  await switcher.focus();
+  await page.keyboard.press('Control+k');
+  await page.getByLabel('Find a command').fill('pjsk');
+  await page.keyboard.press('Tab');
+  const projectSekai = page.getByRole('button', { name: /Project SEKAI/ });
+  await expect(projectSekai).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/games\/pjsk$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.goBack();
+  await expect(switcher).toHaveValue('gfl1');
+  await page.goForward();
+  await expect(switcher).toHaveValue('pjsk');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Library' }).click();
+  const startup = page.getByLabel('Startup game');
+  await expect(startup).toHaveValue('');
+  await startup.selectOption('ba');
+  await page.goto('/games/pjsk/events/pjsk-cn-idol-main');
+  await page.getByRole('link', { name: 'onlystory · Catalog' }).click();
+  await expect(page).toHaveURL(/\/games\/pjsk$/);
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/games\/ba$/);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Library' }).click();
+  await expect(startup).toHaveValue('ba');
+  await startup.selectOption('');
+  await page.goto('/games/pjsk');
+  await expect(switcher).toHaveValue('pjsk');
+  await page.goto('/library');
+  await expect(page).toHaveURL(/\/games\/pjsk$/);
+});
+
+test('a narrow catalog resumes the current game and follows its theme', async ({
+  page,
+}) => {
+  const data = emptyData();
+  data.preferences.autoSyncOnStartup = false;
+  data.preferences.games = { pjsk: { theme: 'dark' }, ba: { theme: 'light' } };
+  data.saves['pjsk-cn-unit-30001'] = {
+    episodeId: 'pjsk-cn-unit-30001',
+    frames: [{ node: '30001:3', answers: {} }],
+    seen: [],
+    updatedAt: new Date().toISOString(),
+    completed: false,
+    videoTime: 0,
+  };
+  await page.addInitScript(
+    (data) => localStorage.setItem('onlystory.v1', JSON.stringify(data)),
+    data,
+  );
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/games/pjsk');
+  const resume = page.getByRole('link', { name: /Continue reading/ });
+  await expect(resume).toHaveAttribute(
+    'href',
+    '/read/pjsk/pjsk-cn-unit-30001?line=30001%3A3',
+  );
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).toHaveAttribute('data-palette', 'pjsk');
+  expect(
+    await page
+      .locator('.catalog-content')
+      .evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  await page.getByLabel('Switch game').selectOption('ba');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(resume).toHaveCount(0);
+});

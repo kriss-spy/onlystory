@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft, Check, Download, FolderOpen, X } from 'lucide-react';
 import { episodeById, gameById } from '../content';
-import { passageUrl, startSave, gamePreferences } from '../model';
+import { gamePreferences } from '../model';
+import { readerUrl, routeId } from '../reading-routes';
 import { episodeTitle } from '../localized-titles';
 import { isInstalled, useStore } from '../store';
 import { EmptyState, formatBytes } from '../components/Primitives';
@@ -70,9 +71,10 @@ export default function DownloadPage() {
   const ba = isBaImport(episode),
     desktop = !!window.onlystoryDesktop;
   const installed = isInstalled(store.data, episode);
-  const href = passageUrl(
+  const href = readerUrl(
     episode,
-    store.data.saves[episode.id] ?? startSave(episode),
+    store.data.saves[episode.id],
+    routeId(state?.route),
   );
   if (installed && state?.readAfter === true)
     return (

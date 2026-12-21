@@ -28,7 +28,7 @@ const errors = [];
 try {
   app = await launch();
   let page = await app.firstWindow();
-  await page.waitForURL('**/library');
+  await page.waitForURL('**/games/*');
   await page.waitForLoadState('domcontentloaded');
   const origin = new URL(page.url()).origin;
   page.on('pageerror', (error) => errors.push(error.message));
@@ -97,7 +97,7 @@ try {
     session.defaultSession.enableNetworkEmulation({ offline: true });
   });
   page = await app.firstWindow();
-  await page.waitForURL('**/library');
+  await page.waitForURL('**/games/*');
   await page.waitForLoadState('domcontentloaded');
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(origin + '/read/ba/ba-jp-11000');

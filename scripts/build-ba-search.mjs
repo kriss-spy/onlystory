@@ -126,6 +126,10 @@ const names = nameDictionary(characters(globalDb, gl));
 globalDb.close();
 const jpDb = await openDatabase(jp, source);
 const cast = speakingCast(jpDb, names);
+const modes = jpDb
+  .exec('SELECT Bytes FROM ScenarioModeDBSchema ORDER BY rowid')[0]
+  .values.map(([blob]) => decodeRow(blob, 'ScenarioModeExcel', jp))
+  .filter((mode) => mode.Open && !mode.Hide);
 jpDb.close();
 
 const collections = {};
@@ -139,5 +143,43 @@ writeFileSync(
   file,
   await format(JSON.stringify({ collections, names, cast }), {
     filepath: file,
+  }),
+);
+
+// SpecialOperation is discovered by live sync but absent from ba-library.json.
+const groups = (mode) => [
+  ...mode.FrontScenarioGroupId,
+  ...mode.BackScenarioGroupId,
+];
+const ex = modes.filter(
+  (mode) => mode.ModeType === 'SpecialOperation' && mode.SubType === 'Series1',
+);
+const chapters = Object.values(
+  Object.groupBy(ex, (mode) => mode.ChapterId),
+).map((rows) => rows.sort((a, b) => a.EpisodeId - b.EpisodeId).flatMap(groups));
+const starts = new Set([
+  ...Object.entries(collections)
+    .filter(([key]) => /^ba-jp-(?:main-|prologue)/.test(key))
+    .map(([, collection]) => collection.groups[0]),
+  ...chapters.map((chapter) => chapter[0]),
+]);
+const modeEnds = new Map(
+  modes.map((mode) => [mode.ModeId, groups(mode).at(-1)]),
+);
+const prereqs = {};
+for (const mode of modes) {
+  const first = groups(mode)[0];
+  if (!starts.has(first) || !mode.ClearedModeId.length) continue;
+  prereqs[first] = mode.ClearedModeId.map((id) => {
+    const end = modeEnds.get(id);
+    if (!end) throw Error('Missing BA prerequisite ' + id);
+    return end;
+  });
+}
+const routeFile = 'src/ba-route-data.json';
+writeFileSync(
+  routeFile,
+  await format(JSON.stringify({ version: jp.gameVersion, chapters, prereqs }), {
+    filepath: routeFile,
   }),
 );

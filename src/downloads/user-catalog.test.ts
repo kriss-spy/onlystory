@@ -95,6 +95,46 @@ describe('Dynamic User Catalog', () => {
     vi.unstubAllGlobals();
   });
 
+  it('isolates older Global BA discoveries from JP before their next import', async () => {
+    const id = 'ba-gl-90000165';
+    const contentUrl = '/private/ba-live/90000165/chapter.json';
+    const sceneUrl = '/private/ba-live/90000165/scene.json';
+    localStorage.setItem(
+      USER_CATALOG_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        episodes: [
+          makeDynamicEpisode({
+            id,
+            game: 'ba',
+            acquisition: 'ba-live-v1',
+            content: {
+              format: 'ba-text-v1',
+              count: 10,
+              url: contentUrl,
+              sceneUrl,
+            },
+            assets: [contentUrl, sceneUrl],
+          }),
+        ],
+        recipes: {
+          [id]: { kind: 'ba-local', region: 'gl', contentUrl, sceneUrl },
+        },
+      }),
+    );
+    const { episodes, recipes } = await hydrateUserCatalog();
+    const [chapter, scene] = [
+      '/private/ba-gl/90000165/chapter.json',
+      '/private/ba-gl/90000165/scene.json',
+    ];
+    expect(episodes[0].content).toMatchObject({
+      url: chapter,
+      sceneUrl: scene,
+    });
+    expect(episodes[0].assets).toEqual([chapter, scene]);
+    expect(recipes[id]).toMatchObject({ contentUrl: chapter, sceneUrl: scene });
+  });
+
   it('persists, merges, deduplicates against built-in episodes, and integrates with catalog/search/covers', async () => {
     const builtInId = builtInEpisodes[0].id;
     const ep1 = makeDynamicEpisode();
