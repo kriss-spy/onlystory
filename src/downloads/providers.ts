@@ -49,6 +49,7 @@ export interface DesktopCatalogAssetSpec {
   bytes: number;
   crc?: string | number;
   sha256?: string;
+  sha1?: string;
   filename?: string;
   maxBytes?: number;
 }

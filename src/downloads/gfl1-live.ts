@@ -1,12 +1,11 @@
 import { unzipSync } from 'fflate';
-import { load } from 'unity-asset-reader';
-import { decodeImage, initTexture } from 'unity-asset-reader-texture';
+import { load, type Asset, type Texture2DData } from 'unity-asset-reader';
+import { getBaWorkerPool } from './ba/worker-pool';
 import type { Episode } from '../model';
 import { compileScript } from '../../scripts/gfl1-story.mjs';
 import gfl1ReleaseDates from '../../scripts/gfl1-release-dates.json';
 import gfl1EventTypes from '../../scripts/gfl1-event-types.json';
 import { builtInEpisodeIds } from '../content';
-import { encodePng } from './ba/png.mjs';
 import { extractAcbStreams, findAcbStream } from './gfl1/cri-acb';
 import {
   getDynamicRecipe,
@@ -511,34 +510,20 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join('');
 }
 
-let textureInitPromise: Promise<void> | null = null;
-function ensureTextureInit(): Promise<void> {
-  if (!textureInitPromise) {
-    const base =
-      typeof window !== 'undefined' && window.location?.href
-        ? window.location.href
-        : 'http://localhost/';
-    textureInitPromise = initTexture({
-      wasmPath: new URL('/vendor/texture2ddecoder', base).href,
-    }).catch((error) => {
-      textureInitPromise = null;
-      throw error;
-    });
-  }
-  return textureInitPromise;
-}
-
-interface ResdataBundleEntry {
-  assetBundleName: string;
+interface ResdataFile {
   resname: string;
   sizeCompress: number;
+  // fileHash covers the unpacked file. fileHashs covers the CDN payload(s).
+  fileHashs?: string[];
+}
+
+interface ResdataBundleEntry extends ResdataFile {
+  assetBundleName: string;
   assetAllRes?: { pathKey?: string; resName?: string }[];
 }
 
-interface ResdataBytesEntry {
+interface ResdataBytesEntry extends ResdataFile {
   fileName: string;
-  resname: string;
-  sizeCompress: number;
 }
 
 interface Gfl1ResourceIndex {
@@ -562,6 +547,7 @@ let cachedAudioTemplate: Promise<{
 const indexProgressListeners = new Set<
   (received: number, total: number) => void
 >();
+const sessionTextureUrls = new Map<string, string>();
 const sessionBundleCache = new Map<string, Uint8Array<ArrayBuffer>>();
 const inFlightBundleLoads = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
 const sessionAcbCache = new Map<string, ReturnType<typeof extractAcbStreams>>();
@@ -631,6 +617,7 @@ export function clearGfl1SessionCaches(): void {
   cachedProfiles = null;
   cachedAudioTemplate = null;
   sessionBundleCache.clear();
+  sessionTextureUrls.clear();
   inFlightBundleLoads.clear();
   sessionAcbCache.clear();
 }
@@ -652,6 +639,7 @@ function serializeResourceIndex(
     assetBundleName: e.assetBundleName,
     resname: e.resname,
     sizeCompress: e.sizeCompress,
+    fileHashs: e.fileHashs,
   });
   const assetTextes = idx.bundlesByName.get('asset_textes');
   return {
@@ -787,7 +775,7 @@ async function getResourceIndex(
   useCorsFriendlyCdn = false,
 ): Promise<Gfl1ResourceIndex> {
   const regionKey = useCorsFriendlyCdn ? 'cn' : 'us';
-  const cacheUrl = `/private/gfl1/meta/resdata-index-${regionKey}.v2.json`;
+  const cacheUrl = `/private/gfl1/meta/resdata-index-${regionKey}.v3.json`;
   const manifestUrl = useCorsFriendlyCdn
     ? `${GFL1_CN_DATA_BASE}resdata_no_hash.json`
     : `${GFL1_DATA_BASE}resdata_no_hash.json`;
@@ -869,23 +857,31 @@ async function getProfiles(
 
 async function readCdnBinary(
   url: string,
-  sizeCompress: number,
+  entry: ResdataFile,
   filename: string,
   signal: AbortSignal | undefined,
   fetchImpl: FetchFn,
   desktopFetch?: DesktopFetchFn,
   readCatalogAsset?: ReadCatalogAssetFn,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  const { sizeCompress, fileHashs } = entry;
   const cached = sessionBundleCache.get(url);
   if (cached) return cached;
   let pending = inFlightBundleLoads.get(url);
   if (!pending) {
     pending = (async () => {
       let bytes: Uint8Array<ArrayBuffer>;
-      if (readCatalogAsset && sizeCompress > 0) {
+      if (readCatalogAsset) {
+        const sha1 =
+          fileHashs?.length === 1
+            ? fileHashs[0].replaceAll('-', '').toLowerCase()
+            : '';
+        if (!/^[0-9a-f]{40}$/.test(sha1))
+          throw new Error(`Missing GFL1 transfer checksum for ${filename}.`);
         bytes = await readCatalogAsset({
           url,
           bytes: sizeCompress,
+          sha1,
           filename,
         });
       } else {
@@ -925,7 +921,7 @@ async function getAudioTemplate(
       const url = `${index.cdnBase}${entry.resname}.ab`;
       const buf = await readCdnBinary(
         url,
-        entry.sizeCompress,
+        entry,
         `${entry.resname}.ab`,
         signal,
         fetchImpl,
@@ -935,9 +931,16 @@ async function getAudioTemplate(
       const env = load(buf);
       for (const obj of env.objects) {
         if (obj.type === 49) {
-          const asset = obj.read() as { m_Name?: string; m_Script?: string };
+          const asset = obj.read() as {
+            m_Name?: string;
+            m_Script?: string | Uint8Array;
+          };
           if (asset.m_Name === 'AudioTemplate' && asset.m_Script) {
-            return parseGfl1AudioTemplate(asset.m_Script);
+            return parseGfl1AudioTemplate(
+              typeof asset.m_Script === 'string'
+                ? asset.m_Script
+                : new TextDecoder().decode(asset.m_Script),
+            );
           }
         }
       }
@@ -1130,14 +1133,38 @@ async function fetchGfl1ScriptText(
 
 async function storeImageInCache(
   cache: Cache,
-  texAsset: unknown,
+  texAsset: Asset<'Texture2D'>,
+  bundle: string,
+  signal: AbortSignal,
 ): Promise<string> {
-  await ensureTextureInit();
-  const decoded = await decodeImage(
-    texAsset as Parameters<typeof decodeImage>[0],
+  const key = `${bundle}:${texAsset.pathId}`;
+  const existing = sessionTextureUrls.get(key);
+  if (existing && (await cache.match(existing))) return existing;
+  // Only the codec worker can initialize the decoder under the desktop CSP.
+  // Transfer this texture's bytes without detaching the shared Unity bundle.
+  const texture = texAsset.reader.read() as Texture2DData;
+  const imageData = new Uint8Array(texture.imageData);
+  const { png, sha256 } = await getBaWorkerPool().runTask<{
+    png: Uint8Array<ArrayBuffer>;
+    sha256: string;
+  }>(
+    {
+      type: 'decode-texture',
+      texture: {
+        m_Width: texture.m_Width,
+        m_Height: texture.m_Height,
+        m_TextureFormat: texture.m_TextureFormat,
+        m_DownscaleFallback: texture.m_DownscaleFallback,
+        m_IsAlphaChannelOptional: texture.m_IsAlphaChannelOptional,
+        m_PlatformBlob: texture.m_PlatformBlob?.slice(),
+        platform: texture.platform,
+        imageData,
+      },
+    },
+    [imageData.buffer],
+    signal,
   );
-  const png = await encodePng(decoded.rgba, decoded.width, decoded.height);
-  const hash = (await sha256Hex(png)).slice(0, 20);
+  const hash = sha256.slice(0, 20);
   const url = `/private/gfl1/images/${hash}.png`;
   if (!(await cache.match(url))) {
     await cache.put(
@@ -1150,6 +1177,7 @@ async function storeImageInCache(
       }),
     );
   }
+  sessionTextureUrls.set(key, url);
   return url;
 }
 
@@ -1334,9 +1362,12 @@ export async function downloadDynamicGfl1Chapter(
             stream: cue,
             bank: kind === 'sfx' ? 'AVG' : 'BGM',
           };
-          const bankEntry = index.acbByLowerName.get(
-            `${mapped.bank.toLowerCase()}.acb`,
-          );
+          // The Android catalog splits the BGM bank into individual tracks.
+          const bankEntry =
+            index.acbByLowerName.get(`${mapped.bank.toLowerCase()}.acb`) ??
+            (kind === 'bgm'
+              ? index.acbByLowerName.get(`${mapped.stream.toLowerCase()}.acb`)
+              : undefined);
           if (bankEntry) {
             audioJobs.push({
               kind,
@@ -1359,7 +1390,7 @@ export async function downloadDynamicGfl1Chapter(
         const url = `${index.cdnBase}${entry.resname}.ab`;
         const buf = await readCdnBinary(
           url,
-          entry.sizeCompress,
+          entry,
           `${entry.resname}.ab`,
           signal,
           fetchImpl,
@@ -1376,7 +1407,12 @@ export async function downloadDynamicGfl1Chapter(
             ? wantedByLower.get(asset.name.toLowerCase())
             : undefined;
           if (!matched) continue;
-          const cachedUrl = await storeImageInCache(cache, asset);
+          const cachedUrl = await storeImageInCache(
+            cache,
+            asset,
+            entry.resname,
+            signal,
+          );
           backgrounds[String(matched.id)] = {
             name: matched.name,
             url: cachedUrl,
@@ -1401,7 +1437,7 @@ export async function downloadDynamicGfl1Chapter(
         const url = `${index.cdnBase}${entry.resname}.ab`;
         const buf = await readCdnBinary(
           url,
-          entry.sizeCompress,
+          entry,
           `${entry.resname}.ab`,
           signal,
           fetchImpl,
@@ -1412,10 +1448,7 @@ export async function downloadDynamicGfl1Chapter(
         const env = load(buf);
 
         const gameObjectNames = new Map<bigint, string>();
-        const texturesByPathId = new Map<
-          bigint,
-          { name: string; pathId: bigint }
-        >();
+        const texturesByPathId = new Map<bigint, Asset<'Texture2D'>>();
         for (const obj of env.objects) {
           if (obj.type === 1) {
             const go = obj.read() as { m_Name?: string };
@@ -1468,7 +1501,12 @@ export async function downloadDynamicGfl1Chapter(
               exprList.push(null);
               continue;
             }
-            const cachedUrl = await storeImageInCache(cache, tex);
+            const cachedUrl = await storeImageInCache(
+              cache,
+              tex,
+              entry.resname,
+              signal,
+            );
             exprList.push({
               name: tex.name || `${candidate.name}_${i}`,
               url: cachedUrl,
@@ -1497,7 +1535,7 @@ export async function downloadDynamicGfl1Chapter(
         if (!streams) {
           const datBytes = await readCdnBinary(
             bankUrl,
-            job.bankEntry.sizeCompress,
+            job.bankEntry,
             `${job.bankEntry.resname}.dat`,
             signal,
             fetchImpl,

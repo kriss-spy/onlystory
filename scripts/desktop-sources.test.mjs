@@ -492,3 +492,124 @@ test('catalog connection retries are bounded and preserve HTTP errors and cancel
   });
   assert.equal(request.mock.callCount(), 8);
 });
+
+test('GFL1 catalog SHA-1 verification stays scoped to the publisher CDNs', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onlystory-gfl1-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const downloader = new SourceDownloader(directory, []);
+  const payload = Buffer.from('verified GFL1 bundle');
+  const url = 'https://gfus-cdn.sunborngame.com/android/test.ab';
+  const spec = { url, bytes: payload.length };
+  const sha1 = createHash('sha1').update(payload).digest('hex');
+  const sha256 = createHash('sha256').update(payload).digest('hex');
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(payload),
+  );
+  await assert.rejects(
+    downloader.ensureCatalogAsset(spec),
+    /requires CRC32 or SHA-256/,
+  );
+  for (const invalid of ['', 'a'.repeat(39), 'z'.repeat(40), sha256, 123]) {
+    await assert.rejects(
+      downloader.ensureCatalogAsset({ ...spec, sha1: invalid }),
+      /SHA-1/,
+    );
+  }
+  const other = 'https://storage.sekai.best/android/test.ab';
+  await assert.rejects(
+    downloader.ensureCatalogAsset({ ...spec, url: other, sha1 }),
+    /SHA-1/,
+  );
+  assert.equal(request.mock.callCount(), 0);
+  request.mock.mockImplementation(async (target) => {
+    assert.equal(target, url);
+    return Response.redirect(other);
+  });
+  await assert.rejects(
+    downloader.ensureCatalogAsset({ ...spec, sha1 }),
+    /not allowlisted/,
+  );
+  request.mock.mockImplementation(async () => new Response(payload));
+  for (const invalid of [
+    { sha1: '0'.repeat(40) },
+    { sha1: '0'.repeat(40), sha256 },
+    { sha1, sha256: '0'.repeat(64) },
+    { sha1, crc: (computeCrc32(payload) ^ 1) >>> 0 },
+  ]) {
+    await assert.rejects(
+      downloader.ensureCatalogAsset({ ...spec, ...invalid }),
+      /Catalog checksum mismatch/,
+    );
+  }
+  assert.deepEqual(await fs.readdir(path.join(directory, 'dynamic')), []);
+});
+
+test('GFL1 downloads verify SHA-1 on disk and keep cache identities separate', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onlystory-gfl1-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const downloader = new SourceDownloader(directory, []);
+  const payload = Buffer.from('publisher audio');
+  const sha1 = createHash('sha1').update(payload).digest('hex');
+  const sha256 = createHash('sha256').update(payload).digest('hex');
+  const spec = {
+    url: 'https://gf-cn.cdn.sunborngame.com/pc3080/test.dat',
+    bytes: payload.length,
+    sha1,
+  };
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(payload),
+  );
+  const [first, shared] = await Promise.all([
+    downloader.ensureCatalogAsset(spec),
+    downloader.ensureCatalogAsset({ ...spec, sha1: sha1.toUpperCase() }),
+  ]);
+  assert.equal(first.key, shared.key);
+  assert.equal(first.sha256, sha256);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(downloader.getVerifiedDynamicFile(first.key).sha256, sha256);
+  const restarted = new SourceDownloader(directory, []);
+  assert.equal((await restarted.ensureCatalogAsset(spec)).file, first.file);
+  assert.equal(request.mock.callCount(), 1);
+
+  await fs.writeFile(first.file, Buffer.alloc(payload.length));
+  const future = new Date(Date.now() + 10000);
+  await fs.utimes(first.file, future, future);
+  assert.deepEqual(
+    Buffer.from(await restarted.readCatalogAsset(spec)),
+    payload,
+  );
+  assert.equal(request.mock.callCount(), 2);
+
+  const another = await downloader.ensureCatalogAsset({
+    ...spec,
+    url: 'https://gf-cn.cdn.sunborngame.com/android/test.dat',
+  });
+  assert.notEqual(first.key, another.key);
+  const nextPayload = Buffer.alloc(payload.length, 1);
+  const nextSha1 = createHash('sha1').update(nextPayload).digest('hex');
+  request.mock.mockImplementation(async () => new Response(nextPayload));
+  const revised = await downloader.ensureCatalogAsset({
+    ...spec,
+    sha1: nextSha1,
+  });
+  assert.notEqual(first.key, revised.key);
+  assert.deepEqual(await fs.readFile(first.file), payload);
+  assert.deepEqual(await fs.readFile(revised.file), nextPayload);
+
+  // The opaque cache key is not a SHA-256 digest of the file itself.
+  const byDigest = { url: spec.url, bytes: spec.bytes, sha256: revised.key };
+  await assert.rejects(
+    downloader.ensureCatalogAsset(byDigest),
+    /Catalog checksum mismatch/,
+  );
+  const pending = downloader.ensureCatalogAsset({ ...spec, sha1: nextSha1 });
+  await assert.rejects(
+    downloader.ensureCatalogAsset(byDigest),
+    /Catalog checksum mismatch/,
+  );
+  await pending;
+});

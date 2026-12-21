@@ -565,16 +565,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const inventory = new Set(
             initialProgram?.files.map((file) => file.url),
           );
-          // The pinned text includes import-only evidence. For direct PJSK
-          // installs the downloader returns the exact runtime dependencies.
-          const assets =
+          let assets = episode.assets;
+          if (directFiles && isDynamicGfl1(catalogEpisode)) {
+            // The catalog lists files from a Steam export. Live compilation
+            // produces its own complete inventory with different media names.
+            assets = [];
+          } else if (
             directFiles &&
             episode.game === 'pjsk' &&
             !isDynamicPjsk(catalogEpisode)
-              ? catalogEpisode.assets.filter(
-                  (path) => path !== catalogEpisode.content?.url,
-                )
-              : episode.assets;
+          ) {
+            // The pinned text includes import-only evidence.
+            assets = catalogEpisode.assets.filter(
+              (path) => path !== catalogEpisode.content?.url,
+            );
+          }
           const paths = [
             ...new Set([...assets, ...(directFiles ?? [])]),
           ].filter((url) => !inventory.has(url) || allowed?.has(url));

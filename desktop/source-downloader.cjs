@@ -4,6 +4,11 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
+const GFL1_CDN_HOSTS = new Set([
+  'gfus-cdn.sunborngame.com',
+  'gf-cn.cdn.sunborngame.com',
+]);
+
 const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   'storage.sekai.best',
   'raw.githubusercontent.com',
@@ -16,8 +21,7 @@ const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   'nxm-kr-bagl.nexon.com',
   'nxm-tw-bagl.nexon.com',
   'pub-api.bluearchive.jp',
-  'gfus-cdn.sunborngame.com',
-  'gf-cn.cdn.sunborngame.com',
+  ...GFL1_CDN_HOSTS,
 ]);
 
 const ALLOWED_HOST_SET = new Set(ALLOWED_UPSTREAM_HOSTS);
@@ -157,8 +161,13 @@ async function fetchWithConnectionRetry(url, signal) {
   }
 }
 
-async function fetchAllowlistedResponse(urlString, signal, timeoutMs = 120000) {
-  let currentUrl = validateAllowlistedUrl(urlString).href;
+async function fetchAllowlistedResponse(
+  urlString,
+  signal,
+  timeoutMs = 120000,
+  allowedHosts = ALLOWED_HOST_SET,
+) {
+  let currentUrl = validateAllowlistedUrl(urlString, allowedHosts).href;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const response = await fetchWithConnectionRetry(currentUrl, deadline);
@@ -167,7 +176,7 @@ async function fetchAllowlistedResponse(urlString, signal, timeoutMs = 120000) {
       if (!location || hop === MAX_REDIRECTS)
         throw Error('Too many or invalid redirects from upstream host.');
       const next = new URL(location, currentUrl).href;
-      currentUrl = validateAllowlistedUrl(next).href;
+      currentUrl = validateAllowlistedUrl(next, allowedHosts).href;
       continue;
     }
     return response;
@@ -175,7 +184,8 @@ async function fetchAllowlistedResponse(urlString, signal, timeoutMs = 120000) {
   throw Error('Upstream redirect limit exceeded.');
 }
 
-async function hashAndCrcFile(file, signal) {
+async function hashAndCrcFile(file, signal, verifySha1 = false) {
+  const sha1 = verifySha1 ? createHash('sha1') : null;
   const hash = createHash('sha256');
   let crc = 0;
   let bytes = 0;
@@ -185,12 +195,13 @@ async function hashAndCrcFile(file, signal) {
       signal.throwIfAborted();
       bytes += chunk.byteLength;
       hash.update(chunk);
+      sha1?.update(chunk);
       crc = crc32Update(crc, chunk);
     }
   } finally {
     stream.destroy();
   }
-  return { bytes, sha256: hash.digest('hex'), crc };
+  return { bytes, sha256: hash.digest('hex'), sha1: sha1?.digest('hex'), crc };
 }
 
 async function hashFile(file, signal) {
@@ -209,6 +220,14 @@ function parseExpectedCrc(value) {
   if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > 0xffffffff)
     throw Error('Invalid catalog CRC32 checksum.');
   return parsed >>> 0;
+}
+
+function matchesCatalogChecksums(spec, actual) {
+  return (
+    (spec.crc === null || actual.crc === spec.crc) &&
+    (!spec.sha256 || actual.sha256 === spec.sha256) &&
+    (!spec.sha1 || actual.sha1 === spec.sha1)
+  );
 }
 
 class SourceDownloader {
@@ -357,19 +376,53 @@ class SourceDownloader {
         : null;
     if (expectedSha256 && !/^[a-f0-9]{64}$/.test(expectedSha256))
       return Promise.reject(Error('Invalid catalog SHA-256 checksum.'));
-    if (expectedCrc === null && !expectedSha256)
+    // GFL1's publisher lists only SHA-1 for its bundles and audio banks.
+    // Keep this exception restricted to its CDNs, including on redirects.
+    if (
+      spec.sha1 !== undefined &&
+      (!GFL1_CDN_HOSTS.has(parsed.hostname) ||
+        typeof spec.sha1 !== 'string' ||
+        !/^[a-f0-9]{40}$/i.test(spec.sha1))
+    )
+      return Promise.reject(
+        Error('Invalid GFL1 catalog SHA-1 checksum or host.'),
+      );
+    const expectedSha1 = spec.sha1?.toLowerCase();
+    if (expectedCrc === null && !expectedSha256 && !expectedSha1)
       return Promise.reject(
         Error('Catalog asset requires CRC32 or SHA-256 verification.'),
       );
 
-    const cacheKey =
-      expectedSha256 ??
-      createHash('sha256')
-        .update(`${parsed.href}|${expectedBytes}|${expectedCrc}`)
-        .digest('hex');
+    // Preserve existing CRC and SHA-256 cache keys. Never share a pending
+    // job or a verified file across different GFL1 manifest constraints.
+    const cacheKey = expectedSha1
+      ? createHash('sha256')
+          .update(
+            JSON.stringify([
+              'gfl1',
+              parsed.href,
+              expectedBytes,
+              expectedSha1,
+              expectedSha256,
+              expectedCrc,
+            ]),
+          )
+          .digest('hex')
+      : (expectedSha256 ??
+        createHash('sha256')
+          .update(`${parsed.href}|${expectedBytes}|${expectedCrc}`)
+          .digest('hex'));
 
-    if (this.dynamicPending.has(cacheKey))
-      return this.dynamicPending.get(cacheKey);
+    // A derived disk key can also be presented as a requested SHA-256.
+    // Share work only if the checks to be performed are identical.
+    const jobKey = [
+      cacheKey,
+      expectedBytes,
+      expectedCrc,
+      expectedSha256,
+      expectedSha1,
+    ].join(':');
+    if (this.dynamicPending.has(jobKey)) return this.dynamicPending.get(jobKey);
     const signal = this.controller.signal;
     const normalizedSpec = {
       key: cacheKey,
@@ -377,16 +430,17 @@ class SourceDownloader {
       bytes: expectedBytes,
       crc: expectedCrc,
       sha256: expectedSha256,
+      sha1: expectedSha1,
       filename:
         typeof spec.filename === 'string' && spec.filename
           ? path.basename(spec.filename)
           : path.basename(parsed.pathname) || 'asset.bin',
     };
     const job = this.loadDynamicAsset(normalizedSpec, signal).finally(() => {
-      if (this.dynamicPending.get(cacheKey) === job)
-        this.dynamicPending.delete(cacheKey);
+      if (this.dynamicPending.get(jobKey) === job)
+        this.dynamicPending.delete(jobKey);
     });
-    this.dynamicPending.set(cacheKey, job);
+    this.dynamicPending.set(jobKey, job);
     return job;
   }
   async readCatalogAsset(spec) {
@@ -408,7 +462,8 @@ class SourceDownloader {
         if (
           cached &&
           cached.size === stat.size &&
-          cached.mtimeMs === stat.mtimeMs
+          cached.mtimeMs === stat.mtimeMs &&
+          matchesCatalogChecksums(spec, cached)
         ) {
           signal.throwIfAborted();
           return {
@@ -421,14 +476,16 @@ class SourceDownloader {
             verified: true,
           };
         }
-        const checked = await hashAndCrcFile(file, signal);
-        const crcOk = spec.crc === null || checked.crc === spec.crc;
-        const shaOk = !spec.sha256 || checked.sha256 === spec.sha256;
-        if (checked.bytes === spec.bytes && crcOk && shaOk) {
+        const checked = await hashAndCrcFile(file, signal, !!spec.sha1);
+        if (
+          checked.bytes === spec.bytes &&
+          matchesCatalogChecksums(spec, checked)
+        ) {
           this.dynamicVerified.set(spec.key, {
             size: stat.size,
             mtimeMs: stat.mtimeMs,
             sha256: checked.sha256,
+            sha1: checked.sha1,
             crc: checked.crc,
             filename: spec.filename,
           });
@@ -459,12 +516,14 @@ class SourceDownloader {
           spec.url,
           signal,
           180000,
+          spec.sha1 ? GFL1_CDN_HOSTS : ALLOWED_HOST_SET,
         );
         if (!response.ok)
           throw Error(`Source returned HTTP ${response.status}`);
         if (!response.body) throw Error('Source returned an empty body');
         const handle = await fs.open(partial, 'wx');
         const hash = createHash('sha256');
+        const sha1 = spec.sha1 ? createHash('sha1') : null;
         let crc = 0;
         let bytes = 0;
         try {
@@ -473,6 +532,7 @@ class SourceDownloader {
             bytes += chunk.byteLength;
             if (bytes > spec.bytes) throw Error('Catalog checksum mismatch');
             hash.update(chunk);
+            sha1?.update(chunk);
             crc = crc32Update(crc, chunk);
             await handle.writeFile(chunk);
           }
@@ -481,11 +541,8 @@ class SourceDownloader {
         }
         signal.throwIfAborted();
         const sha256 = hash.digest('hex');
-        if (
-          bytes !== spec.bytes ||
-          (spec.crc !== null && crc !== spec.crc) ||
-          (spec.sha256 && sha256 !== spec.sha256)
-        )
+        const checksums = { sha256, sha1: sha1?.digest('hex'), crc };
+        if (bytes !== spec.bytes || !matchesCatalogChecksums(spec, checksums))
           throw Error('Catalog checksum mismatch');
         signal.throwIfAborted();
         await fs.rename(partial, file);
@@ -493,8 +550,7 @@ class SourceDownloader {
         this.dynamicVerified.set(spec.key, {
           size: stat.size,
           mtimeMs: stat.mtimeMs,
-          sha256,
-          crc,
+          ...checksums,
           filename: spec.filename,
         });
         return {

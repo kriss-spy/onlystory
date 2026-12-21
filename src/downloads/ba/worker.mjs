@@ -6,7 +6,11 @@ import {
   configure,
 } from '@zip.js/zip.js';
 import { load } from 'unity-asset-reader';
-import { decodeImage, initTexture } from 'unity-asset-reader-texture';
+import {
+  decodeImage,
+  decodeTexture2D,
+  initTexture,
+} from 'unity-asset-reader-texture';
 import { compileStory } from '../../../scripts/ba-story.mjs';
 import { localizeBaChapter } from '../../../scripts/ba-localization.mjs';
 import { compileBaScenes } from '../../../scripts/ba-scenes.mjs';
@@ -920,9 +924,14 @@ if (typeof self !== 'undefined') {
       }
       return;
     }
-    if (data.type === 'encode-texture') {
+    if (data.type === 'encode-texture' || data.type === 'decode-texture') {
       try {
-        const png = await encodePng(data.rgba, data.width, data.height);
+        let { rgba, width, height } = data;
+        if (data.type === 'decode-texture') {
+          await ensureTextureInit();
+          ({ data: rgba, width, height } = await decodeTexture2D(data.texture));
+        }
+        const png = await encodePng(rgba, width, height);
         const hash = await sha(png);
         emit(
           {
