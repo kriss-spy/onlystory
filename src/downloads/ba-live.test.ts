@@ -18,7 +18,12 @@ import {
   runCatalogMetadataSync,
   resetCatalogSyncForTests,
 } from './startup-sync';
-import { resetBaConfigForTests } from './ba-config';
+import {
+  DEFAULT_BA_ENDPOINTS,
+  DEFAULT_BA_SCHEMAS,
+  importCustomBaEndpoint,
+  resetBaConfigForTests,
+} from './ba-config';
 import { loadEpisode } from '../content';
 import { decodeBaChapter } from '../playback/ba/text';
 import { run as runBaWorker } from './ba/worker.mjs';
@@ -147,6 +152,107 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     resetBaConfigForTests();
     await resetUserCatalogForTests();
     vi.unstubAllGlobals();
+  });
+
+  it('uses the JP snapshot after a desktop 403 and checks its binary index only once', async () => {
+    const db = await createMinimalExcelDb(990019);
+    // Little-endian record with a UTF-16 file key and name.
+    const word = (n: number) => [
+      n & 255,
+      (n >>> 8) & 255,
+      (n >>> 16) & 255,
+      n >>> 24,
+    ];
+    const name = [
+      ...word(10),
+      ...Array.from('ExcelDB.db').flatMap((c) => [c.charCodeAt(0), 0]),
+    ];
+    const bytes = Uint8Array.from([
+      2,
+      ...word(1),
+      ...name,
+      8,
+      ...name,
+      ...word(db.length),
+      ...word(0),
+      ...word(42),
+      ...word(0),
+      ...word(0),
+      ...word(-1),
+    ]);
+    const base = DEFAULT_BA_ENDPOINTS.jp.resourceBaseUrl + '/TableBundles/';
+    const desktopFetch = vi.fn(async (url: string) => {
+      if (url === DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl)
+        throw Error(
+          "Error invoking remote method 'onlystory:fetch-allowlisted': Error: Upstream source returned HTTP 403",
+        );
+      if (url !== base + 'TableCatalog.bytes')
+        throw Error('Unexpected URL: ' + url);
+      return { bytes, status: 200, contentType: 'application/octet-stream' };
+    });
+    const readCatalogAsset = vi.fn(async () => new Uint8Array(db));
+    const first = await syncBaLiveCatalog({ desktopFetch, readCatalogAsset });
+    expect(first.version).toBe(
+      'JP snapshot ' + DEFAULT_BA_SCHEMAS.jp.gameVersion,
+    );
+    expect(first.discoveredEpisodes).toBe(1);
+    expect(readCatalogAsset).toHaveBeenCalledWith({
+      url: base + 'ExcelDB.db',
+      bytes: db.length,
+      crc: '42',
+      filename: 'ExcelDB.db',
+      sha256: DEFAULT_BA_SCHEMAS.jp.databaseSha256,
+    });
+    const retry = await syncBaLiveCatalog({ desktopFetch, readCatalogAsset });
+    expect(retry.skipped).toBe(true);
+    expect(readCatalogAsset).toHaveBeenCalledTimes(1);
+    expect(desktopFetch.mock.calls.map(([url]) => url)).toEqual([
+      DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl,
+      base + 'TableCatalog.bytes',
+      DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl,
+    ]);
+  });
+
+  it('does not hide failures for custom endpoints, cancelled requests or unrelated JP errors', async () => {
+    const desktopFetch = vi.fn(async () => {
+      throw Error('Upstream source returned HTTP 500');
+    });
+    await expect(checkBaCatalogVersion({ desktopFetch })).rejects.toThrow(
+      'HTTP 500',
+    );
+    desktopFetch.mockRejectedValueOnce(
+      new DOMException('Cancelled', 'AbortError'),
+    );
+    await expect(
+      checkBaCatalogVersion({ region: 'gl', desktopFetch }),
+    ).rejects.toThrow('Cancelled');
+    importCustomBaEndpoint({
+      ...DEFAULT_BA_ENDPOINTS.jp,
+      label: 'User configuration',
+    });
+    desktopFetch.mockRejectedValueOnce(
+      Error('Upstream source returned HTTP 403'),
+    );
+    await expect(checkBaCatalogVersion({ desktopFetch })).rejects.toThrow(
+      'HTTP 403',
+    );
+  });
+
+  it('uses the pinned Global database when the bundled server-info URL is unavailable and preserves state on failed verification', async () => {
+    const desktopFetch = vi.fn(async () => {
+      throw Error('Upstream source returned HTTP 404');
+    });
+    const readCatalogAsset = vi.fn(async () => {
+      throw Error('Catalog checksum mismatch');
+    });
+    await expect(
+      syncBaLiveCatalog({ region: 'gl', desktopFetch, readCatalogAsset }),
+    ).rejects.toThrow('Catalog checksum mismatch');
+    expect(readCatalogAsset).toHaveBeenCalledWith(
+      expect.objectContaining({ sha256: DEFAULT_BA_SCHEMAS.gl.databaseSha256 }),
+    );
+    expect(desktopFetch).toHaveBeenCalledTimes(1);
+    expect(getUserCatalogSnapshot().syncState.ba).toBeUndefined();
   });
 
   it('checks BA catalog version and skips re-downloading ExcelDB.db when unchanged', async () => {

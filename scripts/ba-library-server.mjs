@@ -5,17 +5,12 @@ import {
   SourceDownloader,
   validateAllowlistedUrl,
 } from '../desktop/source-downloader.cjs';
-import gl from './ba-gl-schema-1.93.json' with { type: 'json' };
-import jp from './ba-jp-schema-1.73.json' with { type: 'json' };
+import {
+  pinnedDatabaseSha256,
+  readBaMetadata,
+} from '../src/downloads/ba/catalog-metadata.mjs';
+export { excelFromTableBytes } from '../src/downloads/ba/catalog-metadata.mjs';
 
-// Same versioned originals as the bundled JP and Global import recipes.
-const glInfo = 'https://nxm-eu-bagl.nexon.com/patch/server_info.json';
-const glRoot =
-  'https://ba.dn.nexoncdn.co.kr/com.nexon.bluearchive/14458de2094747e5/Preload';
-const jpRoot =
-  'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi';
-const jpInfo =
-  'https://yostar-serverinfo.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi.json';
 const hosts = new Set([
   'prod-clientpatch.bluearchiveyostar.com',
   'yostar-serverinfo.bluearchiveyostar.com',
@@ -37,114 +32,30 @@ function catalogUrl(value) {
     return url;
 }
 
-// Yostar's binary table index begins with a dictionary of individual files.
-// Read only the ExcelDB entry, ignoring the patch packs that follow it.
-export function excelFromTableBytes(data) {
-  const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  let pos = 0;
-  const int = () => {
-    const n = bytes.readInt32LE(pos);
-    pos += 4;
-    return n;
-  };
-  function string() {
-    const n = int();
-    if (n === -1) return '';
-    if (n < 0) pos += 4;
-    const end = pos + (n < 0 ? ~n : 2 * n);
-    if (end > bytes.length) throw Error('Truncated Blue Archive table index.');
-    const text = bytes.toString(n < 0 ? 'utf8' : 'utf16le', pos, end);
-    pos = end;
-    return text;
-  }
-  if (bytes[pos++] !== 2) throw Error('Unsupported Blue Archive table index.');
-  const count = int();
-  for (let i = 0; i < count; i++) {
-    const key = string();
-    if (bytes[pos++] !== 8) throw Error('Invalid Blue Archive table record.');
-    const name = string();
-    const size = Number(bytes.readBigInt64LE(pos));
-    const crc = Number(bytes.readBigInt64LE(pos + 8));
-    pos += 20;
-    const members = int();
-    for (let m = 0; m < members; m++) string();
-    if (key === 'ExcelDB.db' && name === key)
-      return { Name: name, Size: size, Crc: crc };
-  }
-  throw Error('ExcelDB.db is missing from the Blue Archive table index.');
-}
-
 export function baLibraryServer(
   downloader = new SourceDownloader(resolve('.cache/ba-sync'), []),
 ) {
   // Only files named by a catalog read by this server can enter the disk cache.
   // Never trust a browser-supplied checksum, file name, or download URL.
   const databases = new Map();
-  async function metadata(url) {
-    const { bytes } = await downloader.fetchAllowlisted(url, {
-      maxBytes: 32 * 1024 * 1024,
-    });
-    return url.endsWith('.bytes')
-      ? { Table: { 'ExcelDB.db': excelFromTableBytes(bytes) } }
-      : JSON.parse(new TextDecoder().decode(bytes));
-  }
   async function catalog(url) {
-    if (!url.includes('/TableBundles/')) {
-      try {
-        return await metadata(url);
-      } catch (error) {
-        // Server-info links can expire before the matching CDN data. Never
-        // silently replace a custom configuration with a bundled snapshot.
-        if (url === glInfo)
-          return {
-            resourceBaseUrl: glRoot,
-            version: `Global snapshot ${gl.gameVersion}`,
-          };
-        if (url !== jpInfo || !/HTTP (403|404)/.test(error.message))
-          throw error;
-        return {
-          resourceBaseUrl: jpRoot,
-          version: `JP snapshot ${jp.gameVersion}`,
-        };
-      }
-    }
-    let table;
-    if (url === glRoot + '/TableBundles/TableCatalog.json') {
-      // Nexon publishes this database without a readable table index.
-      table = {
-        Table: {
-          'ExcelDB.db': {
-            Name: 'ExcelDB.db',
-            Size: 329715712,
-            Crc: 3999106032,
-          },
-        },
-      };
-    } else if (url === jpRoot + '/TableBundles/TableCatalog.json') {
-      table = await metadata(jpRoot + '/TableBundles/TableCatalog.bytes');
-    } else {
-      try {
-        table = await metadata(url);
-      } catch (error) {
-        if (!url.endsWith('.json') || !/HTTP (403|404)/.test(error.message))
-          throw error;
-        table = await metadata(url.replace(/\.json$/, '.bytes'));
-      }
-    }
+    const table = await readBaMetadata(url, async (target) => {
+      const { bytes } = await downloader.fetchAllowlisted(target, {
+        maxBytes: 32 * 1024 * 1024,
+      });
+      return bytes;
+    });
+    if (!url.includes('/TableBundles/')) return table;
     const entry = table?.Table?.['ExcelDB.db'];
     if (!entry || (entry.Name && entry.Name !== 'ExcelDB.db'))
       throw Error('Blue Archive catalog is missing ExcelDB.db.');
     const dbUrl = new URL('ExcelDB.db', url).href;
+    const sha256 = pinnedDatabaseSha256(dbUrl);
     const spec = {
       url: dbUrl,
       bytes: Number(entry.Size),
       crc: String(entry.Crc),
-      ...(dbUrl === jpRoot + '/TableBundles/ExcelDB.db'
-        ? { sha256: jp.databaseSha256 }
-        : {}),
-      ...(dbUrl === glRoot + '/TableBundles/ExcelDB.db'
-        ? { sha256: gl.databaseSha256 }
-        : {}),
+      ...(sha256 ? { sha256 } : {}),
     };
     if (
       !Number.isSafeInteger(spec.bytes) ||

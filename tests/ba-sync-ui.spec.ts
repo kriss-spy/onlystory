@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { emptyData } from '../src/model';
+import { readFileSync } from 'node:fs';
 
 const capabilities = '**/api/ba/capabilities.json';
 const unsupported =
@@ -122,4 +123,98 @@ test('split Blue Archive source rows survive reload alongside the slim fallback'
     { modulePath, ids },
   );
   expect(restored).toEqual(ids.map((_, i) => 'chapter ' + i));
+});
+
+test('mixed desktop sync reports the BA snapshot and failed game alongside successful additions', async ({
+  page,
+}) => {
+  await page.addInitScript(
+    (version) => {
+      localStorage.setItem(
+        'onlystory.user-catalog.v1',
+        JSON.stringify({
+          version: 1,
+          syncState: {
+            ba: {
+              region: 'jp',
+              version: `JP snapshot ${version}`,
+              lastSyncedAt: '2026-12-01T00:00:00Z',
+            },
+          },
+        }),
+      );
+      Object.defineProperty(window, 'onlystoryDesktop', {
+        value: {
+          platform: 'linux',
+          fetchAllowlisted: async () => {
+            throw new Error('HTTP 404');
+          },
+        },
+      });
+    },
+    JSON.parse(readFileSync('scripts/ba-jp-schema-1.73.json', 'utf8'))
+      .gameVersion,
+  );
+  const event = {
+    id: 988,
+    name: 'New event',
+    assetbundleName: 'event_988',
+    startAt: Date.UTC(2026, 0, 1),
+    unit: 'idol',
+  };
+  const story = {
+    id: 988,
+    eventId: 988,
+    assetbundleName: 'event_988',
+    eventStoryEpisodes: [
+      {
+        id: 98801,
+        episodeNo: 1,
+        title: 'New episode',
+        scenarioId: 'event_988_01',
+      },
+    ],
+  };
+  await page.route(
+    'https://raw.githubusercontent.com/Sekai-World/**',
+    (route) => {
+      const file = route.request().url().split('/').at(-1);
+      return route.fulfill({
+        json:
+          file === 'events.json'
+            ? [event]
+            : file === 'eventStories.json'
+              ? [story]
+              : [],
+      });
+    },
+  );
+  await page.goto('/downloads/storage');
+  await page
+    .getByRole('button', { name: 'Check for updates', exact: true })
+    .click();
+  const indicator = page.locator('.sync-status-button');
+  await expect(indicator).toHaveAttribute('data-sync-status', 'error');
+  await expect(indicator).toContainText('+1');
+  const summary = page.locator('.sync-status-summary');
+  const toast = page.locator('.toast');
+  for (const text of [
+    'Project SEKAI added 1 story',
+    'JP snapshot',
+    'live version unavailable',
+    "Girls' Frontline 1 sync failed",
+  ]) {
+    await expect(summary).toContainText(text);
+    await expect(toast).toContainText(text);
+    await expect(indicator).toHaveAttribute('title', new RegExp(text));
+  }
+  await expect(
+    page.getByText(/This Blue Archive snapshot may omit/),
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Sync Blue Archive', exact: true })
+    .click();
+  await expect(indicator).toHaveAttribute('data-sync-status', 'snapshot');
+  await expect(toast).toContainText('live version unavailable');
+  await expect(summary).not.toContainText(/up to date|Frontline|SEKAI/);
 });

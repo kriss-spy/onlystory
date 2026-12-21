@@ -24,16 +24,15 @@ import { getUserCatalogSnapshot, hydrateUserCatalog } from './user-catalog';
 export type SyncGameId = 'pjsk' | 'ba' | 'gfl1';
 
 export type CatalogSyncStatus =
-  'idle' | 'syncing' | 'up-to-date' | 'updated' | 'offline' | 'error';
-
-export type GameSyncStatus =
   | 'idle'
   | 'syncing'
   | 'up-to-date'
   | 'updated'
-  | 'skipped'
+  | 'snapshot'
   | 'offline'
   | 'error';
+
+export type GameSyncStatus = CatalogSyncStatus | 'skipped';
 
 export interface GameSyncProgress {
   status: GameSyncStatus;
@@ -53,6 +52,8 @@ export interface CatalogSyncSnapshot {
   lastCheckedAt?: string;
   addedEpisodes: number;
   addedEvents: number;
+  // Untargeted games keep previous results for Storage, not this run's summary.
+  targetGames: SyncGameId[];
   games: Record<SyncGameId, GameSyncProgress>;
 }
 
@@ -108,6 +109,7 @@ function createInitialSnapshot(): CatalogSyncSnapshot {
   return {
     status: 'idle',
     trigger: null,
+    targetGames: [],
     addedEpisodes: 0,
     addedEvents: 0,
     games: {
@@ -184,45 +186,71 @@ function normalizeGames(games?: SyncGameId[]): SyncGameId[] {
   return unique.length ? unique : [...DEFAULT_GAMES];
 }
 
+export function isBaSnapshot(version?: string) {
+  return !!version && /^(JP|Global) snapshot /i.test(version);
+}
+
 function computeOverallStatus(
   targetGames: SyncGameId[],
   gamesState: Record<SyncGameId, GameSyncProgress>,
 ): { status: CatalogSyncStatus; addedEpisodes: number; addedEvents: number } {
-  let addedEpisodes = 0;
-  let addedEvents = 0;
-  let hasError = false;
-  let hasUpToDate = false;
-  let hasOffline = false;
-  let hasSucceeded = false;
+  const outcomes = targetGames.map((game) => gamesState[game]);
+  // An alert and a positive discovery count can coexist.
+  const status =
+    (['error', 'offline', 'snapshot', 'updated', 'up-to-date'] as const).find(
+      (status) => outcomes.some((game) => game.status === status),
+    ) ?? 'idle';
+  return {
+    status,
+    addedEpisodes: outcomes.reduce(
+      (count, game) => count + game.addedEpisodes,
+      0,
+    ),
+    addedEvents: outcomes.reduce((count, game) => count + game.addedEvents, 0),
+  };
+}
 
-  for (const game of targetGames) {
-    const entry = gamesState[game];
-    addedEpisodes += entry.addedEpisodes;
-    addedEvents += entry.addedEvents;
-    if (entry.status === 'updated') {
-      hasSucceeded = true;
-    } else if (entry.status === 'up-to-date') {
-      hasUpToDate = true;
-      hasSucceeded = true;
-    } else if (entry.status === 'error') {
-      hasError = true;
-    } else if (entry.status === 'offline') {
-      hasOffline = true;
-    }
+const gameNames = {
+  pjsk: 'Project SEKAI',
+  ba: 'Blue Archive',
+  gfl1: "Girls' Frontline 1",
+};
+
+export function catalogSyncSummary(
+  result: CatalogSyncSnapshot,
+  t: (message: string, params?: Record<string, string | number>) => string,
+) {
+  if (result.status === 'idle') return '';
+  if (result.status === 'offline')
+    return t('Offline. Showing cached story catalog.');
+  if (result.status === 'syncing') {
+    const active = result.targetGames
+      .map((id) => result.games[id])
+      .find((game) => game.status === 'syncing' && game.message);
+    return t(active?.message ?? 'Syncing story catalog…');
   }
-
-  let status: CatalogSyncStatus = 'idle';
-  if (hasOffline && !hasSucceeded && !hasError) {
-    status = 'offline';
-  } else if (addedEpisodes > 0) {
-    status = 'updated';
-  } else if (hasError) {
-    status = 'error';
-  } else if (hasUpToDate) {
-    status = 'up-to-date';
-  }
-
-  return { status, addedEpisodes, addedEvents };
+  return result.targetGames
+    .flatMap((id) => {
+      const { status, addedEpisodes, version } = result.games[id];
+      const game = gameNames[id];
+      if (status === 'error') return [t('{game} sync failed', { game })];
+      if (status === 'up-to-date') return [t('{game} unchanged', { game })];
+      if (status !== 'snapshot' && status !== 'updated') return [];
+      const source =
+        status === 'snapshot' && version
+          ? t('Blue Archive {version} (live version unavailable)', { version })
+          : game;
+      if (!addedEpisodes) return [source];
+      return [
+        addedEpisodes === 1
+          ? t('{source} added 1 story', { source })
+          : t('{source} added {count} stories', {
+              source,
+              count: addedEpisodes,
+            }),
+      ];
+    })
+    .join(' · ');
 }
 
 export function cancelCatalogSync(): void {
@@ -327,6 +355,7 @@ export async function runCatalogMetadataSync(
     }
     const offlineSnapshot: CatalogSyncSnapshot = {
       status: 'offline',
+      targetGames,
       trigger,
       lastCheckedAt: now,
       addedEpisodes: 0,
@@ -384,6 +413,7 @@ export async function runCatalogMetadataSync(
 
   publish({
     status: 'syncing',
+    targetGames,
     trigger,
     startedAt: now,
     lastCheckedAt: snapshot.lastCheckedAt,
@@ -486,7 +516,9 @@ export async function runCatalogMetadataSync(
       if (versionCheck.upToDate && !force) {
         const prev = getUserCatalogSnapshot().syncState.ba;
         return {
-          status: 'up-to-date',
+          status: isBaSnapshot(versionCheck.latestVersion)
+            ? 'snapshot'
+            : 'up-to-date',
           lastSyncedAt: prev?.lastSyncedAt ?? new Date().toISOString(),
           addedEpisodes: 0,
           addedEvents: 0,
@@ -509,7 +541,11 @@ export async function runCatalogMetadataSync(
         },
       });
       return {
-        status: result.discoveredEpisodes > 0 ? 'updated' : 'up-to-date',
+        status: isBaSnapshot(result.version)
+          ? 'snapshot'
+          : result.discoveredEpisodes > 0
+            ? 'updated'
+            : 'up-to-date',
         lastSyncedAt: result.syncedAt,
         addedEpisodes: result.discoveredEpisodes,
         addedEvents: result.discoveredEvents,
@@ -597,6 +633,7 @@ export async function runCatalogMetadataSync(
       const summary = computeOverallStatus(targetGames, finalGames);
       const finished: CatalogSyncSnapshot = {
         status: summary.status,
+        targetGames,
         trigger,
         startedAt: now,
         lastCheckedAt: new Date().toISOString(),

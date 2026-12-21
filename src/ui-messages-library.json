@@ -1143,6 +1143,30 @@
     "zh-CN": "离线",
     "ja": "オフライン"
   },
+  "{source} added 1 story": {
+    "zh-CN": "{source} 新增 1 个故事",
+    "ja": "{source} にストーリーを 1 件追加"
+  },
+  "{source} added {count} stories": {
+    "zh-CN": "{source} 新增 {count} 个故事",
+    "ja": "{source} にストーリーを {count} 件追加"
+  },
+  "{game} sync failed": {
+    "zh-CN": "{game} 同步失败",
+    "ja": "{game} の同期に失敗"
+  },
+  "{game} unchanged": {
+    "zh-CN": "{game} 没有更新",
+    "ja": "{game} は変更なし"
+  },
+  "BA snapshot": {
+    "zh-CN": "BA 快照",
+    "ja": "BA スナップショット"
+  },
+  "Blue Archive {version} (live version unavailable)": {
+    "zh-CN": "Blue Archive {version}（无法获取实时版本）",
+    "ja": "Blue Archive {version}（最新バージョンを取得できません）"
+  },
   "Sync error": {
     "zh-CN": "同步出错",
     "ja": "同期エラー"

@@ -24,7 +24,11 @@ import { groupStoryEvents, eventUrl } from '../catalog';
 import { gameById } from '../content';
 import { discoverAndImportBaLocalFolder } from '../downloads/ba-live';
 import { hasBaLibraryServer } from '../downloads/ba-library-server';
-import { cancelCatalogSync } from '../downloads/startup-sync';
+import {
+  cancelCatalogSync,
+  catalogSyncSummary,
+  isBaSnapshot,
+} from '../downloads/startup-sync';
 import {
   getActiveBaEndpoint,
   getActiveBaSchema,
@@ -225,32 +229,7 @@ export function DynamicLibrarySettings() {
     catalogSync.games.gfl1.lastSyncedAt ??
     userCatalog.syncState.gfl1?.lastSyncedAt;
 
-  const liveSyncSummary = (() => {
-    if (catalogSync.status === 'syncing') {
-      const activeMessage =
-        catalogSync.games.pjsk.message ??
-        catalogSync.games.ba.message ??
-        catalogSync.games.gfl1.message;
-      return activeMessage ? t(activeMessage) : t('Syncing story catalog…');
-    }
-    if (catalogSync.status === 'updated') {
-      return catalogSync.addedEpisodes === 1
-        ? t('Catalog updated: 1 new story discovered.')
-        : t('Catalog updated: {count} new stories discovered.', {
-            count: catalogSync.addedEpisodes,
-          });
-    }
-    if (catalogSync.status === 'up-to-date') {
-      return t('Story catalog is up to date.');
-    }
-    if (catalogSync.status === 'offline') {
-      return t('Offline. Showing cached story catalog.');
-    }
-    if (catalogSync.status === 'error') {
-      return t('Could not check for story updates. Showing cached catalog.');
-    }
-    return '';
-  })();
+  const liveSyncSummary = catalogSyncSummary(catalogSync, t);
 
   return (
     <>
@@ -351,7 +330,9 @@ export function DynamicLibrarySettings() {
                 })}
               </p>
             ) : null}
-            {catalogSync.games.ba.skippedUnchanged && baVersion ? (
+            {catalogSync.games.ba.skippedUnchanged &&
+            baVersion &&
+            !isBaSnapshot(baVersion) ? (
               <p className="field-note">
                 {t('Blue Archive unchanged ({version})', {
                   version: baVersion,
@@ -381,7 +362,7 @@ export function DynamicLibrarySettings() {
             })}
           </p>
         ) : null}
-        {baServer && baVersion?.includes(' snapshot ') && (
+        {isBaSnapshot(baVersion) && (
           <p className="field-note">
             {t(
               'The live version check was unavailable. This Blue Archive snapshot may omit recent releases.',

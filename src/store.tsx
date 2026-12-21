@@ -92,7 +92,7 @@ export const isInstalled = (data: AppData, episode: Episode) => {
   );
 };
 interface Notice {
-  message: string;
+  message: string | CatalogSyncSnapshot;
   params?: Record<string, string | number>;
   action?: { label: string; run: () => void };
 }
@@ -117,7 +117,7 @@ interface Store {
   markRead: (episodes: Episode[], read: boolean) => void;
   bookmark: (episode: Episode, save: ReadingSave, label: string) => void;
   notify: (
-    message: string,
+    message: Notice['message'],
     action?: Notice['action'],
     params?: Record<string, string | number>,
   ) => void;
@@ -225,7 +225,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   const notify = useCallback(
     (
-      message: string,
+      message: Notice['message'],
       action?: Notice['action'],
       params?: Record<string, string | number>,
     ) => {
@@ -246,17 +246,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           startupSyncStarted.current = true;
         },
         onComplete: (result) => {
-          if (result.addedEpisodes > 0) {
-            notify(
-              result.addedEpisodes === 1
-                ? 'Catalog updated: 1 new story discovered.'
-                : 'Catalog updated: {count} new stories discovered.',
-              undefined,
-              result.addedEpisodes === 1
-                ? undefined
-                : { count: result.addedEpisodes },
-            );
-          }
+          if (result.addedEpisodes > 0) notify(result);
         },
       });
     });
@@ -278,23 +268,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         baRegion: options?.baRegion,
         trigger: 'manual',
       });
-      if (result.status === 'offline') {
-        notify('Offline. Showing cached story catalog.');
-      } else if (result.addedEpisodes > 0) {
-        notify(
-          result.addedEpisodes === 1
-            ? 'Catalog updated: 1 new story discovered.'
-            : 'Catalog updated: {count} new stories discovered.',
-          undefined,
-          result.addedEpisodes === 1
-            ? undefined
-            : { count: result.addedEpisodes },
-        );
-      } else if (result.status === 'error') {
-        notify('Could not check for story updates. Showing cached catalog.');
-      } else if (result.status === 'up-to-date') {
-        notify('Story catalog is up to date.');
-      }
+      if (result.status !== 'idle' && result.status !== 'syncing')
+        notify(result);
       return result;
     },
     [notify],

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cancelCatalogSync,
+  catalogSyncSummary,
   getCatalogSyncSnapshot,
   resetCatalogSyncForTests,
   runCatalogMetadataSync,
@@ -16,6 +17,7 @@ import {
 } from './user-catalog';
 import { resetBaConfigForTests } from './ba-config';
 import { allEpisodes } from '../content';
+import { translate } from '../i18n';
 import { matchesSearch } from '../search';
 import type { Episode } from '../model';
 import type { BaCatalogVersionCheck } from './ba-live';
@@ -434,6 +436,85 @@ describe('Startup metadata sync coordinator', () => {
     expect(webSnap.games.ba.status).toBe('skipped');
     expect(webSnap.games.ba.error).toBeUndefined();
   });
+
+  it('keeps successful additions and named failures together and scopes retries to the selected game', async () => {
+    const mixed = await runCatalogMetadataSync({
+      isDesktop: () => true,
+      syncPjsk: async () => ({
+        discoveredEpisodes: 3,
+        discoveredEvents: 1,
+        totalUserEpisodes: 3,
+        version: 'cn-1',
+        syncedAt: new Date().toISOString(),
+      }),
+      checkBaVersion: async () => {
+        throw Error('server unavailable');
+      },
+      syncGfl1: async () => {
+        throw Error('request failed');
+      },
+    });
+    expect(mixed.status).toBe('error');
+    expect(mixed.addedEpisodes).toBe(3);
+    const summary = catalogSyncSummary(mixed, (message, params) =>
+      translate('en', message, params),
+    );
+    expect(summary).toContain('Project SEKAI added 3 stories');
+    expect(summary).toContain('Blue Archive sync failed');
+    expect(summary).toContain("Girls' Frontline 1 sync failed");
+    const retry = await runCatalogMetadataSync({
+      games: ['gfl1'],
+      syncGfl1: noopGfl1,
+    });
+    expect(retry.status).toBe('up-to-date');
+    expect(retry.games.ba.error).toBe('server unavailable');
+    expect(
+      catalogSyncSummary(retry, (message, params) =>
+        translate('en', message, params),
+      ),
+    ).toBe("Girls' Frontline 1 unchanged");
+  });
+
+  it.each(['JP snapshot 1.73.459696', 'Global snapshot 1.93'])(
+    'does not report %s as a current live version',
+    async (version) => {
+      const options = {
+        games: ['ba'] as ['ba'],
+        isDesktop: () => true,
+        checkBaVersion: async () => ({
+          upToDate: true,
+          currentVersion: version,
+          latestVersion: version,
+          resourceBaseUrl: '',
+          tableCatalogUrl: '',
+          mediaCatalogUrl: '',
+          bundleCatalogUrl: '',
+        }),
+        syncBa: async () => ({
+          skipped: false,
+          upToDate: false,
+          version,
+          discoveredEpisodes: 1,
+          discoveredEvents: 1,
+          totalUserEpisodes: 1,
+          syncedAt: new Date().toISOString(),
+        }),
+      };
+      for (const force of [false, true]) {
+        const result = await runCatalogMetadataSync({ ...options, force });
+        expect(result.status).toBe('snapshot');
+        expect(result.games.ba.status).toBe('snapshot');
+        expect(result.addedEpisodes).toBe(force ? 1 : 0);
+        const summary = catalogSyncSummary(result, (message, params) =>
+          translate('en', message, params),
+        );
+        expect(summary).toContain(version);
+        expect(summary).toContain('live version unavailable');
+        expect(summary).not.toContain('up to date');
+        if (force) expect(summary).toContain('added 1 story');
+      }
+    },
+  );
 
   it('coalesces concurrent sync triggers into a single flight and supports safe cancellation', async () => {
     let resolvePjsk!: (val: {

@@ -137,6 +137,20 @@ launch. Representative playback does not mean every chapter was played manually.
 The [English browser verification record](ba-english-browser-verification.json)
 records the focused browser run and its retained screenshot.
 
+## Catalog snapshots
+
+Desktop and the library server share the catalog reader in
+`src/downloads/ba/catalog-metadata.mjs`. When the bundled JP server-info
+URL returns HTTP 403 or 404, the app uses the pinned JP resource root and
+reads `TableCatalog.bytes`. If the bundled Global version check fails, the
+app can use the pinned Global database metadata. Both snapshots use the
+schema's SHA-256 in addition to the file size and CRC. The desktop app
+propagates failures from custom server-info configurations.
+
+A snapshot is labeled in **Downloads → Storage** because newer releases
+may be missing. Each sync retries the live version check. An unchanged
+version and resource root skip the database transfer and import.
+
 ## Live chapter identity
 
 Live discovery estimates the number of passages from text rows. The imported

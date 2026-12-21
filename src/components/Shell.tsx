@@ -35,6 +35,10 @@ import {
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { useStore } from '../store';
+import {
+  catalogSyncSummary,
+  type CatalogSyncSnapshot,
+} from '../downloads/startup-sync';
 import { readerCommand, UiContext } from '../ui';
 import type { GlobalPanel, ReaderCommand } from '../ui';
 import { IconButton, Panel } from './Primitives';
@@ -339,8 +343,7 @@ function ShellContent({ children }: { children: ReactNode }) {
               {catalogSync.status !== 'idle' &&
               catalogSync.status !== 'up-to-date' ? (
                 <CatalogSyncIndicator
-                  status={catalogSync.status}
-                  addedEpisodes={catalogSync.addedEpisodes}
+                  result={catalogSync}
                   onCheck={() => void checkForCatalogUpdates()}
                 />
               ) : null}
@@ -364,7 +367,11 @@ function ShellContent({ children }: { children: ReactNode }) {
         {children}
         {notice ? (
           <div className="toast" role="status">
-            <span>{t(notice.message, notice.params)}</span>
+            <span>
+              {typeof notice.message === 'string'
+                ? t(notice.message, notice.params)
+                : catalogSyncSummary(notice.message, t)}
+            </span>
             {notice.action ? (
               <button
                 onClick={() => {
@@ -437,45 +444,31 @@ function ShellContent({ children }: { children: ReactNode }) {
 }
 
 function CatalogSyncIndicator({
-  status,
-  addedEpisodes,
+  result,
   onCheck,
 }: {
-  status: 'syncing' | 'up-to-date' | 'updated' | 'offline' | 'error';
-  addedEpisodes: number;
+  result: CatalogSyncSnapshot;
   onCheck: () => void;
 }) {
   const { t } = useI18n();
-  let label: string;
-  let shortLabel = '';
-  let icon: ReactNode;
-
-  if (status === 'syncing') {
-    label = t('Syncing story catalog…');
-    shortLabel = t('Syncing…');
-    icon = <RefreshCw size={15} className="sync-spin" aria-hidden="true" />;
-  } else if (status === 'updated') {
-    label =
-      addedEpisodes === 1
-        ? t('Catalog updated: 1 new story discovered. Click to check again.')
-        : t(
-            'Catalog updated: {count} new stories discovered. Click to check again.',
-            { count: addedEpisodes },
-          );
-    shortLabel = `+${addedEpisodes}`;
-    icon = <Check size={15} aria-hidden="true" />;
-  } else if (status === 'offline') {
-    label = t('Offline. Showing cached catalog. Click to retry.');
-    shortLabel = t('Offline');
-    icon = <WifiOff size={15} aria-hidden="true" />;
-  } else if (status === 'error') {
-    label = t('Catalog sync issue. Click to retry.');
-    shortLabel = t('Sync error');
-    icon = <AlertCircle size={15} aria-hidden="true" />;
-  } else {
-    label = t('Story catalog is up to date. Click to check again.');
-    icon = <RefreshCw size={15} aria-hidden="true" />;
-  }
+  const { status, addedEpisodes } = result;
+  const syncing = status === 'syncing';
+  const { icon: Icon, text } = {
+    idle: { icon: RefreshCw, text: '' },
+    syncing: { icon: RefreshCw, text: t('Syncing…') },
+    'up-to-date': { icon: Check, text: '' },
+    updated: { icon: Check, text: '' },
+    offline: { icon: WifiOff, text: t('Offline') },
+    error: { icon: AlertCircle, text: t('Sync error') },
+    snapshot: { icon: AlertCircle, text: t('BA snapshot') },
+  }[status];
+  const summary = catalogSyncSummary(result, t);
+  const label = syncing
+    ? summary
+    : `${summary} · ${t('Check for story updates')}`;
+  const shortLabel = [addedEpisodes ? `+${addedEpisodes}` : '', text]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <button
@@ -488,7 +481,11 @@ function CatalogSyncIndicator({
       disabled={status === 'syncing'}
       onClick={onCheck}
     >
-      {icon}
+      <Icon
+        size={15}
+        className={syncing ? 'sync-spin' : undefined}
+        aria-hidden="true"
+      />
       {shortLabel ? (
         <span className="sync-status-label">{shortLabel}</span>
       ) : null}

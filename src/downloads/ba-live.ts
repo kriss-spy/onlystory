@@ -2,6 +2,10 @@ import type { CompilerDiagnostic, Episode } from '../model';
 import { builtInEpisodeIds } from '../content';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
 import { decodeRow, decryptDatabase, loadSqlJs } from './ba/database.mjs';
+import {
+  pinnedDatabaseSha256,
+  readBaMetadata,
+} from './ba/catalog-metadata.mjs';
 import { getBaWorkerPool } from './ba/worker-pool';
 import { convertBaMedia, type MediaConversion } from './ba/convert';
 import { withMediaLock } from '../media-lock';
@@ -175,6 +179,7 @@ async function fetchAllowlistedJson(
     options?: { maxBytes?: number },
   ) => Promise<DesktopAllowlistedFetchResult>,
   signal?: AbortSignal,
+  discoveryRegion?: BaRegion,
 ): Promise<unknown> {
   if (!isAllowlistedBaUrl(url)) {
     throw new Error(`Blue Archive URL is not allowlisted: ${url}`);
@@ -185,8 +190,19 @@ async function fetchAllowlistedJson(
       ? window.onlystoryDesktop?.fetchAllowlisted
       : undefined);
   if (!fetchImpl && desktop) {
-    const result = await desktop(url, { maxBytes: 32 * 1024 * 1024 });
-    return JSON.parse(new TextDecoder().decode(result.bytes));
+    const read = async (target: string) => {
+      signal?.throwIfAborted();
+      const result = await desktop(target, { maxBytes: 32 * 1024 * 1024 });
+      signal?.throwIfAborted();
+      return result.bytes;
+    };
+    if (discoveryRegion)
+      return readBaMetadata(
+        url,
+        read,
+        getActiveBaEndpoint(discoveryRegion).source === 'bundled',
+      );
+    return JSON.parse(new TextDecoder().decode(await read(url)));
   }
   if (!fetchImpl && typeof window !== 'undefined' && !window.onlystoryDesktop) {
     throw new Error(
@@ -225,6 +241,7 @@ export async function checkBaCatalogVersion(
     options.fetchImpl,
     options.desktopFetch,
     options.signal,
+    region,
   );
   const { resourceBaseUrl, version: latestVersion } = extractBaServerInfo(
     serverInfo,
@@ -856,6 +873,7 @@ export async function syncBaLiveCatalog(
     options.fetchImpl,
     options.desktopFetch,
     options.signal,
+    region,
   );
   const tableEntries = parseBaTableCatalog(
     tableCatalogJson,
@@ -882,6 +900,7 @@ export async function syncBaLiveCatalog(
       url: excelEntry.url,
       bytes: excelEntry.bytes,
       crc: excelEntry.crc,
+      sha256: pinnedDatabaseSha256(excelEntry.url),
       filename: 'ExcelDB.db',
     });
   } else if (options.fetchImpl) {
