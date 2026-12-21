@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   'storage.sekai.best',
@@ -132,14 +133,35 @@ function validateAllowlistedUrl(urlString, allowedHosts = ALLOWED_HOST_SET) {
   return parsed;
 }
 
+const TRANSIENT_CONNECTION_ERRORS = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+]);
+
+// Retry only before receiving headers. Keep a single deadline across attempts
+// and leave HTTP responses, redirects and body verification to the caller.
+async function fetchWithConnectionRetry(url, signal) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await fetch(url, { redirect: 'manual', signal });
+    } catch (error) {
+      signal.throwIfAborted();
+      const code = error.cause?.code ?? error.code;
+      if (attempt >= 2 || !TRANSIENT_CONNECTION_ERRORS.has(code)) throw error;
+      await delay(500 * 3 ** attempt, undefined, { signal });
+    }
+  }
+}
+
 async function fetchAllowlistedResponse(urlString, signal, timeoutMs = 120000) {
   let currentUrl = validateAllowlistedUrl(urlString).href;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    signal.throwIfAborted();
-    const response = await fetch(currentUrl, {
-      redirect: 'manual',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-    });
+    const response = await fetchWithConnectionRetry(currentUrl, deadline);
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location');
       if (!location || hop === MAX_REDIRECTS)

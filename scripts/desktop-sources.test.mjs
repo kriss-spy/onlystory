@@ -443,3 +443,52 @@ test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CR
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+test('catalog connection retries are bounded and preserve HTTP errors and cancellation', async (t) => {
+  const downloader = new SourceDownloader(os.tmpdir(), []);
+  const url =
+    'https://prod-clientpatch.bluearchiveyostar.com/TableBundles/TableCatalog.bytes';
+  function failure(code) {
+    return new TypeError('fetch failed', {
+      cause: Object.assign(new Error(code), { code }),
+    });
+  }
+  const signals = [];
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async (target, options) => {
+      assert.equal(target, url);
+      assert.equal(options.redirect, 'manual');
+      signals.push(options.signal);
+      if (signals.length === 1) throw failure('UND_ERR_CONNECT_TIMEOUT');
+      if (signals.length === 2) throw failure('ECONNRESET');
+      return new Response('catalog');
+    },
+  );
+  const { bytes } = await downloader.fetchAllowlisted(url);
+  assert.equal(new TextDecoder().decode(bytes), 'catalog');
+  assert.equal(signals.length, 3);
+  assert.equal(new Set(signals).size, 1);
+
+  request.mock.mockImplementation(async () => {
+    throw failure('ECONNRESET');
+  });
+  await assert.rejects(downloader.fetchAllowlisted(url), /fetch failed/);
+  assert.equal(request.mock.callCount(), 6);
+
+  request.mock.mockImplementation(
+    async () => new Response(null, { status: 403 }),
+  );
+  await assert.rejects(downloader.fetchAllowlisted(url), /HTTP 403/);
+  assert.equal(request.mock.callCount(), 7);
+
+  request.mock.mockImplementation(async () => {
+    setImmediate(() => downloader.cancel());
+    throw failure('UND_ERR_CONNECT_TIMEOUT');
+  });
+  await assert.rejects(downloader.fetchAllowlisted(url), {
+    name: 'AbortError',
+  });
+  assert.equal(request.mock.callCount(), 8);
+});
