@@ -20,6 +20,7 @@ export class BaAudio {
     private assets: BaAssets,
     private report: (message: string) => void,
     private blocked: (value: boolean) => void,
+    private onMusic: (cue: number | null) => void,
   ) {
     this.musicBus.connect(this.output.input);
     this.soundBus.connect(this.output.input);
@@ -63,6 +64,8 @@ export class BaAudio {
     const revision = ++this.revision;
     this.music?.stop();
     this.music = undefined;
+    this.onMusic(null);
+    if (id === 999) return;
     const asset = this.assets.music[id];
     if (!asset) return;
     void this.buffer(asset.url)
@@ -83,12 +86,18 @@ export class BaAudio {
         source.onended = () => {
           source.disconnect();
           gain.disconnect();
+          if (this.music === source) {
+            this.music = undefined;
+            this.onMusic(null);
+          }
         };
-        this.music = source;
         source.start();
+        this.music = source;
+        if (asset.gain > 0) this.onMusic(id);
       })
       .catch((e) => {
-        if (!this.disposed) this.report(String(e));
+        if (!this.disposed && revision === this.revision)
+          this.report(String(e));
       });
   }
   playSound(name: string) {
@@ -140,6 +149,8 @@ export class BaAudio {
     this.revision++;
     this.requests.abort();
     this.music?.stop();
+    this.music = undefined;
+    this.onMusic(null);
     this.stopSounds();
     this.output.disconnect();
     this.musicBus.disconnect();

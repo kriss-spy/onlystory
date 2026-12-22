@@ -83,6 +83,12 @@
     "zh-CN": "深色",
     "ja": "ダーク"
   },
+  "Color mode": { "zh-CN": "颜色模式", "ja": "カラーモード" },
+  "Theme": { "zh-CN": "主题", "ja": "テーマ" },
+  "Set appearance to {theme}": {
+    "zh-CN": "将外观设为{theme}",
+    "ja": "表示を「{theme}」に変更"
+  },
   "Game theme": {
     "zh-CN": "游戏主题",
     "ja": "ゲームのテーマ"

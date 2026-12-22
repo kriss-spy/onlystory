@@ -10,6 +10,28 @@ test.beforeEach(async ({ page }) => {
   }, data);
 });
 
+test('the game switcher follows display order and browser history', async ({
+  page,
+}) => {
+  await page.goto('/games/gfl2');
+  const switcher = page.getByLabel('Switch game');
+  await expect(switcher.locator('option')).toHaveText([
+    'Blue Archive',
+    'Project SEKAI',
+    "Girls' Frontline",
+    "Girls' Frontline 2",
+  ]);
+  await expect(switcher).toHaveValue('gfl2');
+  await switcher.selectOption({ label: "Girls' Frontline" });
+  await expect(page).toHaveURL('/games/gfl1');
+  await page.goBack();
+  await expect(switcher).toHaveValue('gfl2');
+  await page.goForward();
+  await expect(switcher).toHaveValue('gfl1');
+  await page.goto('/');
+  await expect(page).toHaveURL('/games/gfl1');
+});
+
 test('launch remembers the active catalog and downloads groups media controls', async ({
   page,
 }) => {

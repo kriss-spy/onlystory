@@ -1,10 +1,11 @@
 import { playbackMessage } from '../messages';
 import { useI18n } from '../../i18n';
 import { useEffect, useRef, useState } from 'react';
-import { Volume2 } from 'lucide-react';
+import { ExternalLink, Music, Volume2 } from 'lucide-react';
 import { useStore, usePlaybackPreferences } from '../../store';
 import { BaStage } from './stage';
 import { BaAudio } from './audio';
+import { baRecording } from './soundtrack';
 import { applyBaRow, initialBaState, rowDelay } from './state';
 import type { BaProgram } from './types';
 import { baTouchRegion } from './touch';
@@ -43,6 +44,8 @@ export default function BaScene({
   );
   const [loaded, setLoaded] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  const [recording, setRecording] =
+    useState<ReturnType<typeof baRecording>>(null);
   const [error, setError] = useState('');
   const [audioError, setAudioError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -95,6 +98,7 @@ export default function BaScene({
     setLoaded(false);
     setError('');
     setAudioError('');
+    setRecording(null);
     setBlocked(false);
     let active = true;
     let stage: BaStage;
@@ -110,6 +114,9 @@ export default function BaScene({
         program.assets,
         (message) => active && setAudioError(message),
         (value) => active && setBlocked(value),
+        (cue) =>
+          active &&
+          setRecording(cue === null ? null : baRecording(program.assets, cue)),
       );
     } catch {
       setAudioError('Scene audio could not be initialized.');
@@ -340,6 +347,9 @@ export default function BaScene({
         t('Original Blue Archive animated characters'),
       );
   }, [loaded, t]);
+  const musicLabel = recording?.url
+    ? t('Open {track} in Blue Musphere', { track: recording.title })
+    : undefined;
   return (
     <div
       className="stage native-stage ba-stage"
@@ -347,6 +357,28 @@ export default function BaScene({
       aria-busy={!loaded || busy}
     >
       <div className="ba-canvas" ref={host} />
+      {recording && !blocked && p.musicVolume > 0 ? (
+        <div className="ba-now-playing" role="status">
+          {recording.url ? (
+            <a
+              href={recording.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={musicLabel}
+              aria-label={musicLabel}
+            >
+              <Music size={15} aria-hidden />
+              <span>{recording.title}</span>
+              <ExternalLink size={13} aria-hidden />
+            </a>
+          ) : (
+            <span>
+              <Music size={15} aria-hidden />
+              <span>{recording.title}</span>
+            </span>
+          )}
+        </div>
+      ) : null}
       {cutscene ? (
         <div className="ba-cutscene-notice" role="status">
           <strong>{t('3D cutscene unavailable')}</strong>

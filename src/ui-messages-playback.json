@@ -19,6 +19,10 @@
     "zh-CN": "重播第 {passage} 段的{scene}",
     "ja": "第 {passage} パッセージの{scene}を再生"
   },
+  "Open {track} in Blue Musphere": {
+    "zh-CN": "在 Blue Musphere 中打开《{track}》",
+    "ja": "「{track}」を Blue Musphere で開く"
+  },
   "Enable scene audio": {
     "zh-CN": "启用场景音频",
     "ja": "シーン音声を有効にする"

@@ -49,6 +49,22 @@ Normal acquisition includes emotion audio automatically.
 
 The independently written renderer uses `@esotericsoftware/spine-webgl` 4.2.120. Its license accompanies both the public vendor directory and the packaged media. See [the runtime license](../public/vendor/spine/LICENSE). Game media retains its original ownership; source-code licensing does not grant game-asset rights.
 
+## Soundtrack links
+
+The reader identifies music by the imported file's SHA-256 after Web Audio
+starts the source. Scenario IDs can select a different recording number
+(`10034` selects `Theme_34.ogg`), and live imports rename files. The reader
+shows unlisted edits without a link and skips ambient `AMB_` clips. Looking
+up a track works offline. Only opening the link needs a network connection.
+
+To regenerate `src/playback/ba/soundtrack.json`, run
+`node scripts/build-ba-soundtrack.mjs <blue-musphere-checkout>` with
+[Blue Musphere revision 476ac24](https://github.com/Millennium-Robotics-Lab/blue-musphere/tree/476ac24e88abd9f2a11cde1a6230176002170455).
+The script joins canonical recording IDs and titles in `public/atlas.json`
+to the original audio hashes in `public/library.json`. It also preserves the original
+filenames of unlisted clips from `src/downloads/ba/sources.json` so renamed
+ambient sounds stay hidden. The snapshot includes only metadata. See the [upstream license](../public/vendor/blue-musphere/LICENSE).
+
 ## Script provenance and coverage
 
 ### Main-story release order

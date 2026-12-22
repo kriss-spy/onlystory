@@ -1,72 +1,36 @@
 import { useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { Download, Upload } from 'lucide-react';
-import { Link, useLocation } from 'react-router-dom';
-import { games, allEpisodes } from '../content';
-import { gamePreferences } from '../model';
+import { Link } from 'react-router-dom';
+import { games } from '../content';
 import { useStore } from '../store';
 import type { GameId, Preferences } from '../model';
 import { BaVoiceImport } from './BaVoiceImport';
 import { AppInstallation } from './AppInstallation';
-import { catalogTitleLocales, originalTitleLocales } from '../localized-titles';
+import { originalTitleLocales } from '../localized-titles';
+import {
+  appearances,
+  settingsSections,
+  type SettingsSection,
+  useSettingsOptions,
+  languageNames,
+  locales,
+  localeNames,
+} from './settings-options';
 
-export function Settings({ onNavigate }: { onNavigate?: () => void }) {
+export function Settings({
+  onNavigate,
+  initialSection = 'Reading',
+}: {
+  onNavigate?: () => void;
+  initialSection?: SettingsSection;
+}) {
   const { t, locale } = useI18n();
-  const { data, userCatalog, preferences, importBackup, exportBackup, notify } =
-    useStore();
-  void userCatalog;
-  const episodes = allEpisodes();
-  const location = useLocation();
-  const routeGame = location.pathname.split('/')[2];
-  const [view, setView] = useState('reading');
-  const scope: GameId | 'defaults' = games.some((game) => game.id === routeGame)
-    ? (routeGame as GameId)
-    : 'defaults';
-  const p =
-    scope === 'defaults'
-      ? data.preferences
-      : gamePreferences(data.preferences, scope);
-  const scoped = (patch: Partial<Preferences>) =>
-    scope === 'defaults'
-      ? preferences(patch)
-      : preferences({
-          games: {
-            ...data.preferences.games,
-            [scope]: { ...data.preferences.games?.[scope], ...patch },
-          },
-        });
-  const currentStory = location.pathname.startsWith('/read/')
-    ? episodes.find((episode) => episode.id === location.pathname.split('/')[3])
-    : undefined;
+  const { data, preferences, importBackup, exportBackup, notify } = useStore();
+  const [view, setView] = useState(initialSection.toLowerCase());
+  const { p, scope, currentStory, scoped, textLocales, catalogLocales } =
+    useSettingsOptions();
   const storyTextLocales = currentStory?.textLocales ?? [];
-  const textLocales = currentStory
-    ? storyTextLocales
-    : scope === 'defaults'
-      ? ['en', 'zh-CN', 'ja']
-      : [
-          ...new Set(
-            episodes
-              .filter(
-                (episode) =>
-                  episode.game === scope && episode.origin === 'game',
-              )
-              .flatMap((episode) => episode.textLocales ?? []),
-          ),
-        ];
-  const localeNames: Record<string, string> = {
-    en: 'English',
-    'zh-CN': '中文',
-    ja: '日本語',
-  };
-  const languageNames: Record<string, string> = {
-    en: 'English',
-    'zh-CN': 'Chinese',
-    ja: 'Japanese',
-  };
-  const catalogLocales =
-    scope === 'defaults'
-      ? new Set(Object.keys(localeNames))
-      : catalogTitleLocales(episodes, scope);
   const catalogLocale = p.catalogLocale ?? 'original';
   const catalogLanguageUnavailable =
     catalogLocale !== 'original' && !catalogLocales.has(catalogLocale);
@@ -121,43 +85,41 @@ export function Settings({ onNavigate }: { onNavigate?: () => void }) {
         role="tablist"
         aria-label={t('Settings sections')}
       >
-        {['Reading', 'Appearance', 'Audio', 'Language', 'Library'].map(
-          (label) => (
-            <button
-              key={label}
-              id={`settings-tab-${label.toLowerCase()}`}
-              role="tab"
-              aria-selected={view === label.toLowerCase()}
-              aria-controls="settings-panel"
-              tabIndex={view === label.toLowerCase() ? 0 : -1}
-              onClick={() => setView(label.toLowerCase())}
-              onKeyDown={(event) => {
-                const tabs = Array.from(
-                  event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(
-                    '[role="tab"]',
-                  ),
-                );
-                const index = tabs.indexOf(event.currentTarget);
-                const next =
-                  event.key === 'ArrowRight'
-                    ? (index + 1) % tabs.length
-                    : event.key === 'ArrowLeft'
-                      ? (index + tabs.length - 1) % tabs.length
-                      : event.key === 'Home'
-                        ? 0
-                        : event.key === 'End'
-                          ? tabs.length - 1
-                          : -1;
-                if (next < 0) return;
-                event.preventDefault();
-                tabs[next].click();
-                tabs[next].focus();
-              }}
-            >
-              {t(label)}
-            </button>
-          ),
-        )}
+        {settingsSections.map((label) => (
+          <button
+            key={label}
+            id={`settings-tab-${label.toLowerCase()}`}
+            role="tab"
+            aria-selected={view === label.toLowerCase()}
+            aria-controls="settings-panel"
+            tabIndex={view === label.toLowerCase() ? 0 : -1}
+            onClick={() => setView(label.toLowerCase())}
+            onKeyDown={(event) => {
+              const tabs = Array.from(
+                event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(
+                  '[role="tab"]',
+                ),
+              );
+              const index = tabs.indexOf(event.currentTarget);
+              const next =
+                event.key === 'ArrowRight'
+                  ? (index + 1) % tabs.length
+                  : event.key === 'ArrowLeft'
+                    ? (index + tabs.length - 1) % tabs.length
+                    : event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? tabs.length - 1
+                        : -1;
+              if (next < 0) return;
+              event.preventDefault();
+              tabs[next].click();
+              tabs[next].focus();
+            }}
+          >
+            {t(label)}
+          </button>
+        ))}
       </div>
       <div
         role="tabpanel"
@@ -233,9 +195,11 @@ export function Settings({ onNavigate }: { onNavigate?: () => void }) {
                   scoped({ theme: e.target.value as Preferences['theme'] })
                 }
               >
-                <option value="system">{t('System')}</option>
-                <option value="light">{t('Light')}</option>
-                <option value="dark">{t('Dark')}</option>
+                {appearances.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {t(label)}
+                  </option>
+                ))}
               </select>
             </label>
             {scope !== 'defaults' ? (
@@ -288,9 +252,11 @@ export function Settings({ onNavigate }: { onNavigate?: () => void }) {
                   })
                 }
               >
-                <option value="en">English</option>
-                <option value="zh-CN">中文</option>
-                <option value="ja">日本語</option>
+                {locales.map((locale) => (
+                  <option key={locale} value={locale}>
+                    {localeNames[locale]}
+                  </option>
+                ))}
               </select>
             </label>
             <p className="field-note">

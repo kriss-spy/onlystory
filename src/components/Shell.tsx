@@ -14,7 +14,6 @@ import {
   ChevronDown,
   Bookmark,
   Check,
-  ChevronRight,
   Command,
   Download,
   FlaskConical,
@@ -43,6 +42,8 @@ import { readerCommand, UiContext } from '../ui';
 import type { GlobalPanel, ReaderCommand } from '../ui';
 import { IconButton, Panel } from './Primitives';
 import { Settings } from './Settings';
+import { CommandSearch } from './CommandSearch';
+import type { SettingsSection } from './settings-options';
 import {
   DownloadSelectionProvider,
   DownloadNav,
@@ -52,6 +53,11 @@ import { activeGame, rememberGame } from '../active-game';
 import { games, gameById } from '../content';
 import { gamePreferences } from '../model';
 import { useI18n } from '../i18n';
+
+const switchOrder = { ba: 0, pjsk: 1, gfl1: 2, gfl2: 3 };
+const switcherGames = [...games].sort(
+  (a, b) => switchOrder[a.id] - switchOrder[b.id],
+);
 
 export function Shell({ children }: { children: ReactNode }) {
   return (
@@ -71,7 +77,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const { notice, dismiss, data, catalogSync, checkForCatalogUpdates } =
     useStore();
   const [panel, setPanel] = useState<GlobalPanel | null>(null);
-  const [query, setQuery] = useState('');
+  const [section, setSection] = useState<SettingsSection>('Reading');
   const focus = useRef<HTMLElement | null>(null);
   const inReader = location.pathname.startsWith('/read/');
   const routeGame = gameById(
@@ -101,7 +107,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    setQuery('');
+    setSection('Reading');
     setPanel(name);
   }, []);
   const close = useCallback(() => setPanel(null), []);
@@ -197,104 +203,95 @@ function ShellContent({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', key);
   }, [inReader, open]);
   const commands = useMemo(
-    () =>
-      [
-        {
-          label: 'Library',
-          icon: Library,
-          run: () => navigate('/games'),
-          shortcut: '',
-        },
-        {
-          label: 'Bookmarks',
-          icon: Bookmark,
-          run: () => navigate('/bookmarks'),
-          shortcut: '',
-        },
-        {
-          label: 'Catalog',
-          icon: PanelsTopLeft,
-          run: () => navigate(`/games/${game}`),
-          shortcut: '',
-        },
-        ...games.map((target) => ({
-          label: `${target.name} (${target.shortName})`,
-          icon: BookOpen,
-          run: () => navigate(`/games/${target.id}`),
-          shortcut: '',
-        })),
-        {
-          label: 'Downloads',
-          icon: Download,
-          run: () => navigate('/downloads'),
-          shortcut: '',
-        },
-        ...(/^\/games\/[^/]+(?:\/events\/[^/]+)?\/?$/.test(location.pathname)
-          ? [
-              {
-                label: 'Select stories to download',
-                icon: Download,
-                run: selection.press,
-                shortcut: '',
-              },
-            ]
-          : []),
-        {
-          label: 'Check for story updates',
-          icon: RefreshCw,
-          run: () => void checkForCatalogUpdates(),
-          shortcut: '',
-        },
-        {
-          label: inReader ? 'Reader settings' : 'General settings',
-          icon: Settings2,
-          run: () => open('settings'),
-          shortcut: 'Ctrl+,',
-        },
-        ...(inReader
-          ? (
-              [
-                ['Chapters', PanelLeft, 'chapters', 'Ctrl+C'],
-                ['History', History, 'history', 'Ctrl+H'],
-                ['Save checkpoint', Save, 'checkpoint', 'Ctrl+S'],
-                ['Save points', Save, 'saves', ''],
-                ['Bookmark passage', Bookmark, 'bookmark', 'B'],
-                ['Auto reading', Play, 'auto', 'A'],
-                ['Fast-forward', SkipForward, 'skip', 'F'],
-                ['Hide controls', EyeOff, 'hide', 'U'],
-                ['Maximize reader', Maximize, 'fullscreen', 'F11'],
-              ] as const
-            ).map(([label, icon, command, shortcut]) => ({
-              label,
-              icon,
-              run: () => readerCommand(command),
-              shortcut,
-            }))
-          : []),
-        {
-          label: 'Cross-game design checks',
-          icon: FlaskConical,
-          run: () => navigate('/lab'),
-          shortcut: '',
-        },
-      ].map((command) => ({ ...command, label: t(command.label) })),
+    () => [
+      {
+        label: 'Library',
+        icon: Library,
+        run: () => navigate('/games'),
+        shortcut: '',
+      },
+      {
+        label: 'Bookmarks',
+        icon: Bookmark,
+        run: () => navigate('/bookmarks'),
+        shortcut: '',
+      },
+      {
+        label: 'Catalog',
+        icon: PanelsTopLeft,
+        run: () => navigate(`/games/${game}`),
+        shortcut: '',
+      },
+      ...games.map((target) => ({
+        label: `${target.name} (${target.shortName})`,
+        icon: BookOpen,
+        run: () => navigate(`/games/${target.id}`),
+        shortcut: '',
+      })),
+      {
+        label: 'Downloads',
+        icon: Download,
+        run: () => navigate('/downloads'),
+        shortcut: '',
+      },
+      ...(/^\/games\/[^/]+(?:\/events\/[^/]+)?\/?$/.test(location.pathname)
+        ? [
+            {
+              label: 'Select stories to download',
+              icon: Download,
+              run: selection.press,
+              shortcut: '',
+            },
+          ]
+        : []),
+      {
+        label: 'Check for story updates',
+        icon: RefreshCw,
+        run: () => void checkForCatalogUpdates(),
+        shortcut: '',
+      },
+      {
+        label: inReader ? 'Reader settings' : 'General settings',
+        icon: Settings2,
+        run: () => setPanel('settings'),
+        shortcut: 'Ctrl+,',
+      },
+      ...(inReader
+        ? (
+            [
+              ['Chapters', PanelLeft, 'chapters', 'Ctrl+C'],
+              ['History', History, 'history', 'Ctrl+H'],
+              ['Save checkpoint', Save, 'checkpoint', 'Ctrl+S'],
+              ['Save points', Save, 'saves', ''],
+              ['Bookmark passage', Bookmark, 'bookmark', 'B'],
+              ['Auto reading', Play, 'auto', 'A'],
+              ['Fast-forward', SkipForward, 'skip', 'F'],
+              ['Hide controls', EyeOff, 'hide', 'U'],
+              ['Maximize reader', Maximize, 'fullscreen', 'F11'],
+            ] as const
+          ).map(([label, icon, command, shortcut]) => ({
+            label,
+            icon,
+            run: () => readerCommand(command),
+            shortcut,
+          }))
+        : []),
+      {
+        label: 'Cross-game design checks',
+        icon: FlaskConical,
+        run: () => navigate('/lab'),
+        shortcut: '',
+      },
+    ],
     [
       checkForCatalogUpdates,
       inReader,
       navigate,
-      open,
       selection.press,
-      t,
       game,
       location.pathname,
     ],
   );
-  const filtered = commands.filter((c) => {
-    let i = 0;
-    const q = query.toLowerCase().replaceAll(' ', '');
-    for (const ch of c.label.toLowerCase()) if (ch === q[i]) i++;
-    return i === q.length;
-  });
   return (
     <UiContext.Provider value={{ open, active: panel }}>
       <div className={`app-shell ${inReader ? 'reading-shell' : ''}`}>
@@ -320,7 +317,7 @@ function ShellContent({ children }: { children: ReactNode }) {
                   navigate(`/games/${next.id}`);
                 }}
               >
-                {games.map((g) => (
+                {switcherGames.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.name}
                   </option>
@@ -394,7 +391,11 @@ function ShellContent({ children }: { children: ReactNode }) {
           description={t('Preferences are saved on this device.')}
           returnFocus={focus.current}
         >
-          <Settings key={location.pathname} onNavigate={close} />
+          <Settings
+            key={location.pathname}
+            initialSection={section}
+            onNavigate={close}
+          />
         </Panel>
         <Panel
           open={panel === 'commands'}
@@ -403,40 +404,14 @@ function ShellContent({ children }: { children: ReactNode }) {
           returnFocus={focus.current}
           variant="palette"
         >
-          <label className="search-field">
-            <Command size={17} />
-            <input
-              autoFocus
-              aria-label={t('Find a command')}
-              placeholder={t('Find a command…')}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          <div className="command-list">
-            {filtered.map((c) => (
-              <button
-                key={c.label}
-                onClick={() => {
-                  close();
-                  setTimeout(c.run, 0);
-                }}
-              >
-                <span>
-                  <c.icon size={17} />
-                  {c.label}
-                </span>
-                {c.shortcut ? (
-                  <kbd>{c.shortcut}</kbd>
-                ) : (
-                  <ChevronRight size={14} />
-                )}
-              </button>
-            ))}
-            {!filtered.length ? (
-              <p className="field-note">{t('No matching commands.')}</p>
-            ) : null}
-          </div>
+          <CommandSearch
+            commands={commands}
+            close={close}
+            openSection={(name) => {
+              setSection(name);
+              setPanel('settings');
+            }}
+          />
         </Panel>
       </div>
     </UiContext.Provider>
