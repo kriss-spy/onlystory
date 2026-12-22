@@ -1,8 +1,9 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import {
   checkDesktopUpdate,
   desktopVersion,
   releasesUrl,
+  type UpdateChannel,
 } from '../desktop-updates';
 import {
   appSnapshot,
@@ -15,33 +16,162 @@ import {
 import { useStore } from '../store';
 import { useI18n } from '../i18n';
 
-function DesktopUpdates() {
-  const { t } = useI18n();
-  const [result, setResult] = useState<
+type Release = Awaited<ReturnType<typeof checkDesktopUpdate>>;
+type UpdateState = {
+  channel: UpdateChannel;
+  release?: Release;
+  status:
     | 'idle'
     | 'checking'
     | 'failed'
-    | Awaited<ReturnType<typeof checkDesktopUpdate>>
-  >('idle');
+    | 'checked'
+    | 'downloading'
+    | 'canceling'
+    | 'downloadFailed'
+    | 'ready'
+    | 'installing'
+    | 'installFailed';
+  percent?: number;
+};
+
+// Keep the transfer visible when the user returns to Settings.
+let update: UpdateState = { channel: 'stable', status: 'idle' };
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+function publish(next: UpdateState) {
+  update = next;
+  for (const listener of listeners) listener();
+}
+const snapshot = () => update;
+
+function DesktopUpdates({ downloading }: { downloading: boolean }) {
+  const { t } = useI18n();
+  const { data, preferences } = useStore();
+  const channel = data.preferences.updateChannel ?? 'stable';
+  const state = useSyncExternalStore(subscribe, snapshot);
+  const updater = window.onlystoryDesktop?.updater;
+  const { status, release, percent } =
+    state.channel === channel
+      ? state
+      : { status: 'idle' as const, release: undefined, percent: undefined };
+  const busy = ['checking', 'downloading', 'canceling', 'installing'].includes(
+    status,
+  );
+  const ready = status === 'ready' || status === 'installFailed';
+  const suffix =
+    updater &&
+    {
+      linux: 'linux-x64.tar.gz',
+      setup: 'Setup-x64.exe',
+      portable: 'portable-x64.exe',
+    }[updater.kind];
+  const canDownload =
+    updater &&
+    release?.available &&
+    release.assets.includes(`Onlystory-${release.version}-${suffix}`);
   async function check() {
-    setResult('checking');
+    updater?.cancel();
+    publish({ channel, status: 'checking' });
     try {
-      setResult(await checkDesktopUpdate());
+      const next = await checkDesktopUpdate(desktopVersion, channel);
+      publish({ channel, status: 'checked', release: next });
     } catch {
-      setResult('failed');
+      publish({ channel, status: 'failed' });
     }
+  }
+  async function download() {
+    if (!updater || !release) return;
+    publish({ channel, release, status: 'downloading', percent: 0 });
+    try {
+      await updater.download(release.tag, channel, (percent) => {
+        if (update.status === 'downloading')
+          publish({ channel, release, status: 'downloading', percent });
+      });
+      publish({
+        channel,
+        release,
+        status: update.status === 'canceling' ? 'checked' : 'ready',
+      });
+    } catch {
+      publish({
+        channel,
+        release,
+        status: update.status === 'canceling' ? 'checked' : 'downloadFailed',
+      });
+    }
+  }
+  async function install() {
+    if (!updater || !release || downloading) return;
+    publish({ channel, release, status: 'installing' });
+    try {
+      if (!(await updater.install()))
+        publish({ channel, release, status: 'ready' });
+    } catch {
+      publish({ channel, release, status: 'installFailed' });
+    }
+  }
+  function message() {
+    if (status === 'failed')
+      return t(
+        'Could not check for updates. Try again or check GitHub directly.',
+      );
+    if (status === 'downloadFailed')
+      return t(
+        'Could not download or verify the update. Retry or download it from GitHub.',
+      );
+    if (status === 'installFailed')
+      return t(
+        'Could not start the update. Check folder permissions or install it from GitHub.',
+      );
+    if (status === 'downloading' || status === 'canceling')
+      return t('Downloading update · {percent}%', { percent: percent ?? 0 });
+    if (status === 'installing') return t('Preparing update…');
+    if (!release) return null;
+    const params = { version: release.version };
+    if (ready && downloading)
+      return t('Finish or cancel downloads before restarting.');
+    if (ready) return t('Onlystory {version} is ready to install.', params);
+    if (release.available)
+      return t('Onlystory {version} is available.', params);
+    return t(
+      'You’re up to date. Latest version on this channel is {version}.',
+      params,
+    );
   }
   return (
     <>
+      <label className="setting">
+        {t('Update channel')}
+        <select
+          aria-label={t('Update channel')}
+          value={channel}
+          disabled={busy}
+          onChange={(event) => {
+            const next =
+              event.target.value === 'prerelease' ? 'prerelease' : 'stable';
+            updater?.cancel();
+            publish({ channel: next, status: 'idle' });
+            preferences({ updateChannel: next });
+          }}
+        >
+          <option value="stable">{t('Stable')}</option>
+          <option value="prerelease">{t('Stable + prereleases')}</option>
+        </select>
+      </label>
       <div className="button-row">
-        <button disabled={result === 'checking'} onClick={check}>
-          {result === 'checking'
+        <button disabled={busy} onClick={check}>
+          {status === 'checking'
             ? t('Checking for updates…')
             : t('Check for updates')}
         </button>
         <a
           className="text-link"
-          href={releasesUrl}
+          href={release?.releaseUrl ?? releasesUrl}
           target="_blank"
           rel="noreferrer"
         >
@@ -49,21 +179,38 @@ function DesktopUpdates() {
         </a>
       </div>
       <p className="field-note" role="status">
-        {result === 'failed'
-          ? t(
-              'Could not check for updates. Try again or check GitHub directly.',
-            )
-          : typeof result === 'object'
-            ? result.available
-              ? t(
-                  'Onlystory {version} is available. Download it from GitHub.',
-                  { version: result.version },
-                )
-              : t('You’re up to date. Latest stable release is {version}.', {
-                  version: result.version,
-                })
-            : null}
+        {message()}
       </p>
+      {canDownload && (
+        <div className="button-row">
+          {status === 'downloading' || status === 'canceling' ? (
+            <>
+              <progress
+                max={100}
+                value={percent}
+                aria-label={t('Download update')}
+              />
+              <button
+                disabled={status === 'canceling'}
+                onClick={() => {
+                  publish({ ...state, status: 'canceling' });
+                  updater.cancel();
+                }}
+              >
+                {t('Cancel download')}
+              </button>
+            </>
+          ) : ready || status === 'installing' ? (
+            <button disabled={busy || downloading} onClick={install}>
+              {updater.kind === 'setup'
+                ? t('Open installer')
+                : t('Restart and update')}
+            </button>
+          ) : (
+            <button onClick={download}>{t('Download update')}</button>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -103,7 +250,7 @@ export function AppInstallation() {
         </p>
       )}
       {window.onlystoryDesktop && !app.updateReady ? (
-        <DesktopUpdates />
+        <DesktopUpdates downloading={downloading} />
       ) : app.offline === 'ready' ? (
         <div className="button-row">
           {app.updateReady ? (

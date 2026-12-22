@@ -64,6 +64,16 @@ declare global {
   interface Window {
     onlystoryDesktop?: {
       platform: 'win32' | 'darwin' | 'linux';
+      updater?: {
+        kind: 'linux' | 'setup' | 'portable';
+        download: (
+          tag: string,
+          channel: 'stable' | 'prerelease',
+          progress: (percent: number) => void,
+        ) => Promise<void>;
+        cancel: () => void;
+        install: () => Promise<boolean>;
+      };
       readOriginal: (id: number) => Promise<Uint8Array<ArrayBuffer>>;
       prepareOriginal?: (id: number) => Promise<DesktopPreparedOriginal>;
       fetchAllowlisted?: (

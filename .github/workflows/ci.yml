@@ -35,4 +35,4 @@ jobs:
       # The test supplies its own upstream responses and needs no private catalog.
       - run: npm run desktop:prepare -- --skip-build
       - run: xvfb-run -a npm run test:desktop
-      - run: npm run test:browser -- gfl1-live-download.spec.ts ba-sync-ui.spec.ts
+      - run: npm run test:browser -- gfl1-live-download.spec.ts ba-sync-ui.spec.ts desktop-updates.spec.ts

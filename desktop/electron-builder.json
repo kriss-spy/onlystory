@@ -6,6 +6,8 @@
   "directories": { "app": "desktop", "output": "release" },
   "files": [
     "main.cjs",
+    "app-update.mjs",
+    "release-version.mjs",
     "preload.cjs",
     "source-downloader.cjs",
     "media-converter.cjs",

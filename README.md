@@ -14,7 +14,7 @@ Read stories from **Blue Archive, Project SEKAI, and Girls' Frontline 1 & 2** in
 
 Windows apps are unsigned. Linux needs a graphical desktop and Electron's system libraries. See the release notes for verification details and checksums.
 
-To update the desktop app, open **Settings → Library → Check for updates** and follow the GitHub release link. If your version lacks this button, use **Get the latest release** above. Downloads and installation are manual.
+To check for desktop updates, open **Settings → Library → App installation**. Choose **Stable** (default) or **Stable + prereleases**, then **Check for updates**. If you’re on preview 5 or earlier, [install preview 6 manually](https://github.com/kriss-spy/onlystory/releases/tag/v0.4.0-pre.6) to get the channel picker.
 
 ## Get started
 

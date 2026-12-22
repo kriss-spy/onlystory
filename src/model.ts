@@ -227,6 +227,7 @@ export interface Preferences {
   playerName: string;
   autoSyncOnStartup?: boolean;
   startupGame?: GameId;
+  updateChannel?: 'stable' | 'prerelease';
 }
 export interface AppData {
   version: 1;
@@ -262,6 +263,7 @@ export const defaultPreferences: Preferences = {
   textVariant: 'male',
   playerName: '指挥官',
   autoSyncOnStartup: true,
+  updateChannel: 'stable',
 };
 export const emptyData = (): AppData => ({
   version: 1,
@@ -844,6 +846,7 @@ export function parseData(input: unknown): AppData {
       textVariant: ['male', 'female'],
       catalogLayout: ['list', 'table', 'grid'],
       startupGame: ['gfl2', 'pjsk', 'ba', 'gfl1'],
+      updateChannel: ['stable', 'prerelease'],
     }))
       if (allowed.includes(p[key] as string))
         Object.assign(data.preferences, { [key]: p[key] });

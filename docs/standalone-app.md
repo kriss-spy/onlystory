@@ -35,11 +35,18 @@ Linux launch, audio, downloads or offline restart; those checks must run on Linu
 The Linux archive is portable and has no installer. Its saved library uses the
 current user's app-data directory, rather than the extracted application folder.
 
-To check for a new desktop version, open **Settings → Library → App installation**
-and select **Check for updates**. Onlystory compares your version with the latest
-stable release on GitHub. Select **View release on GitHub** to download the
-installer or portable package for your platform. Close Onlystory before running
-the installer or replacing the portable files. Updates are installed manually.
+To check for a new desktop version, open **Settings → Library → App installation**.
+Choose **Stable** (default) or **Stable + prereleases** under **Update channel**,
+then select **Check for updates**. Onlystory remembers your choice. Switching to
+Stable while running a preview keeps your version until a newer stable release
+is available. Earlier versions without the picker need one manual upgrade.
+
+Select **Download update** to fetch and verify the matching x64 package from
+GitHub. Once your story downloads finish, choose **Restart and update** on
+Linux or portable Windows, or **Open installer** on installed Windows. Confirm
+when you're ready to close Onlystory. Portable updates need a writable folder
+and leave the old copy in place. Launch the new copy next time and update any
+shortcuts. If the app can't install the package, use **View release on GitHub**.
 
 Onlystory opens the last game you used. Pin a different startup game in
 **Settings → Library**. Use the game switcher or **Ctrl+K** to browse another

@@ -83,6 +83,58 @@
     "zh-CN": "卡片",
     "ja": "カード"
   },
+  "Update channel": {
+    "zh-CN": "更新频道",
+    "ja": "更新チャンネル"
+  },
+  "Stable": {
+    "zh-CN": "稳定版",
+    "ja": "安定版"
+  },
+  "Stable + prereleases": {
+    "zh-CN": "稳定版和预发布版",
+    "ja": "安定版とプレリリース"
+  },
+  "Download update": {
+    "zh-CN": "下载更新",
+    "ja": "更新をダウンロード"
+  },
+  "Restart and update": {
+    "zh-CN": "重启并更新",
+    "ja": "再起動して更新"
+  },
+  "Open installer": {
+    "zh-CN": "打开安装程序",
+    "ja": "インストーラーを開く"
+  },
+  "Onlystory {version} is available.": {
+    "zh-CN": "Onlystory {version} 已发布。",
+    "ja": "Onlystory {version} が公開されました。"
+  },
+  "You’re up to date. Latest version on this channel is {version}.": {
+    "zh-CN": "无需更新。此频道的最新版本为 {version}。",
+    "ja": "更新は不要です。このチャンネルの最新版は {version} です。"
+  },
+  "Onlystory {version} is ready to install.": {
+    "zh-CN": "Onlystory {version} 已准备好安装。",
+    "ja": "Onlystory {version} のインストール準備ができました。"
+  },
+  "Could not download or verify the update. Retry or download it from GitHub.": {
+    "zh-CN": "无法下载或验证更新。请重试或从 GitHub 下载。",
+    "ja": "更新のダウンロードまたは検証ができませんでした。再試行するか、GitHub からダウンロードしてください。"
+  },
+  "Could not start the update. Check folder permissions or install it from GitHub.": {
+    "zh-CN": "无法启动更新。请检查文件夹权限或从 GitHub 手动安装。",
+    "ja": "更新を開始できません。フォルダーの権限を確認するか、GitHub から手動でインストールしてください。"
+  },
+  "Downloading update · {percent}%": {
+    "zh-CN": "正在下载更新 · {percent}%",
+    "ja": "更新をダウンロード中 · {percent}%"
+  },
+  "Preparing update…": {
+    "zh-CN": "正在准备更新…",
+    "ja": "更新を準備中…"
+  },
   "Check for updates": {
     "zh-CN": "检查更新",
     "ja": "更新を確認"

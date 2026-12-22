@@ -224,6 +224,102 @@ else {
         )
           throw Error('Untrusted download request.');
       };
+      const { updateKind, downloadUpdate, prepareInstall } =
+        await import('./app-update.mjs');
+      const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+      const kind =
+        app.isPackaged &&
+        updateKind(process.platform, process.arch, portableDir);
+      let pendingUpdate;
+      let readyUpdate;
+      let installing = false;
+      function discardUpdate() {
+        if (installing) return;
+        pendingUpdate?.abort();
+        if (readyUpdate) {
+          void fs.promises
+            .rm(readyUpdate.directory, { recursive: true, force: true })
+            .catch(() => {});
+          readyUpdate = undefined;
+        }
+      }
+      app.on('before-quit', discardUpdate);
+      ipcMain.handle('onlystory:update-cancel', (event) => {
+        trusted(event);
+        discardUpdate();
+      });
+      ipcMain.handle(
+        'onlystory:update-download',
+        async (event, tag, channel) => {
+          trusted(event);
+          if (!kind || pendingUpdate || installing)
+            throw Error('Update unavailable.');
+          discardUpdate();
+          const controller = new AbortController();
+          pendingUpdate = controller;
+          try {
+            readyUpdate = await downloadUpdate({
+              tag,
+              channel,
+              kind,
+              current: app.getVersion(),
+              temp: app.getPath('temp'),
+              signal: controller.signal,
+              onProgress: (percent) => {
+                if (!event.sender.isDestroyed())
+                  event.sender.send('onlystory:update-progress', percent);
+              },
+            });
+            if (controller.signal.aborted) {
+              discardUpdate();
+              controller.signal.throwIfAborted();
+            }
+          } finally {
+            pendingUpdate = undefined;
+          }
+        },
+      );
+      ipcMain.handle('onlystory:update-install', async (event) => {
+        trusted(event);
+        if (!readyUpdate || installing) throw Error('No update is ready.');
+        const update = readyUpdate;
+        installing = true;
+        try {
+          const installer = kind === 'setup';
+          const { response } = await dialog.showMessageBox(mainWindow, {
+            type: 'question',
+            message: `Update to Onlystory ${update.version}?`,
+            detail: installer
+              ? 'Onlystory will close and open the unsigned Windows installer from GitHub.'
+              : 'Onlystory will restart using the new copy beside your current app. Keep using that copy for future launches.',
+            buttons: [
+              installer ? 'Open installer' : 'Restart and update',
+              'Cancel',
+            ],
+            defaultId: 1,
+            cancelId: 1,
+          });
+          if (response !== 0) return false;
+          const target = await prepareInstall(update, {
+            exe: process.execPath,
+            portableDir,
+          });
+          if (installer) {
+            const failure = await shell.openPath(target);
+            if (failure) throw Error(failure);
+          } else {
+            app.relaunch({ execPath: target, args: profile ? [profile] : [] });
+            await fs.promises
+              .rm(update.directory, { recursive: true, force: true })
+              .catch(() => {});
+          }
+          readyUpdate = undefined;
+          app.quit();
+          return true;
+        } finally {
+          installing = false;
+        }
+      });
       ipcMain.handle('onlystory:original', (event, id) => {
         trusted(event);
         return downloader.read(id);
@@ -309,6 +405,7 @@ else {
         backgroundColor: '#151d20',
         autoHideMenuBar: true,
         webPreferences: {
+          additionalArguments: kind ? ['--onlystory-update-kind=' + kind] : [],
           preload: path.join(__dirname, 'preload.cjs'),
           nodeIntegration: false,
           contextIsolation: true,
