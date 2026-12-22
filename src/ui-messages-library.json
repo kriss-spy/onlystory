@@ -27,6 +27,18 @@
     "zh-CN": "源文件 · 剩余 {count} 个",
     "ja": "元ファイル · 残り {count} 個"
   },
+  "Download again": {
+    "zh-CN": "重新下载",
+    "ja": "再ダウンロード"
+  },
+  "Processing audio": {
+    "zh-CN": "正在处理音频",
+    "ja": "音声を処理中"
+  },
+  "Processing images": {
+    "zh-CN": "正在处理图片",
+    "ja": "画像を処理中"
+  },
   "Downloading original files": {
     "zh-CN": "正在下载原始文件",
     "ja": "元ファイルをダウンロード中"

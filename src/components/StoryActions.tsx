@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { transferFraction } from '../download-status';
-import { isBaImport } from '../downloads/providers';
+import { isBaImport, isDynamicGfl1 } from '../downloads/providers';
 import { useI18n } from '../i18n';
 import { isRead, passageUrl, startSave, type Episode } from '../model';
 import { isInstalled, useStore } from '../store';
@@ -197,7 +197,7 @@ export function StoryActions(target: Target) {
 
 function ActionMenu({ menu, close }: { menu: Menu; close: () => void }) {
   const { t } = useI18n();
-  const { data, remove, markRead } = useStore();
+  const { data, download, remove, markRead } = useStore();
   const { active, available, Icon, label, run, stop } = useActions(menu);
   const location = useLocation();
   const ref = useRef<HTMLDivElement>(null);
@@ -281,6 +281,16 @@ function ActionMenu({ menu, close }: { menu: Menu; close: () => void }) {
           {label}
         </button>
       )}
+      {menu.scope === 'story' &&
+        !active.length &&
+        installed.length === 1 &&
+        isDynamicGfl1(first) &&
+        !window.onlystoryDesktop && (
+          <button role="menuitem" onClick={() => download(first)}>
+            <RotateCw size={16} />
+            {t('Download again')}
+          </button>
+        )}
       {active.length > 0 && (
         <button role="menuitem" onClick={stop}>
           <X size={16} />

@@ -354,7 +354,7 @@ test('catalog selection starts transfers and shows progress in Downloads', async
   expect(page.url()).toBe(url);
 });
 
-test('unverified downloaders stay pending and all BA collections are selectable', async ({
+test('GFL1 and BA are selectable while GFL2 stays pending', async ({
   page,
   host,
 }) => {
@@ -367,17 +367,33 @@ test('unverified downloaders stay pending and all BA collections are selectable'
       .getByRole('button', { name: 'Select stories to download', exact: true })
       .click();
     const card = page.locator('.story-card').first();
-    await expect(card.locator('.download-unsupported')).toHaveText(
-      'Downloader pending',
-    );
-    await expect(card.getByRole('checkbox')).toBeDisabled();
+    const available = game === 'gfl1';
+    if (available) {
+      await expect(card.locator('.download-unsupported')).toHaveCount(0);
+    } else {
+      await expect(card.locator('.download-unsupported')).toHaveText(
+        'Downloader pending',
+      );
+    }
+    await expect(card.getByRole('checkbox')).toBeEnabled({
+      enabled: available,
+    });
     const url = page.url();
-    await expect(card.locator('a')).toHaveAttribute('aria-disabled', 'true');
+    if (available) {
+      await expect(card.locator('a')).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+    } else {
+      await expect(card.locator('a')).toHaveAttribute('aria-disabled', 'true');
+    }
     await card.locator('a').click({ force: true });
     expect(page.url()).toBe(url);
     await expect(
       page.getByRole('button', {
-        name: 'Download selected stories (0)',
+        name: available
+          ? 'Download selected stories (1)'
+          : 'Download selected stories (0)',
         exact: true,
       }),
     ).toBeVisible();
@@ -392,12 +408,18 @@ test('unverified downloaders stay pending and all BA collections are selectable'
           exact: true,
         })
         .click();
-      await expect(
-        page.locator('.event-row').first().locator('.download-unsupported'),
-      ).toHaveText('Downloader pending');
-      await expect(
-        page.locator('.download-selection-checkbox:enabled'),
-      ).toHaveCount(0);
+      const first = page.locator('.event-row').first();
+      if (available) {
+        await expect(first.locator('.download-unsupported')).toHaveCount(0);
+        await expect(first.getByRole('checkbox')).toBeEnabled();
+      } else {
+        await expect(first.locator('.download-unsupported')).toHaveText(
+          'Downloader pending',
+        );
+        await expect(
+          page.locator('.download-selection-checkbox:enabled'),
+        ).toHaveCount(0);
+      }
       await page.keyboard.press('Escape');
     }
   }

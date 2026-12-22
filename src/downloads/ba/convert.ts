@@ -6,7 +6,9 @@ export interface MediaConversion {
   inputs: { bytes: Uint8Array<ArrayBuffer>; name: string }[];
 }
 
-// BA imports share one queue, so one converter can be reused without overlapping jobs.
+// One worker has one virtual filesystem. Serialize jobs across games as
+// several GFL1 stories can download concurrently with an import.
+let queue = Promise.resolve();
 let browserConverter: FFmpeg | undefined;
 export async function convertBaMedia(
   job: MediaConversion,
@@ -21,6 +23,38 @@ export async function convertBaMedia(
     signal.throwIfAborted();
     return result;
   }
+  return convertBrowserMedia(job, signal);
+}
+
+export function convertBrowserAudio(
+  format: 'hca' | 'adx',
+  bytes: Uint8Array<ArrayBuffer>,
+  signal: AbortSignal,
+) {
+  return convertBrowserMedia(
+    { kind: 'cri-audio', inputs: [{ bytes, name: 'input.' + format }] },
+    signal,
+  );
+}
+
+type BrowserJob =
+  | MediaConversion
+  | {
+      kind: 'cri-audio';
+      inputs: MediaConversion['inputs'];
+    };
+
+function convertBrowserMedia(job: BrowserJob, signal: AbortSignal) {
+  const result = queue.then(() => runBrowserJob(job, signal));
+  queue = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+
+async function runBrowserJob(job: BrowserJob, signal: AbortSignal) {
+  signal.throwIfAborted();
   const { FFmpeg } = await import('@ffmpeg/ffmpeg');
   const converter = (browserConverter ??= new FFmpeg());
   const abort = () => {
@@ -68,6 +102,8 @@ export async function convertBaMedia(
         '+faststart',
         output,
       ];
+    } else if (job.kind === 'cri-audio') {
+      args = ['-i', names[0], '-c:a', 'libvorbis', '-q:a', '5', output];
     } else {
       await converter.writeFile(
         'concat.txt',

@@ -74,9 +74,12 @@ current responses. This is CN main and event coverage, not every regional,
 card-side or special story in the game.
 
 For Girls’ Frontline 1, choose **Downloads → Storage → Sync GFL1** if the
-catalog is empty, then select an event and click **Download**. Use the desktop
-app for media downloads. Older builds showing **Downloader pending** for GFL1
-need a version with live GFL1 downloads.
+catalog is empty, then select an event and click **Download**. Both the browser
+and desktop app save music and sound effects for offline playback. If an older
+browser download is silent, open the event, use **⋯ → Download again** on the
+individual story, then reopen it when the download finishes. This keeps your
+reading progress and bookmarks. Choose **Enable audio** if your browser pauses
+playback.
 
 Girls’ Frontline 2 requires a local library host with the imported chapters.
 
@@ -201,6 +204,41 @@ changes. The release includes runtime license notices under `vendor/`, including
 the reviewed Vorbis header attribution.
 
 ## Verification
+
+### Desktop regression tests
+
+Run `npm run desktop:prepare` followed by `npm run test:desktop`. After a
+production build such as `npm run check`, use `npm run desktop:prepare -- --skip-build`
+to reuse it. The test starts Electron twice with a temporary profile. It simulates
+an unavailable Blue Archive version service, a GFL1 download failure and retry,
+a bad media checksum and an upgrade from a cached app shell. It reopens the
+downloaded story offline. CI runs this test and the GFL1 download and Blue
+Archive sync browser tests on pull requests to main, pushes to main and version tags.
+
+### Packaged prereleases
+
+Use the unpacked executables from the actual release builds with their catalogs.
+On headless Linux, prefix each command with `xvfb-run -a`.
+
+```sh
+npm run verify:release
+npm run verify:upgrade -- /path/to/previous-executable /path/to/candidate-executable
+```
+
+`verify:release` uses `release/linux-unpacked/onlystory-desktop` or
+`release/win-unpacked/Onlystory.exe` by default. Set `ONLYSTORY_EXE` to override
+the path. Allow several minutes and bandwidth for a full GFL1 event. The test
+checks startup and manual catalog sync, downloads Quantum Fluctuations and a
+voiced Project SEKAI chapter, then restarts with external requests blocked.
+It checks the saved Blue Archive catalog and opens the downloaded stories,
+including a GFL1 side story.
+
+`verify:upgrade` runs the previous version, then the candidate twice with the
+same temporary profile. It checks the displayed version on the first launch,
+the startup game, a bookmarked branch and cached media. Both commands remove
+their temporary profiles when finished.
+
+### Additional source and packaging checks
 
 ```sh
 npm run verify:desktop

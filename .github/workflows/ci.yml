@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
 
@@ -28,3 +29,10 @@ jobs:
       - run: node scripts/setup-ci.mjs
       # check runs formatting, catalog rules, unit/import tests, then TypeScript and Vite.
       - run: npm run check
+      - run: npx playwright install --with-deps chromium
+      - run: npx install-electron --no
+      # Use the production renderer, native IPC and two real Electron launches.
+      # The test supplies its own upstream responses and needs no private catalog.
+      - run: npm run desktop:prepare -- --skip-build
+      - run: xvfb-run -a npm run test:desktop
+      - run: npm run test:browser -- gfl1-live-download.spec.ts ba-sync-ui.spec.ts

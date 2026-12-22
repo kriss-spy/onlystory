@@ -37,9 +37,8 @@ else {
       const root = path.join(__dirname, 'web');
       // Allow only the bundled startup script that restores theme and language
       // before the application loads. Browsers normalize HTML line endings.
-      const startup = fs
-        .readFileSync(path.join(root, 'index.html'), 'utf8')
-        .match(/<script>([\s\S]*?)<\/script>/)?.[1];
+      const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+      const startup = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
       const startupPolicy = startup
         ? " 'sha256-" +
           createHash('sha256')
@@ -50,9 +49,10 @@ else {
       // Static loopback hosting runs inside this executable, costs nothing, and
       // needs no external service. Keep its origin stable for the saved library.
       const portFile = path.join(app.getPath('userData'), 'runtime-port.json');
-      const port = fs.existsSync(portFile)
-        ? JSON.parse(fs.readFileSync(portFile, 'utf8')).port
-        : 0;
+      const previous = fs.existsSync(portFile)
+        ? JSON.parse(fs.readFileSync(portFile, 'utf8'))
+        : {};
+      const port = previous.port ?? 0;
       const mime = {
         '.html': 'text/html',
         '.js': 'text/javascript',
@@ -165,10 +165,6 @@ else {
         server.once('error', reject);
         server.listen(port, '127.0.0.1', resolve);
       });
-      fs.writeFileSync(
-        portFile,
-        JSON.stringify({ port: server.address().port }),
-      );
       const developmentUrl = process.env.ONLYSTORY_DEV_URL;
       if (developmentUrl) {
         const url = new URL(developmentUrl);
@@ -184,6 +180,23 @@ else {
       const ORIGIN = developmentUrl
         ? new URL(developmentUrl).origin
         : `http://127.0.0.1:${server.address().port}`;
+      const shellHash = createHash('sha256').update(html).digest('hex');
+      // A previous cache-first worker can serve the old index before the
+      // new renderer starts. Remove only its registration on a build change.
+      // Keep the port, Cache Storage, IndexedDB and localStorage intact.
+      if (!developmentUrl && port && previous.shell !== shellHash) {
+        await session.defaultSession.clearStorageData({
+          origin: ORIGIN,
+          storages: ['serviceworkers'],
+        });
+      }
+      fs.writeFileSync(
+        portFile,
+        JSON.stringify({
+          port: server.address().port,
+          shell: developmentUrl ? previous.shell : shellHash,
+        }),
+      );
       app.on('before-quit', () => {
         server.closeAllConnections();
         server.close();

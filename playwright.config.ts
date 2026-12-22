@@ -10,7 +10,7 @@ export default defineConfig({
   workers: 3,
   use: {
     baseURL,
-    channel: 'chrome',
+    channel: process.env.CI ? undefined : 'chrome',
     viewport: { width: 1365, height: 900 },
     // Thousands of catalog rows make per-action DOM snapshots intrusive.
     // Keep action and screenshot traces; failures also capture the DOM.

@@ -1,7 +1,7 @@
 {
   "name": "onlystory",
   "private": true,
-  "version": "0.4.0-pre.4",
+  "version": "0.4.0-pre.5",
   "type": "module",
   "scripts": {
     "prepare": "node scripts/setup-live2d.mjs && node scripts/setup-hooks.mjs",
@@ -27,6 +27,9 @@
     "desktop:build": "node scripts/build-desktop.mjs",
     "package:web": "node scripts/package-web.mjs",
     "test:desktop-sources": "node --test scripts/desktop-sources.test.mjs",
+    "test:desktop": "node scripts/check-desktop.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
+    "verify:upgrade": "node scripts/verify-desktop-upgrade.mjs",
     "verify:desktop": "node scripts/verify-desktop.mjs --live",
     "preview": "vite preview",
     "serve:library": "npm run build && vite preview --port 4174",

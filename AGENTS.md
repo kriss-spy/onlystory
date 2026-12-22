@@ -19,4 +19,6 @@ Always keep the live development server running in psmux during development so c
 
 Run `npm run check` before committing (format, unit tests, import tests, type-check/build). The `.githooks/pre-commit` hook runs it automatically and `scripts/setup-hooks.mjs` enables it on `npm ci`. `npm run verify` adds the browser suite, which needs Chrome.
 
+For desktop prereleases, run `npm run verify:release` against the packaged candidate and `npm run verify:upgrade -- <previous-executable> <candidate-executable>` to check existing profiles. See `docs/standalone-app.md` for the offline Electron regression test and release checks.
+
 Derive catalog-spec counts from `scripts/ba-library.json` or `src/ba-catalog.json`; `scripts/check-spec-literals.mjs` (part of `check`) rejects hardcoded collection counts in `tests/ba-*.spec.ts`.

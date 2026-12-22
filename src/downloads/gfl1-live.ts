@@ -1,5 +1,6 @@
 import { unzipSync } from 'fflate';
 import { load, type Asset, type Texture2DData } from 'unity-asset-reader';
+import { convertBrowserAudio } from './ba/convert';
 import { getBaWorkerPool } from './ba/worker-pool';
 import type { Episode } from '../model';
 import { compileScript } from '../../scripts/gfl1-story.mjs';
@@ -465,12 +466,22 @@ type ReadCatalogAssetFn = (
   spec: DesktopCatalogAssetSpec,
 ) => Promise<Uint8Array<ArrayBuffer>>;
 
+type ByteProgress = (received: number, expected: number) => void;
+class Gfl1TimeoutError extends Error {
+  constructor() {
+    super(
+      'GFL1 download timed out after 30 seconds without data. Please retry.',
+    );
+  }
+}
+
 async function fetchBytes(
   url: string,
   signal: AbortSignal | undefined,
   fetchImpl: FetchFn,
   desktopFetch?: DesktopFetchFn,
   maxBytes?: number,
+  progress?: ByteProgress,
 ): Promise<Uint8Array<ArrayBuffer>> {
   signal?.throwIfAborted();
   if (desktopFetch) {
@@ -478,13 +489,45 @@ async function fetchBytes(
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`HTTP ${res.status} fetching ${url}`);
     }
+    progress?.(res.bytes.byteLength, res.bytes.byteLength);
     return res.bytes;
   }
-  const response = await fetchImpl(url, { signal });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} fetching ${url}`);
+  // Some background bundles exceed 130 MB. Limit inactivity, not total time.
+  const idle = new AbortController();
+  const requestSignal = signal
+    ? AbortSignal.any([signal, idle.signal])
+    : idle.signal;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function resetTimeout() {
+    clearTimeout(timer);
+    timer = setTimeout(() => idle.abort(new Gfl1TimeoutError()), 30_000);
   }
-  return new Uint8Array(await response.arrayBuffer());
+  resetTimeout();
+  try {
+    const response = await fetchImpl(url, { signal: requestSignal });
+    if (!response.ok)
+      throw new Error(`HTTP ${response.status} fetching ${url}`);
+    if (!response.body) return new Uint8Array(await response.arrayBuffer());
+    const expected = Number(response.headers.get('content-length') || 0);
+    let received = 0;
+    const stream = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          resetTimeout();
+          received += chunk.byteLength;
+          progress?.(received, expected);
+          controller.enqueue(chunk);
+        },
+      }),
+      { signal: requestSignal },
+    );
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch (error) {
+    requestSignal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function fetchText(
@@ -549,7 +592,12 @@ const indexProgressListeners = new Set<
 >();
 const sessionTextureUrls = new Map<string, string>();
 const sessionBundleCache = new Map<string, Uint8Array<ArrayBuffer>>();
-const inFlightBundleLoads = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
+interface BundleLoad {
+  promise: Promise<Uint8Array<ArrayBuffer>>;
+  listeners: Set<ByteProgress>;
+  controller: AbortController;
+}
+const inFlightBundleLoads = new Map<string, BundleLoad>();
 const sessionAcbCache = new Map<string, ReturnType<typeof extractAcbStreams>>();
 
 let activeGfl1Chapters = 0;
@@ -671,51 +719,6 @@ function deserializeResourceIndex(
   };
 }
 
-async function fetchTextStreaming(
-  url: string,
-  fetchImpl: FetchFn,
-  desktopFetch?: DesktopFetchFn,
-  onChunk?: (received: number, total: number) => void,
-): Promise<string> {
-  if (desktopFetch) {
-    const res = await desktopFetch(url);
-    if (res.status < 200 || res.status >= 300) {
-      throw new Error(`HTTP ${res.status} fetching ${url}`);
-    }
-    onChunk?.(res.bytes.byteLength, res.bytes.byteLength);
-    return new TextDecoder('utf-8').decode(res.bytes);
-  }
-  const response = await fetchImpl(url);
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} fetching ${url}`);
-  }
-  const total = Number(response.headers.get('content-length') || 0);
-  if (!response.body || typeof response.body.getReader !== 'function') {
-    const text = await response.text();
-    onChunk?.(text.length, total || text.length);
-    return text;
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      received += value.byteLength;
-      onChunk?.(received, total);
-    }
-  }
-  const merged = new Uint8Array(received);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.byteLength;
-  }
-  return new TextDecoder('utf-8').decode(merged);
-}
-
 function buildResourceIndex(raw: Record<string, unknown>): Gfl1ResourceIndex {
   const baseBundles = (raw.BaseAssetBundles as ResdataBundleEntry[]) ?? [];
   const addBundles = (raw.AddAssetBundles as ResdataBundleEntry[]) ?? [];
@@ -794,10 +797,12 @@ async function getResourceIndex(
       } catch {
         // Rebuild from upstream
       }
-      const text = await fetchTextStreaming(
+      const manifest = await fetchBytes(
         manifestUrl,
+        undefined,
         fetchImpl,
         desktopFetch,
+        undefined,
         (received, total) => {
           for (const listener of indexProgressListeners) {
             listener(received, total);
@@ -805,7 +810,10 @@ async function getResourceIndex(
         },
       );
       const built = buildResourceIndex(
-        JSON.parse(text) as Record<string, unknown>,
+        JSON.parse(new TextDecoder().decode(manifest)) as Record<
+          string,
+          unknown
+        >,
       );
       try {
         const serialized = JSON.stringify(serializeResourceIndex(built));
@@ -863,13 +871,17 @@ async function readCdnBinary(
   fetchImpl: FetchFn,
   desktopFetch?: DesktopFetchFn,
   readCatalogAsset?: ReadCatalogAssetFn,
+  progress?: ByteProgress,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  signal?.throwIfAborted();
   const { sizeCompress, fileHashs } = entry;
   const cached = sessionBundleCache.get(url);
   if (cached) return cached;
   let pending = inFlightBundleLoads.get(url);
   if (!pending) {
-    pending = (async () => {
+    const listeners = new Set<ByteProgress>();
+    const controller = new AbortController();
+    const promise = (async () => {
       let bytes: Uint8Array<ArrayBuffer>;
       if (readCatalogAsset) {
         const sha1 =
@@ -887,10 +899,14 @@ async function readCdnBinary(
       } else {
         bytes = await fetchBytes(
           url,
-          undefined,
+          controller.signal,
           fetchImpl,
           desktopFetch,
           Math.max(sizeCompress || 0, 64 * 1024 * 1024),
+          (received, expected) => {
+            for (const notify of listeners)
+              notify(received, expected || sizeCompress);
+          },
         );
       }
       if (sessionBundleCache.size > 6) {
@@ -900,11 +916,29 @@ async function readCdnBinary(
       sessionBundleCache.set(url, bytes);
       return bytes;
     })().finally(() => {
-      inFlightBundleLoads.delete(url);
+      if (inFlightBundleLoads.get(url)?.controller === controller)
+        inFlightBundleLoads.delete(url);
     });
+    pending = { promise, listeners, controller };
     inFlightBundleLoads.set(url, pending);
   }
-  return raceWithAbort(pending, signal);
+  // One event can request the same bundle from several stories at once.
+  const notify: ByteProgress = (bytes, total) => progress?.(bytes, total);
+  pending.listeners.add(notify);
+  try {
+    return await raceWithAbort(pending.promise, signal);
+  } finally {
+    pending.listeners.delete(notify);
+    if (
+      !pending.listeners.size &&
+      inFlightBundleLoads.get(url) === pending &&
+      !readCatalogAsset &&
+      !desktopFetch
+    ) {
+      inFlightBundleLoads.delete(url);
+      pending.controller.abort();
+    }
+  }
 }
 
 async function getAudioTemplate(
@@ -923,7 +957,7 @@ async function getAudioTemplate(
         url,
         entry,
         `${entry.resname}.ab`,
-        signal,
+        undefined,
         fetchImpl,
         desktopFetch,
         readCatalogAsset,
@@ -950,7 +984,8 @@ async function getAudioTemplate(
       throw err;
     });
   }
-  return cachedAudioTemplate;
+  // Cancel the caller's wait without breaking concurrent stories.
+  return raceWithAbort(cachedAudioTemplate, signal);
 }
 
 // ---------- Live Catalog Sync ----------
@@ -1122,6 +1157,7 @@ async function fetchGfl1ScriptText(
         desktopFetch,
       );
     } catch (error) {
+      if (error instanceof Gfl1TimeoutError) throw error;
       lastError = error;
       signal?.throwIfAborted();
     }
@@ -1185,7 +1221,7 @@ export async function downloadDynamicGfl1Chapter(
   episode: Episode,
   cache: Cache,
   signal: AbortSignal,
-  onProgress?: (progress: DownloadProgress) => void,
+  onProgress?: (progress: DownloadProgress & { fraction: number }) => void,
   overrides?: {
     fetchImpl?: FetchFn;
     desktopFetch?: DesktopFetchFn;
@@ -1208,7 +1244,7 @@ export async function downloadDynamicGfl1Chapter(
       (typeof window !== 'undefined'
         ? window.onlystoryDesktop?.readCatalogAsset
         : undefined);
-    const convertAudio =
+    const nativeAudio =
       overrides?.convertAudio ??
       (typeof window !== 'undefined'
         ? window.onlystoryDesktop?.convertAudio
@@ -1223,24 +1259,43 @@ export async function downloadDynamicGfl1Chapter(
       `/private/gfl1/stories/${encodeURIComponent(script)}.json`;
 
     let done = 0;
-    let total = 4;
+    let total = 2;
     let bytesTransferred = 0;
-    let fileProgress = 0;
-    const report = () =>
+    let lastReport = -Infinity;
+    // The actual bundle count is unknown until the index and script arrive.
+    // Keep metadata in the first 10% so discovering more files never moves
+    // the indicator backwards. Leave part of each bundle step for decoding.
+    const report = (partial = 0, fraction = 0, message?: string) => {
       onProgress?.({
-        bytes: bytesTransferred,
+        bytes: bytesTransferred + partial,
         total: 0,
         filesDone: done,
         filesTotal: total,
-        ...(fileProgress > 0 ? { fileProgress } : {}),
-      } as DownloadProgress);
+        fraction:
+          total === 2
+            ? fraction * 0.1
+            : 0.1 + (0.9 * (done - 2 + fraction)) / (total - 2),
+        message,
+      });
+    };
+    const bundleProgress: ByteProgress = (received, expected) => {
+      const now = Date.now();
+      if (now - lastReport < 150) return;
+      lastReport = now;
+      report(
+        received,
+        expected ? Math.min(0.9, (received / expected) * 0.9) : 0,
+        'Downloading original files',
+      );
+    };
     report();
 
     // Browser mode uses the CN CDN manifest because gf-cn.cdn.sunborngame.com
     // sends Access-Control-Allow-Origin: *, whereas gfus-cdn omits CORS headers.
     const useCorsFriendlyCdn =
       !desktopFetch && !readCatalogAsset && !overrides?.fetchImpl;
-    let lastIndexReport = 0;
+    let lastIndexReport = -Infinity;
+    let readingMetadata = true;
     const [scriptText, profiles, index] = await Promise.all([
       fetchGfl1ScriptText(
         script,
@@ -1257,22 +1312,24 @@ export async function downloadDynamicGfl1Chapter(
         desktopFetch,
         (received, expected) => {
           const now = Date.now();
-          if (now - lastIndexReport < 150) return;
+          if (!readingMetadata || now - lastIndexReport < 150) return;
           lastIndexReport = now;
           bytesTransferred = received;
-          fileProgress =
+          const indexFraction =
             expected > 0
               ? Math.min(0.95, received / expected)
               : Math.min(0.95, received / (28 * 1024 * 1024));
-          report();
+          report(0, indexFraction);
         },
         useCorsFriendlyCdn,
       ),
-    ]);
-    fileProgress = 0;
+    ]).finally(() => {
+      // Another chapter may still be using this index after a script failure.
+      readingMetadata = false;
+    });
     done += 2;
     bytesTransferred += scriptText.length;
-    report();
+    report(0, 1);
 
     const bgIds = extractGfl1BackgroundIds(scriptText);
     const expressionMap = extractGfl1ExpressionRequests(scriptText);
@@ -1335,7 +1392,7 @@ export async function downloadDynamicGfl1Chapter(
     }
 
     const audioTemplate =
-      convertAudio && (audioCues.bgm.length > 0 || audioCues.sfx.length > 0)
+      audioCues.bgm.length > 0 || audioCues.sfx.length > 0
         ? await getAudioTemplate(
             index,
             signal,
@@ -1351,31 +1408,29 @@ export async function downloadDynamicGfl1Chapter(
       stream: string;
       bankEntry: ResdataBytesEntry;
     }[] = [];
-    if (convertAudio) {
-      for (const [kind, cueList] of [
-        ['bgm', audioCues.bgm],
-        ['sfx', audioCues.sfx],
-      ] as const) {
-        const map = kind === 'bgm' ? audioTemplate.bgm : audioTemplate.sfx;
-        for (const cue of cueList) {
-          const mapped = map.get(cue) ?? {
-            stream: cue,
-            bank: kind === 'sfx' ? 'AVG' : 'BGM',
-          };
-          // The Android catalog splits the BGM bank into individual tracks.
-          const bankEntry =
-            index.acbByLowerName.get(`${mapped.bank.toLowerCase()}.acb`) ??
-            (kind === 'bgm'
-              ? index.acbByLowerName.get(`${mapped.stream.toLowerCase()}.acb`)
-              : undefined);
-          if (bankEntry) {
-            audioJobs.push({
-              kind,
-              cue,
-              stream: mapped.stream,
-              bankEntry,
-            });
-          }
+    for (const [kind, cueList] of [
+      ['bgm', audioCues.bgm],
+      ['sfx', audioCues.sfx],
+    ] as const) {
+      const map = kind === 'bgm' ? audioTemplate.bgm : audioTemplate.sfx;
+      for (const cue of cueList) {
+        const mapped = map.get(cue) ?? {
+          stream: cue,
+          bank: kind === 'sfx' ? 'AVG' : 'BGM',
+        };
+        // Some catalogs split the BGM bank into individual tracks.
+        const bankEntry =
+          index.acbByLowerName.get(`${mapped.bank.toLowerCase()}.acb`) ??
+          (kind === 'bgm'
+            ? index.acbByLowerName.get(`${mapped.stream.toLowerCase()}.acb`)
+            : undefined);
+        if (bankEntry) {
+          audioJobs.push({
+            kind,
+            cue,
+            stream: mapped.stream,
+            bankEntry,
+          });
         }
       }
     }
@@ -1396,8 +1451,10 @@ export async function downloadDynamicGfl1Chapter(
           fetchImpl,
           desktopFetch,
           readCatalogAsset,
+          bundleProgress,
         );
         bytesTransferred += buf.byteLength;
+        report(0, 0.9, 'Processing images');
         const env = load(buf);
         const wantedByLower = new Map(
           targets.map((t) => [t.name.toLowerCase(), t]),
@@ -1420,6 +1477,8 @@ export async function downloadDynamicGfl1Chapter(
           cachedFiles.add(cachedUrl);
         }
       } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof Gfl1TimeoutError) throw error;
         console.warn(
           'GFL1 background bundle failed:',
           entry.assetBundleName,
@@ -1427,6 +1486,7 @@ export async function downloadDynamicGfl1Chapter(
         );
       }
       done++;
+      lastReport = -Infinity;
       report();
     }
 
@@ -1443,8 +1503,10 @@ export async function downloadDynamicGfl1Chapter(
           fetchImpl,
           desktopFetch,
           readCatalogAsset,
+          bundleProgress,
         );
         bytesTransferred += buf.byteLength;
+        report(0, 0.9, 'Processing images');
         const env = load(buf);
 
         const gameObjectNames = new Map<bigint, string>();
@@ -1516,6 +1578,8 @@ export async function downloadDynamicGfl1Chapter(
           portraits[candidate.name] = exprList;
         }
       } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof Gfl1TimeoutError) throw error;
         console.warn(
           'GFL1 portrait bundle failed:',
           entry.assetBundleName,
@@ -1523,10 +1587,11 @@ export async function downloadDynamicGfl1Chapter(
         );
       }
       done++;
+      lastReport = -Infinity;
       report();
     }
 
-    // 3. Extract & convert audio (desktop ffmpeg-static HCA/ADX -> OGG)
+    // 3. Convert named CRI streams via native FFmpeg or its browser worker.
     for (const job of audioJobs) {
       signal.throwIfAborted();
       try {
@@ -1541,6 +1606,7 @@ export async function downloadDynamicGfl1Chapter(
             fetchImpl,
             desktopFetch,
             readCatalogAsset,
+            bundleProgress,
           );
           bytesTransferred += datBytes.byteLength;
           const unzipped = unzipSync(datBytes);
@@ -1553,35 +1619,44 @@ export async function downloadDynamicGfl1Chapter(
           sessionAcbCache.set(bankUrl, streams);
         }
         const stream = findAcbStream(streams, job.stream);
-        if (
-          stream &&
-          (stream.format === 'hca' || stream.format === 'adx') &&
-          convertAudio
-        ) {
-          const inputCopy = new Uint8Array(stream.bytes.byteLength);
-          inputCopy.set(stream.bytes);
-          const ogg = await convertAudio(stream.format, inputCopy);
-          const hash = (await sha256Hex(ogg)).slice(0, 20);
-          const audioUrl = `/private/gfl1/audio/${hash}.ogg`;
-          if (!(await cache.match(audioUrl))) {
-            await cache.put(
-              audioUrl,
-              new Response(ogg, {
-                headers: {
-                  'content-type': 'audio/ogg',
-                  'content-length': String(ogg.byteLength),
-                },
-              }),
-            );
+        if (stream && (stream.format === 'hca' || stream.format === 'adx')) {
+          report(0, 0.9, 'Processing audio');
+          // Browser encoding is expensive and cues recur across stories. Key
+          // the local conversion by its source so a cache hit skips FFmpeg.
+          const browserUrl = nativeAudio
+            ? undefined
+            : `/private/gfl1/audio/web-v1-${(await sha256Hex(stream.bytes)).slice(0, 20)}.ogg`;
+          let audioUrl = browserUrl;
+          if (!audioUrl || !(await cache.match(audioUrl))) {
+            // Worker writes transfer ownership. Never detach the shared bank.
+            const input = new Uint8Array(stream.bytes);
+            const ogg = nativeAudio
+              ? await nativeAudio(stream.format, input)
+              : await convertBrowserAudio(stream.format, input, signal);
+            signal.throwIfAborted();
+            audioUrl ??= `/private/gfl1/audio/${(await sha256Hex(ogg)).slice(0, 20)}.ogg`;
+            if (browserUrl || !(await cache.match(audioUrl)))
+              await cache.put(
+                audioUrl,
+                new Response(ogg, {
+                  headers: {
+                    'content-type': 'audio/ogg',
+                    'content-length': String(ogg.byteLength),
+                  },
+                }),
+              );
           }
           if (job.kind === 'bgm') audio[job.cue] = audioUrl;
           else sfx[job.cue] = audioUrl;
           cachedFiles.add(audioUrl);
         }
-      } catch {
-        // Missing/unconvertible audio cue is non-fatal
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof Gfl1TimeoutError || !nativeAudio) throw error;
+        console.warn('GFL1 audio cue failed:', job.cue, error);
       }
       done++;
+      lastReport = -Infinity;
       report();
     }
 
