@@ -1,7 +1,7 @@
 {
   "name": "onlystory",
   "private": true,
-  "version": "0.4.0-pre.8",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "prepare": "node scripts/setup-live2d.mjs && node scripts/setup-hooks.mjs",
