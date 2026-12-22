@@ -47,7 +47,12 @@ await verifyRestart({
           ? route.fulfill({ json: [] })
           : route.abort(),
       );
-    await app.evaluate(({ shell }) => {
+    await app.evaluate(({ shell, session }) => {
+      // An unrelated shell asset must never hold up desktop media playback.
+      session.defaultSession.webRequest.onBeforeRequest(
+        { urls: ['http://127.0.0.1/icons/app-maskable-512.png'] },
+        (_request, done) => done({ cancel: true }),
+      );
       shell.openExternal = async (url) => {
         globalThis.openedExternal = url;
       };
@@ -162,12 +167,14 @@ await verifyRestart({
     // Simulate a cached shell installed by an older release. A stale worker
     // would serve this marker on the first navigation after upgrading.
     await page.evaluate(async () => {
-      const shell = (await caches.keys()).find((name) =>
-        name.startsWith('onlystory.shell.'),
-      );
-      if (!shell) throw Error('App shell missing');
-      const cache = await caches.open(shell);
-      const html = await (await cache.match('/index.html')).text();
+      if (
+        (await caches.keys()).some((name) =>
+          name.startsWith('onlystory.shell.'),
+        )
+      )
+        throw Error('Desktop duplicated the bundled app in Cache Storage');
+      const cache = await caches.open('onlystory.shell.previous');
+      const html = await (await fetch('/index.html')).text();
       await cache.put(
         '/index.html',
         new Response(html.replace('<head>', '<head><meta name="old-shell">'), {

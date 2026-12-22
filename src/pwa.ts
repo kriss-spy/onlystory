@@ -51,7 +51,10 @@ export async function prepareOfflineApp() {
   }
   publish({ offline: 'preparing', message: '' });
   try {
-    registration = await navigator.serviceWorker.register('/sw.js', {
+    const script = window.onlystoryDesktop?.platform
+      ? '/sw.js?desktop'
+      : '/sw.js';
+    registration = await navigator.serviceWorker.register(script, {
       updateViaCache: 'none',
     });
     const refresh = () =>
@@ -87,6 +90,52 @@ export async function prepareOfflineApp() {
     });
   }
 }
+
+// A registration alone cannot serve /private/ requests for this page.
+// Wait for control, and let canceling one story leave other imports running.
+export async function waitForOfflinePlayback(signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!('serviceWorker' in navigator))
+    throw Error('This browser cannot prepare offline playback.');
+  const workers = navigator.serviceWorker;
+  if (workers.controller) return;
+  if (state.offline === 'unavailable') void prepareOfflineApp();
+  await new Promise<void>((resolve, reject) => {
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      unsubscribe();
+      signal.removeEventListener('abort', abort);
+      workers.removeEventListener('controllerchange', check);
+      if (error) reject(error);
+      else resolve();
+    };
+    const check = () => {
+      if (workers.controller) finish();
+      else if (state.offline === 'unavailable')
+        finish(
+          Error(
+            'Offline setup failed. Open Settings → Library → Retry offline setup, then retry this story.',
+          ),
+        );
+    };
+    const abort = () =>
+      finish(new DOMException('Import canceled', 'AbortError'));
+    const unsubscribe = subscribeApp(check);
+    const timer = setTimeout(
+      () =>
+        finish(
+          Error(
+            'Offline setup is taking longer than expected. Check App installation in Settings → Library, then retry this story.',
+          ),
+        ),
+      120_000,
+    );
+    signal.addEventListener('abort', abort, { once: true });
+    workers.addEventListener('controllerchange', check);
+    check();
+  });
+}
+
 export function startAppInstallation() {
   if (started) return;
   started = true;

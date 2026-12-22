@@ -4,6 +4,7 @@ import type { Episode } from '../model';
 import { loadBaRecipe, type BaOriginal, type BaRecipe } from './ba-catalog';
 import { convertBaMedia, type MediaConversion } from './ba/convert';
 import { inspectBaOutputs, type ReusedBaFile } from './ba/output-cache.mjs';
+import { waitForOfflinePlayback } from '../pwa';
 import { withMediaLock } from '../media-lock';
 import { getBaWorkerPool } from './ba/worker-pool';
 
@@ -284,37 +285,6 @@ async function originals(
   }
 }
 
-async function ensureOfflineShellReady(signal: AbortSignal) {
-  if (!import.meta.env.PROD) return;
-  if (!('serviceWorker' in navigator))
-    throw Error('This browser cannot prepare offline playback.');
-  await new Promise<void>((resolve, reject) => {
-    const end = (error?: Error) => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      navigator.serviceWorker.removeEventListener('controllerchange', ready);
-      if (error) reject(error);
-      else resolve();
-    };
-    const ready = () => {
-      if (navigator.serviceWorker.controller) end();
-    };
-    const abort = () => end(new DOMException('Import canceled', 'AbortError'));
-    const timer = setTimeout(
-      () =>
-        end(
-          Error(
-            'Offline playback could not be prepared. Check available storage, then reload and retry.',
-          ),
-        ),
-      30000,
-    );
-    signal.addEventListener('abort', abort, { once: true });
-    navigator.serviceWorker.addEventListener('controllerchange', ready);
-    ready();
-  });
-}
-
 function buildWorkerFiles(
   inputs: BaOriginal[],
   prepared: PreparedOriginal[],
@@ -421,7 +391,6 @@ async function extractStage(
   report: (value: ImportProgress) => void,
 ): Promise<string[]> {
   const { recipe: chapterRecipe, inputs, reusedFiles, prepared, total } = stage;
-  await ensureOfflineShellReady(signal);
   signal.throwIfAborted();
   report({
     bytes: total,
@@ -490,6 +459,19 @@ export async function importBaChapter(
     stage = await prepareStage(episode, files, signal, report);
   } finally {
     releaseDownload();
+  }
+  // Offline setup can overlap downloads. Never hold the extraction lock
+  // while waiting for the page to be able to read installed media.
+  if (import.meta.env.PROD && !navigator.serviceWorker?.controller) {
+    report({
+      bytes: stage.total,
+      total: stage.total,
+      filesDone: stage.inputs.length,
+      filesTotal: stage.inputs.length,
+      fraction: 0.6,
+      message: 'Preparing the app for offline use…',
+    });
+    await waitForOfflinePlayback(signal);
   }
   // Stage 2: extract & commit using persistent worker pool under media lock.
   const waitedForExtract = extractChapterGate.busy;

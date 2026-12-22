@@ -4,9 +4,13 @@ const FILES = __SHELL_FILES__;
 const SHELL_PREFIX = 'onlystory.shell.';
 const SHELL_CACHE = SHELL_PREFIX + VERSION;
 const MEDIA_CACHE = 'onlystory.media.v1';
-const shellFiles = new Set(FILES);
+// The desktop loopback server already serves the whole app from disk.
+// Its worker is needed only for downloaded media under /private/.
+const desktop = self.location.search === '?desktop';
+const shellFiles = new Set(desktop ? [] : FILES);
 
 self.addEventListener('install', (event) => {
+  if (desktop) return;
   // addAll is atomic: a failed asset leaves the previous app in place.
   event.waitUntil(
     caches
@@ -24,17 +28,19 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
+      if (desktop) await self.clients.claim();
       const shells = (await caches.keys()).filter((key) =>
         key.startsWith(SHELL_PREFIX),
       );
       // Keep the previous build's lazy chunks for other windows still reading.
-      const previous = shells.filter((key) => key !== SHELL_CACHE).at(-1);
+      const previous =
+        !desktop && shells.filter((key) => key !== SHELL_CACHE).at(-1);
       await Promise.all(
         shells
           .filter((key) => key !== SHELL_CACHE && key !== previous)
           .map((key) => caches.delete(key)),
       );
-      await self.clients.claim();
+      if (!desktop) await self.clients.claim();
     })(),
   );
 });
@@ -109,6 +115,8 @@ self.addEventListener('fetch', (event) => {
         (cached) => cached ?? fetch(request),
       ),
     );
+  } else if (desktop) {
+    return;
   } else if (
     request.mode === 'navigate' &&
     /^\/(?:$|library\/?$|bookmarks\/?$|manage\/?$|lab\/?$|(?:games|read|downloads)(?:\/|$))/.test(
