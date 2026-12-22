@@ -71,7 +71,9 @@ export function Panel({
           onCloseAutoFocus={(event) => {
             if (returnFocus?.isConnected) {
               event.preventDefault();
-              returnFocus.focus();
+              // Radix defers focus restoration. A new dialog may already own focus.
+              const dialog = document.activeElement?.closest('[role="dialog"]');
+              if (!dialog || dialog.contains(returnFocus)) returnFocus.focus();
             }
           }}
           aria-describedby={description ? descriptionId : undefined}

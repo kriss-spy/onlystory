@@ -53,6 +53,24 @@ test('partial settings searches open the matching tab and restore focus', async 
   await expect(page.getByText('No matching commands.')).toBeVisible();
 });
 
+test('closing Settings cannot steal focus from a newly opened palette', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.goto('/games/ba');
+  await page.getByRole('button', { name: 'Commands & shortcuts' }).focus();
+  await page.keyboard.press('Control+,');
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+  // Run the old dialog's deferred focus restoration after opening the palette.
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  const input = page.getByRole('textbox', { name: 'Find a command' });
+  await expect(input).toBeFocused();
+  await page.clock.runFor(50);
+  await expect(input).toBeFocused();
+});
+
 test('appearance and light work in the reader without changing passage or other game preferences', async ({
   page,
 }) => {
