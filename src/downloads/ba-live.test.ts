@@ -19,12 +19,15 @@ import {
   runCatalogMetadataSync,
   resetCatalogSyncForTests,
 } from './startup-sync';
+import { createCipheriv, createHmac, pbkdf2Sync } from 'node:crypto';
 import {
   DEFAULT_BA_ENDPOINTS,
   DEFAULT_BA_SCHEMAS,
+  BUNDLED_BA_DATABASE_KEYS,
   importCustomBaEndpoint,
   resetBaConfigForTests,
 } from './ba-config';
+import { jpRelease } from './ba/catalog-metadata.mjs';
 import { loadEpisode } from '../content';
 import { decodeBaChapter } from '../playback/ba/text';
 import { run as runBaWorker } from './ba/worker.mjs';
@@ -192,7 +195,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     });
     const desktopFetch = vi.fn(async (url: string) => {
       if (url.includes('prod-noticeindex'))
-        return json({ LatestAndroidClientVersion: '1.75.477510' });
+        return json({ LatestAndroidClientVersion: `${jpRelease}.484297` });
       if (url === DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl) {
         if (!published)
           throw Error(
@@ -204,7 +207,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
               Name: 'Prod-Audit',
               IsLivePublished: true,
               OverrideConnectionGroups: [
-                { Name: '1.75', AddressablesCatalogUrlRoot: liveRoot },
+                { Name: jpRelease, AddressablesCatalogUrlRoot: liveRoot },
                 {
                   Name: '1.0',
                   AddressablesCatalogUrlRoot:
@@ -261,7 +264,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     const denied = await sync();
     expect(denied.games.ba).toMatchObject({
       status: 'snapshot',
-      unavailableCatalog: 'JP 1.75',
+      unavailableCatalog: `JP ${jpRelease}`,
     });
     expect(catalogSyncSummary(denied, (key) => key)).toContain(
       'catalog unavailable',
@@ -276,7 +279,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     const recovered = await sync();
     expect(recovered.games.ba).toMatchObject({
       status: 'updated',
-      version: 'JP 1.75',
+      version: `JP ${jpRelease}`,
       addedEpisodes: 1,
     });
     expect(recovered.games.ba.unavailableCatalog).toBeUndefined();
@@ -725,5 +728,372 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       kind: 'character',
       reference: '없는캐릭터',
     });
+  });
+
+  it('decrypts bundled current, snapshot and rotated SQLCipher keys while keeping custom endpoints and local imports isolated', async () => {
+    const createSqlCipherPlainDb = async (groupId: number) => {
+      const SQL = await loadSqlJs();
+      // Start from an empty 4096-byte SQLite database with 80 reserved bytes per
+      // page (SQLCipher 4 layout) so B-tree cells never occupy bytes 4016..4095.
+      const seed = new SQL.Database();
+      let initBytes: Uint8Array;
+      try {
+        seed.exec(
+          'PRAGMA page_size = 4096; CREATE TABLE _t (x); DROP TABLE _t;',
+        );
+        initBytes = (seed as any).export() as Uint8Array;
+      } finally {
+        seed.close();
+      }
+      const reserved = new Uint8Array(initBytes);
+      reserved[20] = 80; // reserved space per page
+      const db = new SQL.Database(reserved);
+      try {
+        db.exec('VACUUM;');
+        db.exec(
+          'CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB);',
+        );
+        db.exec('CREATE TABLE ScenarioCharacterNameDBSchema (Bytes BLOB);');
+        const row1 = encodeScenarioRowFlatBuffer({
+          groupId,
+          scriptKr: '#title;New Live Chapter',
+          textJp: '新しい物語の始まり',
+        });
+        const stmt = (db as any).prepare(
+          'INSERT INTO ScenarioScriptDBSchema (GroupId, Bytes) VALUES (?, ?)',
+        );
+        stmt.run([groupId, row1]);
+        stmt.free();
+        return (db as any).export() as Uint8Array;
+      } finally {
+        db.close();
+      }
+    };
+    const encryptSqlCipher = (plainBytes: Uint8Array, keyHex: string) => {
+      const paddedLen = Math.ceil(plainBytes.length / 4096) * 4096;
+      const plain = Buffer.alloc(paddedLen);
+      plain.set(plainBytes);
+      const key = Buffer.from(keyHex, 'hex');
+      const salt = Buffer.alloc(16, 17);
+      const iv = Buffer.alloc(16, 23);
+      const macKey = pbkdf2Sync(
+        key,
+        salt.map((b) => b ^ 0x3a),
+        2,
+        32,
+        'sha512',
+      );
+      const encrypted = Buffer.alloc(paddedLen);
+      for (let pageNo = 1; pageNo <= paddedLen / 4096; pageNo++) {
+        const base = (pageNo - 1) * 4096;
+        const offset = pageNo === 1 ? 16 : 0;
+        const cipher = createCipheriv('aes-256-cbc', key, iv);
+        cipher.setAutoPadding(false);
+        encrypted.set(
+          Buffer.concat([
+            cipher.update(plain.subarray(base + offset, base + 4016)),
+            cipher.final(),
+          ]),
+          base + offset,
+        );
+        encrypted.set(iv, base + 4016);
+        const number = Buffer.alloc(4);
+        number.writeUInt32LE(pageNo);
+        const mac = createHmac('sha512', macKey)
+          .update(encrypted.subarray(base + offset, base + 4032))
+          .update(number)
+          .digest();
+        encrypted.set(mac, base + 4032);
+      }
+      encrypted.set(salt);
+      return new Uint8Array(encrypted);
+    };
+
+    const plainDb = await createSqlCipherPlainDb(990041);
+    const liveKey = BUNDLED_BA_DATABASE_KEYS.jp[0];
+    const snapshotKey = BUNDLED_BA_DATABASE_KEYS.jp[1];
+    const rotatedKey = 'b'.repeat(64);
+
+    // 1. Current bundled JP 1.76 key works without hitting remote key endpoints.
+    const remote = vi.fn(async () => rotatedKey);
+    const liveResult = await discoverBaStoriesFromDatabase(
+      encryptSqlCipher(plainDb, liveKey),
+      { region: 'jp', readDatabaseKey: remote },
+    );
+    expect(liveResult.episodes.map((e) => e.id)).toEqual(['ba-jp-990041']);
+    expect(remote).not.toHaveBeenCalled();
+
+    // 2. Pinned JP 1.73 snapshot key also works offline (including local folder imports).
+    const snapshotResult = await discoverBaStoriesFromDatabase(
+      encryptSqlCipher(plainDb, snapshotKey),
+      { region: 'jp', sourceKind: 'ba-local', readDatabaseKey: remote },
+    );
+    expect(snapshotResult.episodes.map((e) => e.id)).toEqual(['ba-jp-990041']);
+    expect(remote).not.toHaveBeenCalled();
+
+    // 3. Future rotated key resolves via readDatabaseKey / desktopFetch on live sync.
+    const rotatedEncrypted = encryptSqlCipher(plainDb, rotatedKey);
+    const rotatedViaLibrary = await discoverBaStoriesFromDatabase(
+      rotatedEncrypted,
+      { region: 'jp', readDatabaseKey: remote },
+    );
+    expect(rotatedViaLibrary.episodes.map((e) => e.id)).toEqual([
+      'ba-jp-990041',
+    ]);
+    expect(remote).toHaveBeenCalledWith('jp');
+
+    const desktopFetch = vi.fn(async (url: string) => {
+      expect(url).toBe('https://ba.zmkimu.com/jp');
+      return {
+        bytes: new TextEncoder().encode(rotatedKey + '\n'),
+        status: 200,
+        contentType: 'text/plain',
+      };
+    });
+    const rotatedViaDesktop = await discoverBaStoriesFromDatabase(
+      rotatedEncrypted,
+      { region: 'jp', desktopFetch },
+    );
+    expect(rotatedViaDesktop.episodes.map((e) => e.id)).toEqual([
+      'ba-jp-990041',
+    ]);
+    expect(desktopFetch).toHaveBeenCalledTimes(1);
+
+    // 4. Local folder imports never hit remote key pointers on unknown keys.
+    const localRemote = vi.fn(async () => rotatedKey);
+    await expect(
+      discoverBaStoriesFromDatabase(rotatedEncrypted, {
+        region: 'jp',
+        sourceKind: 'ba-local',
+        readDatabaseKey: localRemote,
+      }),
+    ).rejects.toThrow(/authentication failed at page 1/);
+    expect(localRemote).not.toHaveBeenCalled();
+
+    // 4b. Bundled live sync explains key rotation clearly if remote key is not yet updated.
+    await expect(
+      discoverBaStoriesFromDatabase(rotatedEncrypted, {
+        region: 'jp',
+        gameVersion: 'JP 1.77',
+        readDatabaseKey: vi.fn(async () => liveKey),
+      }),
+    ).rejects.toThrow(
+      /Blue Archive updated its database encryption key for JP 1\.77/,
+    );
+
+    // 5. Custom endpoints use only their configured key (no bundled or remote substitution).
+    importCustomBaEndpoint({
+      ...DEFAULT_BA_ENDPOINTS.jp,
+      excelDbKey: 'c'.repeat(64),
+    });
+    const customRemote = vi.fn(async () => liveKey);
+    await expect(
+      discoverBaStoriesFromDatabase(encryptSqlCipher(plainDb, liveKey), {
+        region: 'jp',
+        readDatabaseKey: customRemote,
+      }),
+    ).rejects.toThrow(/authentication failed at page 1/);
+    expect(customRemote).not.toHaveBeenCalled();
+  });
+
+  it('decodes JP 1.76 ScenarioModeDBSchema rows with inserted EchelonRecommendPresetId', async () => {
+    const SQL = await loadSqlJs();
+    const db = new SQL.Database();
+    try {
+      db.exec(
+        'CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB);',
+      );
+      db.exec('CREATE TABLE ScenarioCharacterNameDBSchema (Bytes BLOB);');
+      db.exec('CREATE TABLE ScenarioModeDBSchema (Bytes BLOB);');
+      db.exec('CREATE TABLE LocalizeDBSchema (Bytes BLOB);');
+
+      const frontGroup = 221999;
+      const backGroup = 221998;
+      const insertScript = (db as any).prepare(
+        'INSERT INTO ScenarioScriptDBSchema (GroupId, Bytes) VALUES (?, ?)',
+      );
+      insertScript.run([
+        frontGroup,
+        encodeScenarioRowFlatBuffer({
+          groupId: frontGroup,
+          scriptKr: '',
+          textJp: '前編テキスト',
+        }),
+      ]);
+      insertScript.run([
+        backGroup,
+        encodeScenarioRowFlatBuffer({
+          groupId: backGroup,
+          scriptKr: '',
+          textJp: '後編テキスト',
+        }),
+      ]);
+      insertScript.free();
+
+      // Encode a JP 1.76 ScenarioModeExcel FlatBuffer where field 15 is
+      // EchelonRecommendPresetId, field 18 is FieldDateId (Int64, NOT a vector),
+      // and field 19 is BackScenarioGroupId (Int64[]). Under the 1.73 schema
+      // reading field 18 as an Int64[] throws an out-of-bounds DataView error.
+      const buf = new Uint8Array(512);
+      const v = new DataView(buf.buffer);
+      const vtOffset = 4;
+      const numFields = 20;
+      const vtSize = 4 + numFields * 2;
+      const tableOffset = 64;
+      v.setUint32(0, tableOffset, true);
+      v.setUint16(vtOffset, vtSize, true);
+      v.setUint16(vtOffset + 2, 96, true);
+      v.setInt32(tableOffset, tableOffset - vtOffset, true);
+      // [0] ModeId = 221999 (Int64 @+8)
+      v.setUint16(vtOffset + 4 + 0 * 2, 8, true);
+      v.setBigInt64(tableOffset + 8, 221999n, true);
+      // [1] ModeType = 1 (Main, Int32 @+16)
+      v.setUint16(vtOffset + 4 + 1 * 2, 16, true);
+      v.setInt32(tableOffset + 16, 1, true);
+      // [4] VolumeId = 3 (Int64 @+24)
+      v.setUint16(vtOffset + 4 + 4 * 2, 24, true);
+      v.setBigInt64(tableOffset + 24, 3n, true);
+      // [5] ChapterId = 1 (Int64 @+32)
+      v.setUint16(vtOffset + 4 + 5 * 2, 32, true);
+      v.setBigInt64(tableOffset + 32, 1n, true);
+      // [6] EpisodeId = 99 (Int64 @+40)
+      v.setUint16(vtOffset + 4 + 6 * 2, 40, true);
+      v.setBigInt64(tableOffset + 40, 99n, true);
+      // [9] Open = true (Byte @+48)
+      v.setUint16(vtOffset + 4 + 9 * 2, 48, true);
+      v.setUint8(tableOffset + 48, 1);
+      // [12] FrontScenarioGroupId = [frontGroup] (uoffset @+52)
+      const vecFront = tableOffset + 96;
+      v.setUint16(vtOffset + 4 + 12 * 2, 52, true);
+      v.setUint32(tableOffset + 52, vecFront - (tableOffset + 52), true);
+      v.setUint32(vecFront, 1, true);
+      v.setBigInt64(vecFront + 4, BigInt(frontGroup), true);
+      // [18] FieldDateId = 90101040 (large Int64 @+56 that breaks 1.73 vector read)
+      v.setUint16(vtOffset + 4 + 18 * 2, 56, true);
+      v.setBigInt64(tableOffset + 56, 90101040n, true);
+      // [19] BackScenarioGroupId = [backGroup] (uoffset @+64)
+      const vecBack = vecFront + 16;
+      v.setUint16(vtOffset + 4 + 19 * 2, 64, true);
+      v.setUint32(tableOffset + 64, vecBack - (tableOffset + 64), true);
+      v.setUint32(vecBack, 1, true);
+      v.setBigInt64(vecBack + 4, BigInt(backGroup), true);
+
+      const insertMode = (db as any).prepare(
+        'INSERT INTO ScenarioModeDBSchema (Bytes) VALUES (?)',
+      );
+      insertMode.run([buf.slice(0, vecBack + 16)]);
+      // Also include one malformed row to confirm per-row error isolation.
+      insertMode.run([new Uint8Array([0, 0, 0, 0])]);
+      insertMode.free();
+
+      const exported = (db as any).export() as Uint8Array;
+      const result = await discoverBaStoriesFromDatabase(exported, {
+        region: 'jp',
+      });
+      const mainEpisodes = result.episodes.filter(
+        (ep) => ep.category === 'Main story',
+      );
+      expect(mainEpisodes.map((ep) => ep.id)).toEqual([
+        `ba-jp-${frontGroup}`,
+        `ba-jp-${backGroup}`,
+      ]);
+      expect(mainEpisodes[0].collectionId).toBe('ba-jp-main-vol-3-ch-1');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('auto-probes further shifted BackScenarioGroupId slots (+2) without an app update', async () => {
+    const SQL = await loadSqlJs();
+    const db = new SQL.Database();
+    try {
+      db.exec(
+        'CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB);',
+      );
+      db.exec('CREATE TABLE ScenarioCharacterNameDBSchema (Bytes BLOB);');
+      db.exec('CREATE TABLE ScenarioModeDBSchema (Bytes BLOB);');
+
+      const frontGroup = 222100;
+      const backGroup = 222105;
+      const insertScript = (db as any).prepare(
+        'INSERT INTO ScenarioScriptDBSchema (GroupId, Bytes) VALUES (?, ?)',
+      );
+      insertScript.run([
+        frontGroup,
+        encodeScenarioRowFlatBuffer({
+          groupId: frontGroup,
+          scriptKr: '',
+          textJp: '前編',
+        }),
+      ]);
+      insertScript.run([
+        backGroup,
+        encodeScenarioRowFlatBuffer({
+          groupId: backGroup,
+          scriptKr: '',
+          textJp: '後編',
+        }),
+      ]);
+      insertScript.free();
+
+      // Simulate a future JP 1.77+ shift where BackScenarioGroupId moves to index 20 (+2)
+      // while indices 18 and 19 hold non-vector scalars.
+      const buf = new Uint8Array(512);
+      const v = new DataView(buf.buffer);
+      const vtOffset = 4;
+      const numFields = 21;
+      const vtSize = 4 + numFields * 2;
+      const tableOffset = 64;
+      v.setUint32(0, tableOffset, true);
+      v.setUint16(vtOffset, vtSize, true);
+      v.setUint16(vtOffset + 2, 104, true);
+      v.setInt32(tableOffset, tableOffset - vtOffset, true);
+      v.setUint16(vtOffset + 4 + 0 * 2, 8, true);
+      v.setBigInt64(tableOffset + 8, 222100n, true);
+      v.setUint16(vtOffset + 4 + 1 * 2, 16, true);
+      v.setInt32(tableOffset + 16, 1, true);
+      v.setUint16(vtOffset + 4 + 4 * 2, 24, true);
+      v.setBigInt64(tableOffset + 24, 3n, true);
+      v.setUint16(vtOffset + 4 + 5 * 2, 32, true);
+      v.setBigInt64(tableOffset + 32, 2n, true);
+      v.setUint16(vtOffset + 4 + 6 * 2, 40, true);
+      v.setBigInt64(tableOffset + 40, 1n, true);
+      v.setUint16(vtOffset + 4 + 9 * 2, 48, true);
+      v.setUint8(tableOffset + 48, 1);
+      const vecFront = tableOffset + 104;
+      v.setUint16(vtOffset + 4 + 12 * 2, 52, true);
+      v.setUint32(tableOffset + 52, vecFront - (tableOffset + 52), true);
+      v.setUint32(vecFront, 1, true);
+      v.setBigInt64(vecFront + 4, BigInt(frontGroup), true);
+      v.setUint16(vtOffset + 4 + 18 * 2, 56, true);
+      v.setBigInt64(tableOffset + 56, 90101040n, true);
+      v.setUint16(vtOffset + 4 + 19 * 2, 64, true);
+      v.setBigInt64(tableOffset + 64, 90101041n, true);
+      const vecBack = vecFront + 16;
+      v.setUint16(vtOffset + 4 + 20 * 2, 72, true);
+      v.setUint32(tableOffset + 72, vecBack - (tableOffset + 72), true);
+      v.setUint32(vecBack, 1, true);
+      v.setBigInt64(vecBack + 4, BigInt(backGroup), true);
+
+      const insertMode = (db as any).prepare(
+        'INSERT INTO ScenarioModeDBSchema (Bytes) VALUES (?)',
+      );
+      insertMode.run([buf.slice(0, vecBack + 16)]);
+      insertMode.free();
+
+      const exported = (db as any).export() as Uint8Array;
+      const result = await discoverBaStoriesFromDatabase(exported, {
+        region: 'jp',
+      });
+      const mainEpisodes = result.episodes.filter(
+        (ep) => ep.category === 'Main story',
+      );
+      expect(mainEpisodes.map((ep) => ep.id)).toEqual([
+        `ba-jp-${frontGroup}`,
+        `ba-jp-${backGroup}`,
+      ]);
+    } finally {
+      db.close();
+    }
   });
 });

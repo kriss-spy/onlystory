@@ -1,0 +1,115 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadSqlJs } from '../src/downloads/ba/database.mjs';
+import {
+  activeMaintenanceWindow,
+  applyCompatUpdates,
+  auditExcelDatabase,
+  formatReportMarkdown,
+  readBundledJpKey,
+} from './check-ba-live-compat.mjs';
+
+test('activeMaintenanceWindow detects active JST maintenance and ignores outside windows', () => {
+  const notice = {
+    Maintenance: {
+      StartDate: '2026-12-23T11:00:00',
+      EndDate: '2026-12-23T21:00:00',
+    },
+  };
+  assert.deepEqual(
+    activeMaintenanceWindow(notice, Date.parse('2026-12-23T15:00:00+09:00')),
+    { start: '2026-12-23T11:00:00', end: '2026-12-23T21:00:00' },
+  );
+  assert.equal(
+    activeMaintenanceWindow(notice, Date.parse('2026-12-23T21:00:00+09:00')),
+    null,
+  );
+  assert.equal(activeMaintenanceWindow({}), null);
+});
+
+test('applyCompatUpdates updates catalog-metadata, ba-config, and pipeline doc idempotently', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'onlystory-ba-compat-'));
+  mkdirSync(join(dir, 'src/downloads/ba'), { recursive: true });
+  mkdirSync(join(dir, 'docs'), { recursive: true });
+  writeFileSync(
+    join(dir, 'src/downloads/ba/catalog-metadata.mjs'),
+    "export const jpRelease = '1.76';\nexport const jpInfo =\n  'https://yostar-serverinfo.bluearchiveyostar.com/r99_76_old.json';\n",
+  );
+  writeFileSync(
+    join(dir, 'src/downloads/ba-config.ts'),
+    `export const BUNDLED_BA_DATABASE_KEYS = {\n  jp: [\n    '${'1'.repeat(64)}',\n    '${'2'.repeat(64)}',\n  ],\n};\n`,
+  );
+  writeFileSync(
+    join(dir, 'docs/blue-archive-pipeline.md'),
+    'For 1.76 the app bundles the [official server-info URL](https://yostar-serverinfo.bluearchiveyostar.com/r99_76_old.json).\n',
+  );
+
+  const nextKey = 'a'.repeat(64);
+  const nextUrl =
+    'https://yostar-serverinfo.bluearchiveyostar.com/r100_77_new.json';
+  const changed = applyCompatUpdates(dir, {
+    release: '1.77',
+    serverInfoUrl: nextUrl,
+    keyHex: nextKey,
+  });
+  assert.deepEqual(changed, [
+    'src/downloads/ba/catalog-metadata.mjs',
+    'docs/blue-archive-pipeline.md',
+    'src/downloads/ba-config.ts',
+  ]);
+  assert.equal(
+    readBundledJpKey(join(dir, 'src/downloads/ba-config.ts')),
+    nextKey,
+  );
+  // Preserves the snapshot fallback key at index 1.
+  assert.match(
+    readFileSync(join(dir, 'src/downloads/ba-config.ts'), 'utf8'),
+    new RegExp(`'${'2'.repeat(64)}'`),
+  );
+  assert.match(
+    readFileSync(join(dir, 'src/downloads/ba/catalog-metadata.mjs'), 'utf8'),
+    /jpRelease = '1\.77'/,
+  );
+  assert.match(
+    readFileSync(join(dir, 'docs/blue-archive-pipeline.md'), 'utf8'),
+    /For 1\.77 the app bundles/,
+  );
+  // Second application is a no-op.
+  assert.deepEqual(
+    applyCompatUpdates(dir, {
+      release: '1.77',
+      serverInfoUrl: nextUrl,
+      keyHex: nextKey,
+    }),
+    [],
+  );
+});
+
+test('auditExcelDatabase reports missing tables cleanly and formats markdown summary', async () => {
+  const SQL = await loadSqlJs();
+  const db = new SQL.Database();
+  let bytes;
+  try {
+    db.exec(
+      'CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB);',
+    );
+    bytes = db.export();
+  } finally {
+    db.close();
+  }
+  const audit = await auditExcelDatabase(bytes);
+  assert.equal(audit.ok, false);
+  assert.ok(audit.errors.some((e) => e.includes('ScenarioScriptDBSchema')));
+  assert.ok(audit.errors.some((e) => e.includes('ScenarioModeDBSchema')));
+  const md = formatReportMarkdown({
+    status: 'needs-attention',
+    checkedAt: '2026-12-23T06:00:00.000Z',
+    audit,
+    issues: audit.errors,
+  });
+  assert.match(md, /Blue Archive JP Live Compatibility Report/);
+  assert.match(md, /Action required/);
+});

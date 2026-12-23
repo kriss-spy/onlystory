@@ -82,3 +82,58 @@ it('ends a stalled setup with a recovery step and removes its listeners', async 
   expect(remove).toHaveBeenCalledWith('controllerchange', expect.any(Function));
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('asks an already-active service worker to claim an uncontrolled page', async () => {
+  const { waitForOfflinePlayback, registration, serviceWorker } =
+    await offlineSetup();
+  const postMessage = vi.fn(() => {
+    serviceWorker.controller = {};
+    serviceWorker.dispatchEvent(new Event('controllerchange'));
+  });
+  registration.installing = null as any;
+  registration.active = { postMessage } as any;
+  await waitForOfflinePlayback(new AbortController().signal);
+  expect(postMessage).toHaveBeenCalledWith({ type: 'CLAIM_CLIENTS' });
+});
+
+it('activates a waiting desktop service worker immediately when uncontrolled', async () => {
+  vi.stubEnv('PROD', true);
+  vi.stubGlobal('window', {
+    isSecureContext: true,
+    onlystoryDesktop: { platform: 'win32' },
+  });
+  const postMessage = vi.fn();
+  const registration = Object.assign(new EventTarget(), {
+    installing: null,
+    waiting: { postMessage },
+    active: { postMessage: vi.fn() },
+  });
+  const serviceWorker = Object.assign(new EventTarget(), {
+    register: vi.fn().mockResolvedValue(registration),
+    controller: null as object | null,
+  });
+  vi.stubGlobal('navigator', { serviceWorker });
+  const app = await import('./pwa');
+  await app.prepareOfflineApp();
+  postMessage.mockImplementation(() => {
+    serviceWorker.controller = {};
+    serviceWorker.dispatchEvent(new Event('controllerchange'));
+  });
+  await app.waitForOfflinePlayback(new AbortController().signal);
+  expect(postMessage).toHaveBeenCalledWith({ type: 'ACTIVATE_UPDATE' });
+});
+
+it('fails fast with reload guidance when an active worker cannot claim a bypassed page', async () => {
+  vi.useFakeTimers();
+  const { waitForOfflinePlayback, registration } = await offlineSetup();
+  const postMessage = vi.fn();
+  registration.installing = null as any;
+  registration.active = { postMessage } as any;
+  const outcome = expect(
+    waitForOfflinePlayback(new AbortController().signal),
+  ).rejects.toThrow('Reload the app normally');
+  await vi.advanceTimersByTimeAsync(5_000);
+  await outcome;
+  expect(postMessage).toHaveBeenCalledWith({ type: 'CLAIM_CLIENTS' });
+  expect(vi.getTimerCount()).toBe(0);
+});

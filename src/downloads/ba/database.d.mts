@@ -9,6 +9,10 @@ export function loadSqlJs(): Promise<{
     close(): void;
   };
 }>;
+export function canDecryptDatabase(
+  bytes: Uint8Array,
+  keyHex: string,
+): Promise<boolean>;
 export function decryptDatabase(
   bytes: Uint8Array,
   keyHex: string,

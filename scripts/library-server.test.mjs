@@ -215,27 +215,29 @@ test('JP binary table metadata identifies ExcelDB and rejects incomplete entries
 });
 
 test('JP discovery follows client rotation and accepts only matching published Yostar catalogs', async (t) => {
-  const { jpInfo, jpSnapshot } =
+  const { jpInfo, jpRelease, jpSnapshot } =
     await import('../src/downloads/ba/catalog-metadata.mjs');
   const { validateAllowlistedUrl } =
     await import('../desktop/source-downloader.cjs');
+  const [major, minor] = jpRelease.split('.').map(Number);
+  const nextRelease = `${major}.${minor + 1}`;
   const notice =
     'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json';
   const mirror = 'https://ba.pokeguy.dev/com.YostarJP.BlueArchive/';
   const rotated =
-    'https://yostar-serverinfo.bluearchiveyostar.com/r99_76_example.json';
-  const root = 'https://prod-clientpatch.bluearchiveyostar.com/r99_patch';
-  const live = { Name: '1.76', AddressablesCatalogUrlRoot: root };
+    'https://yostar-serverinfo.bluearchiveyostar.com/r100_next_example.json';
+  const root = 'https://prod-clientpatch.bluearchiveyostar.com/r100_patch';
+  const live = { Name: nextRelease, AddressablesCatalogUrlRoot: root };
   const group = {
     Name: 'Prod-Audit',
     IsLivePublished: true,
     OverrideConnectionGroups: [live],
   };
   const responses = new Map([
-    [notice, { LatestClientVersion: '1.76.123456' }],
-    [mirror + 'version.txt', '1.76.123457\n'],
+    [notice, { LatestClientVersion: `${nextRelease}.123456` }],
+    [mirror + 'version.txt', `${nextRelease}.123457\n`],
     [
-      mirror + '1.76.123457/GameMainConfig.json',
+      mirror + `${nextRelease}.123457/GameMainConfig.json`,
       { ServerInfoDataUrl: rotated },
     ],
     [rotated, { ConnectionGroups: [group] }],
@@ -269,28 +271,69 @@ test('JP discovery follows client rotation and accepts only matching published Y
   assert.deepEqual(requests, [jpInfo]);
   assert.equal((await get(mirror + 'version.txt')).status, 400);
   assert.throws(() =>
-    validateAllowlistedUrl(mirror + '1.76.123457/output.xapk'),
+    validateAllowlistedUrl(mirror + `${nextRelease}.123457/output.xapk`),
   );
   assert.throws(() => validateAllowlistedUrl(notice + '?extra=1'));
-  const accepted = { resourceBaseUrl: root, version: 'JP 1.76' };
+  const accepted = { resourceBaseUrl: root, version: `JP ${nextRelease}` };
   assert.deepEqual(await check(), accepted);
-  live.Name = '1.75';
+  live.Name = jpRelease;
   assert.deepEqual(await check(), jpSnapshot);
-  live.Name = '1.76';
+  live.Name = nextRelease;
   group.IsLivePublished = false;
   assert.deepEqual(await check(), jpSnapshot);
   group.IsLivePublished = true;
-  live.AddressablesCatalogUrlRoot = 'https://attacker.example/r99_patch';
+  live.AddressablesCatalogUrlRoot = 'https://attacker.example/r100_patch';
   assert.deepEqual(await check(), jpSnapshot);
   live.AddressablesCatalogUrlRoot = root;
-  const config = responses.get(mirror + '1.76.123457/GameMainConfig.json');
+  const config = responses.get(
+    mirror + `${nextRelease}.123457/GameMainConfig.json`,
+  );
   config.ServerInfoDataUrl =
-    'https://yostar-serverinfo.bluearchiveyostar.com.attacker.example/r99.json';
+    'https://yostar-serverinfo.bluearchiveyostar.com.attacker.example/r100.json';
   assert.deepEqual(await check(), jpSnapshot);
   assert.equal(requests.includes(config.ServerInfoDataUrl), false);
   config.ServerInfoDataUrl = rotated;
-  responses.set(mirror + 'version.txt', '1.75.123457');
+  responses.set(mirror + 'version.txt', `${jpRelease}.123457`);
   assert.deepEqual(await check(), jpSnapshot);
-  responses.set(mirror + 'version.txt', '1.76.123457');
+  responses.set(mirror + 'version.txt', `${nextRelease}.123457`);
   assert.deepEqual(await check(), accepted);
+});
+
+test('BA library server exposes validated SQLCipher key pointers for JP and GL only', async (t) => {
+  const { validateAllowlistedUrl } =
+    await import('../desktop/source-downloader.cjs');
+  const keyHex = 'a'.repeat(64);
+  let payload = keyHex + '\n';
+  const baDownloader = {
+    async fetchAllowlisted(url, options) {
+      validateAllowlistedUrl(url);
+      assert.equal(options?.maxBytes, 256);
+      return { bytes: Buffer.from(payload) };
+    },
+  };
+  const server = createServer(
+    libraryMiddleware('.', '.', [], { baDownloader }),
+  );
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/ba/key`;
+  assert.equal((await fetch(`${base}?region=jp`)).status, 403);
+  assert.equal(
+    (
+      await fetch(`${base}?region=cn`, {
+        headers: { 'X-Onlystory-Sync': '1' },
+      })
+    ).status,
+    400,
+  );
+  const ok = await fetch(`${base}?region=jp`, {
+    headers: { 'X-Onlystory-Sync': '1' },
+  });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { key: keyHex });
+  payload = 'not-a-valid-key';
+  const bad = await fetch(`${base}?region=gl`, {
+    headers: { 'X-Onlystory-Sync': '1' },
+  });
+  assert.equal(bad.status, 502);
 });

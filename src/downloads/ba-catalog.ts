@@ -31,10 +31,10 @@ export const baDownloads = catalog as BaDownload[];
 export const baDownloadById = new Map(
   baDownloads.map((entry) => [entry.episode?.id ?? entry.id!, entry]),
 );
-const recipes = import.meta.glob('./ba/recipes/*.json.gz', {
-  query: '?url',
-  import: 'default',
-}) as Record<string, () => Promise<string>>;
+let recipeUrls: Promise<Record<string, string>> | undefined;
+function loadRecipeUrls() {
+  return (recipeUrls ??= import('./ba-recipe-urls').then((m) => m.default));
+}
 export async function loadBaRecipe(
   episode: Episode,
   signal: AbortSignal,
@@ -44,10 +44,10 @@ export async function loadBaRecipe(
   const descriptor = baDownloadById.get(episode.id);
   if (!descriptor)
     throw Error('Download instructions are not available for this BA story.');
-  const loadUrl = recipes['./ba/recipes/' + descriptor.recipe];
-  if (!loadUrl)
+  const urls = await loadRecipeUrls();
+  const url = urls['./ba/recipes/' + descriptor.recipe];
+  if (!url)
     throw Error('Download instructions are missing. Update the app and retry.');
-  const url = await loadUrl();
   const cache = await caches.open('onlystory.ba-recipes.v1');
   async function verified(response: Response) {
     if (!response.ok)

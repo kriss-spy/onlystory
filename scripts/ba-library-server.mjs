@@ -6,6 +6,8 @@ import {
   validateAllowlistedUrl,
 } from '../desktop/source-downloader.cjs';
 import {
+  baSqlCipherKeyUrl,
+  parseBaSqlCipherKey,
   pinnedDatabaseSha256,
   readBaMetadata,
 } from '../src/downloads/ba/catalog-metadata.mjs';
@@ -103,6 +105,16 @@ export function baLibraryServer(
           200,
           await catalog(target.href, searchParams.get('custom') !== '1'),
         );
+      }
+      if (pathname === '/api/ba/key') {
+        const region = searchParams.get('region');
+        if (region !== 'jp' && region !== 'gl')
+          return json(400, { error: 'Unsupported Blue Archive region.' });
+        const { bytes } = await downloader.fetchAllowlisted(
+          baSqlCipherKeyUrl(region),
+          { maxBytes: 256 },
+        );
+        return json(200, { key: parseBaSqlCipherKey(bytes) });
       }
       if (pathname !== '/api/ba/database')
         return json(404, { error: 'Unknown sync request.' });

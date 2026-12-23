@@ -99,7 +99,20 @@ export async function waitForOfflinePlayback(signal: AbortSignal) {
     throw Error('This browser cannot prepare offline playback.');
   const workers = navigator.serviceWorker;
   if (workers.controller) return;
-  if (state.offline === 'unavailable') void prepareOfflineApp();
+  if (!registration && typeof workers.getRegistration === 'function') {
+    registration = await workers.getRegistration().catch(() => undefined);
+    signal.throwIfAborted();
+    if (workers.controller) return;
+  }
+  if (state.offline === 'unavailable' || !registration)
+    void prepareOfflineApp();
+  const activeWithoutPending =
+    !!registration?.active && !registration.installing && !registration.waiting;
+  if (window.onlystoryDesktop && registration?.waiting) {
+    registration.waiting.postMessage?.({ type: 'ACTIVATE_UPDATE' });
+  } else if (activeWithoutPending) {
+    registration?.active?.postMessage?.({ type: 'CLAIM_CLIENTS' });
+  }
   await new Promise<void>((resolve, reject) => {
     const finish = (error?: Error) => {
       clearTimeout(timer);
@@ -125,10 +138,12 @@ export async function waitForOfflinePlayback(signal: AbortSignal) {
       () =>
         finish(
           Error(
-            'Offline setup is taking longer than expected. Check App installation in Settings → Library, then retry this story.',
+            activeWithoutPending
+              ? 'Offline playback is bypassed on this page. Reload the app normally, then retry this story.'
+              : 'Offline setup is taking longer than expected. Check App installation in Settings → Library, then retry this story.',
           ),
         ),
-      120_000,
+      activeWithoutPending ? 5_000 : 120_000,
     );
     signal.addEventListener('abort', abort, { once: true });
     workers.addEventListener('controllerchange', check);

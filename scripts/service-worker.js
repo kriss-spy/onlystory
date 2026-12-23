@@ -10,7 +10,10 @@ const desktop = self.location.search === '?desktop';
 const shellFiles = new Set(desktop ? [] : FILES);
 
 self.addEventListener('install', (event) => {
-  if (desktop) return;
+  if (desktop) {
+    event.waitUntil(self.skipWaiting());
+    return;
+  }
   // addAll is atomic: a failed asset leaves the previous app in place.
   event.waitUntil(
     caches
@@ -48,6 +51,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'ACTIVATE_UPDATE')
     event.waitUntil(self.skipWaiting());
+  else if (event.data?.type === 'CLAIM_CLIENTS')
+    event.waitUntil(self.clients.claim());
 });
 
 async function downloaded(request, pathname) {

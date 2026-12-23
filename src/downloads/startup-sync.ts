@@ -67,6 +67,7 @@ export interface CatalogSyncRunOptions {
   fetchImpl?: typeof fetch;
   desktopFetch?: BaVersionCheckOptions['desktopFetch'];
   readCatalogAsset?: BaLiveSyncOptions['readCatalogAsset'];
+  readDatabaseKey?: BaLiveSyncOptions['readDatabaseKey'];
   onProgress?: (game: SyncGameId, message: string) => void;
   /** Allow running in `browser-test` mode even for startup trigger (testing hook). */
   allowInBrowserTest?: boolean;
@@ -543,6 +544,7 @@ export async function runCatalogMetadataSync(
         fetchImpl: transport.fetchImpl,
         desktopFetch: options.desktopFetch,
         readCatalogAsset: transport.readCatalogAsset,
+        readDatabaseKey: transport.readDatabaseKey,
         signal,
         onProgress: (msg) => {
           updateGameProgress('ba', { message: msg });

@@ -349,9 +349,19 @@ test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CR
       'https://storage.sekai.best/sekai-cn-assets/../secret',
       'https://storage.sekai.best/sekai-cn-assets/%2e%2e/secret',
       'https://storage.sekai.best/sekai-cn-assets/foo%5cbar',
+      'https://ba.zmkimu.com/cn',
+      'https://ba.zmkimu.com/jp?extra=1',
     ]) {
       assert.throws(() => validateAllowlistedUrl(bad), bad);
     }
+    assert.equal(
+      validateAllowlistedUrl('https://ba.zmkimu.com/jp').href,
+      'https://ba.zmkimu.com/jp',
+    );
+    assert.equal(
+      validateAllowlistedUrl('https://ba.zmkimu.com/gl').href,
+      'https://ba.zmkimu.com/gl',
+    );
 
     const downloader = new SourceDownloader(directory, []);
     const payload = new TextEncoder().encode('catalog-verified-ba-pack');
@@ -365,6 +375,8 @@ test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CR
         return Response.redirect(
           'https://ba.pokeguy.dev/com.YostarJP.BlueArchive/version.txt',
         );
+      if (url.includes('redirect-key'))
+        return Response.redirect('https://ba.zmkimu.com/jp');
       if (url.includes('redirect-evil')) {
         return new Response(null, {
           status: 302,
@@ -395,6 +407,12 @@ test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CR
     await assert.rejects(
       downloader.fetchAllowlisted(
         'https://yostar-serverinfo.bluearchiveyostar.com/redirect-config.json',
+      ),
+      /config redirect/,
+    );
+    await assert.rejects(
+      downloader.fetchAllowlisted(
+        'https://yostar-serverinfo.bluearchiveyostar.com/redirect-key.json',
       ),
       /config redirect/,
     );

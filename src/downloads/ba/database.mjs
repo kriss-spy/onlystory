@@ -31,6 +31,58 @@ export function loadSqlJs() {
   return sqlJsPromise;
 }
 
+export async function canDecryptDatabase(bytes, keyHex) {
+  if (header.every((b, i) => bytes[i] === b)) return true;
+  if (
+    !/^[a-f0-9]{64}$/i.test(keyHex) ||
+    bytes.length < 4096 ||
+    bytes.length % 4096
+  )
+    return false;
+  const rawKey = Uint8Array.from(keyHex.match(/../g), (s) => parseInt(s, 16));
+  const password = await crypto.subtle.importKey(
+    'raw',
+    rawKey,
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const macBits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      hash: 'SHA-512',
+      iterations: 2,
+      salt: bytes.slice(0, 16).map((v) => v ^ 0x3a),
+    },
+    password,
+    256,
+  );
+  const mac = await crypto.subtle.importKey(
+    'raw',
+    macBits,
+    { name: 'HMAC', hash: 'SHA-512' },
+    false,
+    ['verify'],
+  );
+  const page = bytes.subarray(0, 4096);
+  const ciphertext = page.subarray(16, 4016);
+  const iv = page.subarray(4016, 4032);
+  const authenticated = new Uint8Array(ciphertext.length + 20);
+  authenticated.set(ciphertext);
+  authenticated.set(iv, ciphertext.length);
+  new DataView(authenticated.buffer).setUint32(
+    authenticated.length - 4,
+    1,
+    true,
+  );
+  return crypto.subtle.verify(
+    'HMAC',
+    mac,
+    page.subarray(4032, 4096),
+    authenticated,
+  );
+}
+
 export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
   if (header.every((b, i) => bytes[i] === b)) return bytes;
   if (!/^[a-f0-9]{64}$/i.test(keyHex) || !bytes.length || bytes.length % 4096)

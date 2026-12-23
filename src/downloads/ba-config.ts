@@ -95,6 +95,19 @@ export const DEFAULT_BA_SCHEMAS: Record<BaRegion, BaSchema> = {
   gl: bundledGlSchema as unknown as BaSchema,
 };
 
+// Current live SQLCipher key first, followed by pinned snapshot keys for
+// offline snapshot fallback and local folder imports.
+export const BUNDLED_BA_DATABASE_KEYS: Record<BaRegion, readonly string[]> = {
+  jp: [
+    '0f82c50a1f0131272729b8b3f56da47f45452f5f98460e1f25c757ebe7e6b975',
+    '05f508236ff3dc4e5dc7cb6fcea0ede0d90a89753dc5e5d36c30393e9b072f48',
+  ],
+  gl: [
+    '05f508236ff3dc4e5dc7cb6fcea0ede0d90a89753dc5e5d36c30393e9b072f48',
+    'ef0aaca06f34b4a4be3172a75a3ea565e815f9ece35b1fb12b7a166ba0807bc4',
+  ],
+};
+
 export const DEFAULT_BA_ENDPOINTS: Record<BaRegion, BaEndpointConfig> = {
   jp: {
     version: 1,
@@ -105,8 +118,7 @@ export const DEFAULT_BA_ENDPOINTS: Record<BaRegion, BaEndpointConfig> = {
     tableCatalogPath: 'TableBundles/TableCatalog.json',
     mediaCatalogPath: 'MediaResources/Catalog/MediaCatalog.json',
     bundleCatalogPath: 'Android/bundleDownloadInfo.json',
-    excelDbKey:
-      '05f508236ff3dc4e5dc7cb6fcea0ede0d90a89753dc5e5d36c30393e9b072f48',
+    excelDbKey: BUNDLED_BA_DATABASE_KEYS.jp[0],
   },
   gl: {
     version: 1,
@@ -116,8 +128,7 @@ export const DEFAULT_BA_ENDPOINTS: Record<BaRegion, BaEndpointConfig> = {
     tableCatalogPath: 'TableBundles/TableCatalog.json',
     mediaCatalogPath: 'MediaResources/Catalog/MediaCatalog.json',
     bundleCatalogPath: 'Android/bundleDownloadInfo.json',
-    excelDbKey:
-      'ef0aaca06f34b4a4be3172a75a3ea565e815f9ece35b1fb12b7a166ba0807bc4',
+    excelDbKey: BUNDLED_BA_DATABASE_KEYS.gl[0],
   },
 };
 

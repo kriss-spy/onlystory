@@ -64,5 +64,12 @@ export function baLibraryTransport(signal: AbortSignal, region: BaRegion) {
         throw Error('Incomplete Blue Archive database download.');
       return bytes;
     },
+    readDatabaseKey: async (keyRegion: BaRegion) => {
+      const response = await request('key', { region: keyRegion }, signal);
+      const body = await response.json();
+      if (typeof body?.key !== 'string' || !/^[a-f0-9]{64}$/i.test(body.key))
+        throw Error('Invalid Blue Archive database key response.');
+      return body.key.toLowerCase();
+    },
   };
 }

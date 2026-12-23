@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHmac, pbkdf2Sync } from 'node:crypto';
-import { decryptDatabase, decodeRow } from '../src/downloads/ba/database.mjs';
+import {
+  canDecryptDatabase,
+  decryptDatabase,
+  decodeRow,
+} from '../src/downloads/ba/database.mjs';
 import globalSchema from './ba-gl-schema-1.93.json' with { type: 'json' };
 
 test('preserves global scenario group identities above 32 bits', () => {
@@ -63,6 +67,9 @@ function encryptedFixture() {
 
 test('decrypts authenticated SQLCipher pages including first-page header and reserved bytes', async () => {
   const { encrypted, plain, key } = encryptedFixture();
+  assert.equal(await canDecryptDatabase(encrypted, key), true);
+  assert.equal(await canDecryptDatabase(encrypted, 'f'.repeat(64)), false);
+  assert.equal(await canDecryptDatabase(plain, 'f'.repeat(64)), true);
   assert.deepEqual(
     await decryptDatabase(encrypted, key),
     new Uint8Array(plain),

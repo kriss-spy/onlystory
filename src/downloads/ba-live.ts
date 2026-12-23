@@ -7,17 +7,26 @@ import type { BaActorAsset } from '../playback/ba/types';
 import type { CompilerDiagnostic, Episode } from '../model';
 import { builtInEpisodeIds } from '../content';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
-import { decodeRow, decryptDatabase, loadSqlJs } from './ba/database.mjs';
 import {
+  canDecryptDatabase,
+  decodeRow,
+  decryptDatabase,
+  loadSqlJs,
+} from './ba/database.mjs';
+import {
+  baSqlCipherKeyUrl,
   isMissingBaMetadata,
   jpSnapshot,
+  parseBaSqlCipherKey,
   pinnedDatabaseSha256,
   readBaMetadata,
 } from './ba/catalog-metadata.mjs';
 import { getBaWorkerPool } from './ba/worker-pool';
 import { convertBaMedia, type MediaConversion } from './ba/convert';
 import { withMediaLock } from '../media-lock';
+import { waitForOfflinePlayback } from '../pwa';
 import {
+  BUNDLED_BA_DATABASE_KEYS,
   DEFAULT_BA_ENDPOINTS,
   getActiveBaEndpoint,
   getActiveBaSchema,
@@ -502,6 +511,159 @@ export async function fetchBaBundleCatalog(
   );
 }
 
+// Decode only the columns Onlystory actually reads from metadata tables so
+// insertions or shifts in unrelated columns never break live story discovery.
+const METADATA_TABLE_FIELDS: Record<string, ReadonlySet<string>> = {
+  ScenarioModeExcel: new Set([
+    'ModeId',
+    'ModeType',
+    'SubType',
+    'VolumeId',
+    'ChapterId',
+    'EpisodeId',
+    'ExposedTime',
+    'Hide',
+    'Open',
+    'FrontScenarioGroupId',
+    'BackScenarioGroupId',
+  ]),
+  EventContentSeasonExcel: new Set([
+    'EventContentId',
+    'Name',
+    'EventContentOpenTime',
+  ]),
+  EventContentScenarioExcel: new Set([
+    'Id',
+    'EventContentId',
+    'Order',
+    'ScenarioGroupId',
+  ]),
+  LocalizeExcel: new Set(['Key', 'Jp']),
+};
+
+function projectSchemaType(
+  schema: BaSchema,
+  typeName: string,
+  allowedFields?: ReadonlySet<string>,
+): BaSchema {
+  const type = schema.types[typeName];
+  if (!type || !allowedFields) return schema;
+  const fields = type.fields.filter((f) => allowedFields.has(f.name));
+  if (fields.length === type.fields.length) return schema;
+  return {
+    ...schema,
+    types: {
+      ...schema.types,
+      [typeName]: { ...type, fields },
+    },
+  };
+}
+
+function readOptionalInt64VectorAt(
+  blob: Uint8Array,
+  fieldIndex: number,
+): number[] | null | undefined {
+  if (blob.byteLength < 8) return undefined;
+  const v = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
+  const root = v.getUint32(0, true);
+  if (root < 4 || root + 4 > blob.byteLength) return undefined;
+  const vt = root - v.getInt32(root, true);
+  if (vt < 0 || vt + 4 > blob.byteLength) return undefined;
+  const vtSize = v.getUint16(vt, true);
+  const entry = 4 + fieldIndex * 2;
+  if (entry + 2 > vtSize) return null; // absent in vtable
+  const rel = v.getUint16(vt + entry, true);
+  if (!rel) return null; // field omitted in this row
+  const pos = root + rel;
+  if (pos + 4 > blob.byteLength) return undefined;
+  const start = pos + v.getUint32(pos, true);
+  if (start < 0 || start + 4 > blob.byteLength) return undefined;
+  const count = v.getUint32(start, true);
+  if (count > 32 || start + 4 + count * 8 > blob.byteLength) return undefined;
+  const values: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const id = Number(v.getBigInt64(start + 4 + i * 8, true));
+    if (!Number.isSafeInteger(id) || id < 0) return undefined;
+    values.push(id);
+  }
+  return values;
+}
+
+function decodeScenarioModes(
+  db: { exec(sql: string): { columns: string[]; values: unknown[][] }[] },
+  schema: BaSchema,
+  groupRows: ReadonlyMap<number, unknown>,
+  allowShiftProbe: boolean,
+): Record<string, any>[] {
+  const modeType = schema.types.ScenarioModeExcel;
+  if (!modeType) return [];
+  let rows: unknown[][];
+  try {
+    const res = db.exec(
+      'SELECT Bytes FROM "ScenarioModeDBSchema" ORDER BY rowid',
+    );
+    if (!res.length) return [];
+    rows = res[0].values;
+  } catch {
+    return [];
+  }
+
+  const baseFields = new Set(METADATA_TABLE_FIELDS.ScenarioModeExcel);
+  baseFields.delete('BackScenarioGroupId');
+  const baseSchema = projectSchemaType(schema, 'ScenarioModeExcel', baseFields);
+  const backField = modeType.fields.find(
+    (f) => f.name === 'BackScenarioGroupId',
+  );
+  const baseBackIndex = backField?.field.index ?? 18;
+
+  // Decode base fields first so malformed rows never poison BackScenarioGroupId probing.
+  const parsedRows: { blob: Uint8Array; row: Record<string, any> }[] = [];
+  for (const [raw] of rows) {
+    const blob = raw as Uint8Array;
+    if (blob.byteLength < 8) continue;
+    try {
+      const row = decodeRow(blob, 'ScenarioModeExcel', baseSchema);
+      if (!row.ModeId) continue;
+      parsedRows.push({ blob, row });
+    } catch {
+      // Skip individual malformed rows rather than dropping the whole table.
+    }
+  }
+
+  // Probe BackScenarioGroupId index (+0..+4) so inserted battle fields in newer
+  // client updates do not break BackScenarioGroupId decoding or drop modes.
+  let backIndex: number | null = null;
+  const maxDelta = allowShiftProbe ? 4 : 0;
+  for (let delta = 0; delta <= maxDelta; delta++) {
+    const idx = baseBackIndex + delta;
+    let valid = true;
+    let sawVector = false;
+    let matchedGroup = false;
+    for (const { blob } of parsedRows) {
+      const vec = readOptionalInt64VectorAt(blob, idx);
+      if (vec === undefined) {
+        valid = false;
+        break;
+      }
+      if (vec && vec.length) {
+        sawVector = true;
+        if (vec.some((id) => groupRows.has(id))) matchedGroup = true;
+      }
+    }
+    if (valid && (matchedGroup || (!sawVector && delta === 0))) {
+      backIndex = idx;
+      break;
+    }
+  }
+
+  return parsedRows.map(({ blob, row }) => {
+    const back =
+      backIndex !== null ? readOptionalInt64VectorAt(blob, backIndex) : null;
+    row.BackScenarioGroupId = Array.isArray(back) ? back : [];
+    return row;
+  });
+}
+
 function safeExecTable(
   db: { exec(sql: string): { columns: string[]; values: unknown[][] }[] },
   tableName: string,
@@ -509,15 +671,28 @@ function safeExecTable(
   schema: BaSchema,
 ): Record<string, any>[] {
   if (!schema.types[typeName]) return [];
+  const effective = projectSchemaType(
+    schema,
+    typeName,
+    METADATA_TABLE_FIELDS[typeName],
+  );
+  let rows: unknown[][];
   try {
     const res = db.exec(`SELECT Bytes FROM "${tableName}" ORDER BY rowid`);
     if (!res.length) return [];
-    return res[0].values.map(([blob]) =>
-      decodeRow(blob as Uint8Array, typeName, schema),
-    );
+    rows = res[0].values;
   } catch {
     return [];
   }
+  const decoded: Record<string, any>[] = [];
+  for (const [blob] of rows) {
+    try {
+      decoded.push(decodeRow(blob as Uint8Array, typeName, effective));
+    } catch {
+      // Isolate individual row decode errors so other rows remain usable.
+    }
+  }
+  return decoded;
 }
 
 // Preserve existing JP downloads while isolating Global files for the same group.
@@ -549,6 +724,8 @@ export interface BaDatabaseDiscoveryOptions {
   region?: BaRegion;
   schema?: BaSchema;
   keyHex?: string;
+  readDatabaseKey?: (region: BaRegion) => Promise<string>;
+  desktopFetch?: BaVersionCheckOptions['desktopFetch'];
   gameVersion?: string;
   existingIds?: ReadonlySet<string>;
   sourceKind?: 'ba-live' | 'ba-local';
@@ -562,6 +739,64 @@ export interface BaDatabaseDiscoveryOptions {
   };
   onProgress?: (message: string) => void;
   signal?: AbortSignal;
+}
+
+async function resolveDatabaseKey(
+  rawBytes: Uint8Array,
+  region: BaRegion,
+  options: BaDatabaseDiscoveryOptions,
+): Promise<string> {
+  const activeEndpoint = getActiveBaEndpoint(region);
+  const configuredKey = options.keyHex ?? activeEndpoint.config.excelDbKey;
+  // Never substitute bundled or remote keys for explicit overrides or custom endpoints.
+  if (options.keyHex || activeEndpoint.source === 'custom')
+    return configuredKey;
+
+  const candidates = [
+    ...new Set([configuredKey, ...BUNDLED_BA_DATABASE_KEYS[region]]),
+  ];
+  for (const candidate of candidates) {
+    options.signal?.throwIfAborted();
+    if (await canDecryptDatabase(rawBytes, candidate)) return candidate;
+  }
+
+  // Local folder imports stay strictly offline.
+  if (options.sourceKind === 'ba-local') return configuredKey;
+
+  // On future SQLCipher key rotations, query the allowlisted key pointer.
+  try {
+    let remoteKey: string | undefined;
+    if (options.readDatabaseKey) {
+      remoteKey = await options.readDatabaseKey(region);
+    } else {
+      const desktop =
+        options.desktopFetch ??
+        (typeof window !== 'undefined'
+          ? window.onlystoryDesktop?.fetchAllowlisted
+          : undefined);
+      if (desktop) {
+        options.signal?.throwIfAborted();
+        const res = await desktop(baSqlCipherKeyUrl(region), { maxBytes: 256 });
+        options.signal?.throwIfAborted();
+        remoteKey = parseBaSqlCipherKey(res.bytes);
+      }
+    }
+    if (
+      remoteKey &&
+      /^[a-f0-9]{64}$/i.test(remoteKey) &&
+      (await canDecryptDatabase(rawBytes, remoteKey))
+    ) {
+      return remoteKey.toLowerCase();
+    }
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      (error as { name?: string }).name === 'AbortError'
+    )
+      throw error;
+  }
+  return configuredKey;
 }
 
 export interface BaDatabaseDiscoveryResult {
@@ -581,17 +816,36 @@ export async function discoverBaStoriesFromDatabase(
   options: BaDatabaseDiscoveryOptions = {},
 ): Promise<BaDatabaseDiscoveryResult> {
   const region = options.region ?? 'jp';
-  const schema = options.schema ?? getActiveBaSchema(region).schema;
-  const endpoint = getActiveBaEndpoint(region).config;
-  const keyHex = options.keyHex ?? endpoint.excelDbKey;
+  const activeSchema = getActiveBaSchema(region);
+  const schema = options.schema ?? activeSchema.schema;
   const sourceKind = options.sourceKind ?? 'ba-live';
   const existingIds = options.existingIds ?? builtInEpisodeIds;
   const discoveredAt = new Date().toISOString();
 
   options.onProgress?.('Decrypting Blue Archive database…');
-  const plain = await decryptDatabase(rawBytes, keyHex, () =>
-    options.signal?.throwIfAborted(),
-  );
+  const activeEndpoint = getActiveBaEndpoint(region);
+  const keyHex = await resolveDatabaseKey(rawBytes, region, options);
+  options.signal?.throwIfAborted();
+  let plain: Uint8Array;
+  try {
+    plain = await decryptDatabase(rawBytes, keyHex, () =>
+      options.signal?.throwIfAborted(),
+    );
+  } catch (error) {
+    if (
+      sourceKind === 'ba-live' &&
+      activeEndpoint.source === 'bundled' &&
+      !options.keyHex &&
+      error instanceof Error &&
+      /authentication failed at page 1\b/i.test(error.message)
+    ) {
+      const label = options.gameVersion ? ` for ${options.gameVersion}` : '';
+      throw new Error(
+        `Blue Archive updated its database encryption key${label}. Sync again later once the updated key is available, or import a custom endpoint config.`,
+      );
+    }
+    throw error;
+  }
   options.signal?.throwIfAborted();
   const SQL = await loadSqlJs();
   const db = new SQL.Database(plain);
@@ -650,11 +904,11 @@ export async function discoverBaStoriesFromDatabase(
     }
     const loc = (key: string) => localize.get(scriptNameHash(key)) ?? '';
 
-    const modes = safeExecTable(
+    const modes = decodeScenarioModes(
       db,
-      'ScenarioModeDBSchema',
-      'ScenarioModeExcel',
       schema,
+      groupRows,
+      activeSchema.source === 'bundled' && !options.schema,
     );
     const eventSeasons = safeExecTable(
       db,
@@ -920,6 +1174,7 @@ export interface BaLiveSyncOptions extends BaVersionCheckOptions {
   readCatalogAsset?: (
     spec: DesktopCatalogAssetSpec,
   ) => Promise<Uint8Array<ArrayBuffer>>;
+  readDatabaseKey?: (region: BaRegion) => Promise<string>;
   onProgress?: (message: string) => void;
 }
 
@@ -1043,6 +1298,8 @@ export async function syncBaLiveCatalog(
     gameVersion: check.latestVersion,
     existingIds,
     sourceKind: 'ba-live',
+    readDatabaseKey: options.readDatabaseKey,
+    desktopFetch: options.desktopFetch,
     signal: options.signal,
     catalogUrls: {
       resourceBaseUrl: check.resourceBaseUrl,
@@ -1587,6 +1844,22 @@ export async function importDynamicBaChapter(
       names: recipe.cachedCharacters,
     },
   };
+
+  if (
+    import.meta.env.PROD &&
+    typeof navigator !== 'undefined' &&
+    !navigator.serviceWorker?.controller
+  ) {
+    report({
+      bytes: totalBytes,
+      total: totalBytes,
+      filesDone,
+      filesTotal: inputs.length,
+      fraction: 0.6,
+      message: 'Preparing the app for offline use…',
+    });
+    await waitForOfflinePlayback(signal);
+  }
 
   return withMediaLock('onlystory:ba-import', signal, async () => {
     const pool = getBaWorkerPool();

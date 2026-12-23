@@ -163,12 +163,20 @@ and selects the published `Prod-Audit` override matching the Android major and
 minor version. Only an official `prod-clientpatch.bluearchiveyostar.com` root
 is accepted. A new root triggers a sync even within the same client version.
 
-For 1.75 the app bundles the [official server-info URL](https://yostar-serverinfo.bluearchiveyostar.com/r98_75_7ycm0m7d7q3jb3tvqk3b.json).
+For 1.76 the app bundles the [official server-info URL](https://yostar-serverinfo.bluearchiveyostar.com/r99_76_okp0yx27l2ax06hqiz5w.json).
 On a different release it checks the [public Android config mirror](https://ba.pokeguy.dev/com.YostarJP.BlueArchive/version.txt)
 for the matching build and reads only its `GameMainConfig.json` server-info
 pointer. The build number can differ from the minimum in Yostar's index.
 A stale mirror or unpublished release leaves the snapshot labeled. All JP
 catalogs, checksums and downloads still come from Yostar or pinned originals.
+
+Bundled JP and Global syncs verify page 1 of `ExcelDB.db` against bundled
+current and snapshot SQLCipher keys first, and only query the allowlisted
+`ba.zmkimu.com/{region}` key pointer if Yostar or Nexon rotates the database
+key in a newer client build. Custom endpoints and local folder imports never
+query third-party key endpoints. Live JP discovery also supports the 1.76
+`ScenarioModeExcel` layout (with `EchelonRecommendPresetId` at field 15) while
+retaining the pinned 1.73 schema bytes for provenance.
 
 HTTP 403 or 404 from JP discovery or the live table index can trigger the
 pinned JP snapshot. If the pinned binary index is also unavailable, its saved

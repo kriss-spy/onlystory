@@ -16,6 +16,7 @@ const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   'yostar-serverinfo.bluearchiveyostar.com',
   'prod-noticeindex.bluearchiveyostar.com',
   'ba.pokeguy.dev',
+  'ba.zmkimu.com',
   'ba.dn.nexoncdn.co.kr',
   'yuuka.cdn.diyigemt.com',
   'nxm-eu-bagl.nexon.com',
@@ -157,7 +158,9 @@ function validateAllowlistedUrl(urlString, allowedHosts = ALLOWED_HOST_SET) {
     (hostname === 'ba.pokeguy.dev' &&
       !/^https:\/\/ba\.pokeguy\.dev\/com\.YostarJP\.BlueArchive\/(version\.txt|\d+\.\d+\.\d+\/GameMainConfig\.json)$/.test(
         parsed.href,
-      ))
+      )) ||
+    (hostname === 'ba.zmkimu.com' &&
+      !/^https:\/\/ba\.zmkimu\.com\/(jp|gl)$/.test(parsed.href))
   )
     throw Error('Unsupported Blue Archive metadata URL.');
   if (hostname === 'raw.githubusercontent.com') {
@@ -216,7 +219,8 @@ async function fetchAllowlistedResponse(
       const from = new URL(currentUrl);
       if (
         from.hostname !== next.hostname &&
-        [from.hostname, next.hostname].includes('ba.pokeguy.dev')
+        ([from.hostname, next.hostname].includes('ba.pokeguy.dev') ||
+          [from.hostname, next.hostname].includes('ba.zmkimu.com'))
       )
         throw Error('Unexpected Blue Archive config redirect.');
       currentUrl = validateAllowlistedUrl(next.href, allowedHosts).href;

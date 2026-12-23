@@ -9,14 +9,29 @@ const jpRoot =
   'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi';
 // The client supplies a separate server-info filename. Patch directory
 // names are not server-info IDs, and older client URLs can still return 200.
+export const jpRelease = '1.76';
 export const jpInfo =
-  'https://yostar-serverinfo.bluearchiveyostar.com/r98_75_7ycm0m7d7q3jb3tvqk3b.json';
+  'https://yostar-serverinfo.bluearchiveyostar.com/r99_76_okp0yx27l2ax06hqiz5w.json';
 export const jpSnapshot = {
   resourceBaseUrl: jpRoot,
   version: `JP snapshot ${jp.gameVersion}`,
 };
 const noticeIndex =
   'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json';
+const sqlCipherKeyBase = 'https://ba.zmkimu.com/';
+
+export function baSqlCipherKeyUrl(region) {
+  if (region !== 'jp' && region !== 'gl')
+    throw Error(`Unsupported Blue Archive region: ${region}`);
+  return sqlCipherKeyBase + region;
+}
+
+export function parseBaSqlCipherKey(bytes) {
+  const key = new TextDecoder().decode(bytes).trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(key))
+    throw Error('Invalid Blue Archive database key response.');
+  return key;
+}
 
 async function currentJpInfo(metadata, readBytes) {
   const notice = await metadata(noticeIndex);
@@ -27,7 +42,7 @@ async function currentJpInfo(metadata, readBytes) {
   if (!release) return jpSnapshot;
 
   let url = jpInfo;
-  if (release !== '1.75') {
+  if (release !== jpRelease) {
     // On client rotation, use the public Android config only as a pointer.
     // The store build may differ from Yostar's minimum client build.
     const base = 'https://ba.pokeguy.dev/com.YostarJP.BlueArchive/';

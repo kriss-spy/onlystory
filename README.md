@@ -10,12 +10,12 @@ Read stories from **Blue Archive**, **Project SEKAI** and **Girls' Frontline 1 &
 
 | Platform    | Download                                                                                                          | How to start                                                    |
 | ----------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Windows x64 | [Portable .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-portable-x64.exe) | Run the file directly.                                          |
-| Windows x64 | [Installer .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-Setup-x64.exe)   | Install, then open Onlystory.                                   |
-| Linux x64   | [tar.gz](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-linux-x64.tar.gz)        | Extract, then run `./onlystory-desktop`.                        |
+| Windows x64 | [Portable .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.2/Onlystory-0.4.2-portable-x64.exe) | Run the file directly.                                          |
+| Windows x64 | [Installer .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.2/Onlystory-0.4.2-Setup-x64.exe)   | Install, then open Onlystory.                                   |
+| Linux x64   | [tar.gz](https://github.com/kriss-spy/onlystory/releases/download/v0.4.2/Onlystory-0.4.2-linux-x64.tar.gz)        | Extract, then run `./onlystory-desktop`.                        |
 | Web         | [Web app .zip](https://github.com/kriss-spy/onlystory/releases/latest/download/Onlystory-web.zip)                 | Extract, then run `node serve.mjs` with Node.js 22.12 or newer. |
 
-Windows builds are unsigned. Linux requires a graphical desktop and Electron's system libraries. [SHA-256 checksums](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-SHA256SUMS.txt) · [Web setup guide](docs/standalone-app.md#using-the-web-app)
+Windows builds are unsigned. Linux requires a graphical desktop and Electron's system libraries. [SHA-256 checksums](https://github.com/kriss-spy/onlystory/releases/download/v0.4.2/Onlystory-0.4.2-SHA256SUMS.txt) · [Web setup guide](docs/standalone-app.md#using-the-web-app)
 
 Already installed? Open **Settings → Library → App installation → Check for updates**, then choose **Download update**. If your version lacks that option, close Onlystory and install the new version under the same OS account to keep your library and progress.
 
