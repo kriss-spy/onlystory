@@ -4,6 +4,27 @@ const kind = process.argv
   .find((arg) => arg.startsWith('--onlystory-update-kind='))
   ?.split('=')[1];
 
+function unwrapIpcError(error) {
+  if (!(error instanceof Error) || typeof error.message !== 'string')
+    return error;
+  const match =
+    /^Error invoking remote method '[^']+': (?:([A-Za-z]*Error): )?([\s\S]+)$/.exec(
+      error.message,
+    );
+  if (!match) return error;
+  const next = new Error(match[2]);
+  if (match[1] && match[1] !== 'Error') next.name = match[1];
+  return next;
+}
+
+async function invoke(channel, ...args) {
+  try {
+    return await ipcRenderer.invoke(channel, ...args);
+  } catch (error) {
+    throw unwrapIpcError(error);
+  }
+}
+
 contextBridge.exposeInMainWorld('onlystoryDesktop', {
   platform: process.platform,
   updater: kind
@@ -13,28 +34,26 @@ contextBridge.exposeInMainWorld('onlystoryDesktop', {
           const report = (_event, percent) => progress(percent);
           ipcRenderer.on('onlystory:update-progress', report);
           try {
-            await ipcRenderer.invoke('onlystory:update-download', tag, channel);
+            await invoke('onlystory:update-download', tag, channel);
           } finally {
             ipcRenderer.removeListener('onlystory:update-progress', report);
           }
         },
         cancel: () => {
-          void ipcRenderer.invoke('onlystory:update-cancel').catch(() => {});
+          void invoke('onlystory:update-cancel').catch(() => {});
         },
-        install: () => ipcRenderer.invoke('onlystory:update-install'),
+        install: () => invoke('onlystory:update-install'),
       }
     : undefined,
-  readOriginal: (id) => ipcRenderer.invoke('onlystory:original', id),
-  prepareOriginal: (id) => ipcRenderer.invoke('onlystory:prepare-original', id),
+  readOriginal: (id) => invoke('onlystory:original', id),
+  prepareOriginal: (id) => invoke('onlystory:prepare-original', id),
   fetchAllowlisted: (url, options) =>
-    ipcRenderer.invoke('onlystory:fetch-allowlisted', url, options),
+    invoke('onlystory:fetch-allowlisted', url, options),
   prepareCatalogAsset: (spec) =>
-    ipcRenderer.invoke('onlystory:prepare-catalog-asset', spec),
-  readCatalogAsset: (spec) =>
-    ipcRenderer.invoke('onlystory:read-catalog-asset', spec),
-  convertMedia: (id, inputs) =>
-    ipcRenderer.invoke('onlystory:convert', id, inputs),
+    invoke('onlystory:prepare-catalog-asset', spec),
+  readCatalogAsset: (spec) => invoke('onlystory:read-catalog-asset', spec),
+  convertMedia: (id, inputs) => invoke('onlystory:convert', id, inputs),
   convertAudio: (format, bytes) =>
-    ipcRenderer.invoke('onlystory:convert-audio', format, bytes),
-  cancelDownloads: () => ipcRenderer.invoke('onlystory:cancel'),
+    invoke('onlystory:convert-audio', format, bytes),
+  cancelDownloads: () => invoke('onlystory:cancel'),
 });

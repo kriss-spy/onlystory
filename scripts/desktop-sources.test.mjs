@@ -8,7 +8,9 @@ import {
   SourceDownloader,
   validateAllowlistedUrl,
   computeCrc32,
+  activeBaJpMaintenance,
 } from '../desktop/source-downloader.cjs';
+import Module from 'node:module';
 import { MediaConverter } from '../desktop/media-converter.cjs';
 import ffmpeg from 'ffmpeg-static';
 import { execFileSync } from 'node:child_process';
@@ -623,4 +625,195 @@ test('GFL1 downloads verify SHA-1 on disk and keep cache identities separate', a
     /Catalog checksum mismatch/,
   );
   await pending;
+});
+
+test('Blue Archive JP HTTP 403 errors fail fast, detect scheduled maintenance, and cache notice checks', async (t) => {
+  assert.equal(activeBaJpMaintenance(null, 0), null);
+  assert.equal(
+    activeBaJpMaintenance(
+      {
+        Maintenance: {
+          StartDate: '2026-12-23T11:00:00',
+          EndDate: '2026-12-23T21:00:00',
+        },
+      },
+      Date.parse('2026-12-23T10:59:59+09:00'),
+    ),
+    null,
+  );
+  assert.deepEqual(
+    activeBaJpMaintenance(
+      {
+        Maintenance: {
+          StartDate: '2026-12-23T11:00:00',
+          EndDate: '2026-12-23T21:00:00',
+        },
+      },
+      Date.parse('2026-12-23T15:00:00+09:00'),
+    ),
+    {
+      startMs: Date.parse('2026-12-23T11:00:00+09:00'),
+      endMs: Date.parse('2026-12-23T21:00:00+09:00'),
+      endLabel: '2026-12-23 21:00 JST',
+    },
+  );
+  assert.equal(
+    activeBaJpMaintenance(
+      {
+        Maintenance: {
+          StartDate: '2026-12-23T11:00:00',
+          EndDate: '2026-12-23T21:00:00',
+        },
+      },
+      Date.parse('2026-12-23T21:00:00+09:00'),
+    ),
+    null,
+  );
+
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-ba-403-'),
+  );
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+
+  const now = new Date();
+  const formatJst = (ms) => {
+    const jst = new Date(ms + 9 * 60 * 60 * 1000);
+    return jst.toISOString().slice(0, 19);
+  };
+  const startJst = formatJst(now.getTime() - 60 * 60 * 1000);
+  const endJst = formatJst(now.getTime() + 2 * 60 * 60 * 1000);
+  const expectedEndLabel = endJst.slice(0, 16).replace('T', ' ') + ' JST';
+
+  const inputA = {
+    id: 1,
+    filename: 'FullPatch_Prologue_000.zip',
+    url: 'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi/Android_PatchPack/FullPatch_Prologue_000.zip',
+    bytes: 16,
+    sha256: 'a'.repeat(64),
+  };
+  const inputB = {
+    id: 2,
+    filename: 'FullPatch_Prologue_001.zip',
+    url: 'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi/Android_PatchPack/FullPatch_Prologue_001.zip',
+    bytes: 16,
+    sha256: 'b'.repeat(64),
+  };
+
+  let assetCalls = 0;
+  let noticeCalls = 0;
+  const request = t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).includes('prod-noticeindex.bluearchiveyostar.com')) {
+      noticeCalls++;
+      return new Response(
+        JSON.stringify({
+          Maintenance: { StartDate: startJst, EndDate: endJst },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    assetCalls++;
+    return new Response('Request blocked.', { status: 403 });
+  });
+
+  const downloader = new SourceDownloader(directory, [inputA, inputB]);
+  const [resA, resB] = await Promise.allSettled([
+    downloader.ensure(1),
+    downloader.ensure(2),
+  ]);
+  assert.equal(resA.status, 'rejected');
+  assert.equal(resB.status, 'rejected');
+  assert.match(resA.reason.message, /FullPatch_Prologue_000\.zip:/);
+  assert.match(resA.reason.message, /scheduled maintenance/);
+  assert.ok(resA.reason.message.includes(expectedEndLabel));
+  assert.match(resA.reason.message, /HTTP 403/);
+  // Each 403 fails fast (1 attempt per file) and shares a single notice check.
+  assert.equal(assetCalls, 2);
+  assert.equal(noticeCalls, 1);
+
+  // Dynamic catalog assets also report maintenance and reuse the cached notice.
+  await assert.rejects(
+    downloader.ensureCatalogAsset({
+      url: 'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi/TableBundles/ExcelDB.db',
+      bytes: 16,
+      crc: '123',
+      filename: 'ExcelDB.db',
+    }),
+    new RegExp(
+      `ExcelDB\\.db:.*scheduled maintenance.*${expectedEndLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+    ),
+  );
+  assert.equal(assetCalls, 3);
+  assert.equal(noticeCalls, 1);
+
+  // Outside maintenance (or if notice check fails), explain HTTP 403 clearly.
+  request.mock.mockImplementation(async (url) => {
+    if (String(url).includes('prod-noticeindex.bluearchiveyostar.com')) {
+      return new Response(null, { status: 503 });
+    }
+    return new Response('Request blocked.', { status: 403 });
+  });
+  const freshDownloader = new SourceDownloader(directory, [inputB]);
+  await assert.rejects(
+    freshDownloader.ensure(2),
+    /FullPatch_Prologue_001\.zip: Blue Archive JP's asset server returned HTTP 403\. It may be under maintenance or blocking requests from your network or region\./,
+  );
+});
+
+test('desktop preload strips Electron IPC error wrapper while preserving AbortError', async (t) => {
+  let exposedApi;
+  let invokeImpl = async () => 'ok';
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        contextBridge: {
+          exposeInMainWorld(_name, api) {
+            exposedApi = api;
+          },
+        },
+        ipcRenderer: {
+          invoke: (...args) => invokeImpl(...args),
+          on() {},
+          removeListener() {},
+        },
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  t.after(() => {
+    Module._load = originalLoad;
+  });
+
+  const requireFromHere = Module.createRequire(import.meta.url);
+  const preloadPath = requireFromHere.resolve('../desktop/preload.cjs');
+  delete requireFromHere.cache[preloadPath];
+  requireFromHere(preloadPath);
+  assert.ok(exposedApi);
+
+  invokeImpl = async () => {
+    throw new Error(
+      "Error invoking remote method 'onlystory:prepare-original': Error: FullPatch_Prologue_001.zip: Blue Archive JP is undergoing scheduled maintenance.",
+    );
+  };
+  await assert.rejects(
+    exposedApi.prepareOriginal(1),
+    (error) =>
+      error instanceof Error &&
+      error.name === 'Error' &&
+      error.message ===
+        'FullPatch_Prologue_001.zip: Blue Archive JP is undergoing scheduled maintenance.',
+  );
+
+  invokeImpl = async () => {
+    throw new Error(
+      "Error invoking remote method 'onlystory:prepare-original': AbortError: The operation was aborted.",
+    );
+  };
+  await assert.rejects(
+    exposedApi.prepareOriginal(1),
+    (error) =>
+      error instanceof Error &&
+      error.name === 'AbortError' &&
+      error.message === 'The operation was aborted.',
+  );
 });

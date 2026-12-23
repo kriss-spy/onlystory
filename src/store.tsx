@@ -800,22 +800,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }));
           notify(`“${episode.title}” is available on this device.`);
         } catch (error) {
+          const canceled = controller.signal.aborted;
+          const errorText =
+            error instanceof Error ? error.message : 'Download failed.';
+          const maintenance = /scheduled maintenance/i.test(errorText);
           setTransfers((old) => ({
             ...old,
             [episode.id]: {
               episodeId: episode.id,
-              status: controller.signal.aborted ? 'canceled' : 'failed',
+              status: canceled ? 'canceled' : 'failed',
               finishedAt: Date.now(),
               bytes,
               total,
               message:
                 error instanceof PjskSourceChangedError
                   ? 'Source file changed'
-                  : undefined,
-              error:
-                error instanceof Error ? error.message : 'Download failed.',
+                  : maintenance
+                    ? 'Server maintenance'
+                    : undefined,
+              error: errorText,
             },
           }));
+          if (!canceled) {
+            notify(`“${episode.title}” download failed: ${errorText}`);
+          }
         } finally {
           releaseLibrary();
           controllers.delete(episode.id);

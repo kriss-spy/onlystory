@@ -37,6 +37,29 @@ const GITHUB_RAW_ALLOWED_PREFIXES = [
 const DEFAULT_FETCH_MAX_BYTES = 64 * 1024 * 1024;
 const DEFAULT_ASSET_MAX_BYTES = 512 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
+const BA_JP_PATCH_HOST = 'prod-clientpatch.bluearchiveyostar.com';
+const BA_JP_NOTICE_URL =
+  'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json';
+const BA_MAINTENANCE_CACHE_MS = 60_000;
+
+function parseJstTimestamp(value) {
+  if (typeof value !== 'string') return NaN;
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(trimmed)) return NaN;
+  return Date.parse(trimmed + '+09:00');
+}
+
+function activeBaJpMaintenance(notice, now = Date.now()) {
+  const maintenance = notice?.Maintenance;
+  if (!maintenance || typeof maintenance !== 'object') return null;
+  const startMs = parseJstTimestamp(maintenance.StartDate);
+  const endMs = parseJstTimestamp(maintenance.EndDate);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+  if (now < startMs || now >= endMs) return null;
+  const endLabel =
+    maintenance.EndDate.trim().slice(0, 16).replace('T', ' ') + ' JST';
+  return { startMs, endMs, endLabel };
+}
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -270,13 +293,65 @@ class SourceDownloader {
     this.verified = new Map();
     this.dynamicPending = new Map();
     this.dynamicVerified = new Map();
+    this.baMaintenanceCache = null;
+    this.baMaintenancePending = null;
     this.controller = new AbortController();
   }
   cancel() {
     this.controller.abort();
     this.pending.clear();
     this.dynamicPending.clear();
+    this.baMaintenancePending = null;
     this.controller = new AbortController();
+  }
+  async checkBaJpMaintenance(signal) {
+    const now = Date.now();
+    if (
+      this.baMaintenanceCache &&
+      now - this.baMaintenanceCache.checkedAt < BA_MAINTENANCE_CACHE_MS
+    ) {
+      return activeBaJpMaintenance(this.baMaintenanceCache.notice, now);
+    }
+    if (!this.baMaintenancePending) {
+      const checkSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(5000)])
+        : AbortSignal.timeout(5000);
+      const pending = (async () => {
+        try {
+          const response = await fetch(BA_JP_NOTICE_URL, {
+            redirect: 'manual',
+            signal: checkSignal,
+          });
+          if (!response.ok) return null;
+          const notice = await response.json();
+          this.baMaintenanceCache = { checkedAt: Date.now(), notice };
+          return notice;
+        } catch (error) {
+          if (error?.name === 'AbortError' && signal?.aborted) throw error;
+          return null;
+        }
+      })().finally(() => {
+        if (this.baMaintenancePending === pending)
+          this.baMaintenancePending = null;
+      });
+      this.baMaintenancePending = pending;
+    }
+    const notice = await this.baMaintenancePending;
+    return activeBaJpMaintenance(notice, Date.now());
+  }
+  async formatDownloadError(filename, urlString, status, lastError, signal) {
+    let hostname = '';
+    try {
+      hostname = new URL(urlString).hostname.toLowerCase();
+    } catch {}
+    if (status === 403 && hostname === BA_JP_PATCH_HOST) {
+      const maintenance = await this.checkBaJpMaintenance(signal);
+      if (maintenance) {
+        return `${filename}: Blue Archive JP is undergoing scheduled maintenance (until ${maintenance.endLabel}) and its asset server returned HTTP 403. Retry after maintenance to reuse verified files.`;
+      }
+      return `${filename}: Blue Archive JP's asset server returned HTTP 403. It may be under maintenance or blocking requests from your network or region. Retry later to reuse verified files.`;
+    }
+    return `${filename}: ${lastError?.message || 'Download failed'}. Retry to reuse verified files.`;
   }
   ensure(id) {
     if (!Number.isSafeInteger(id) || !this.inputs.has(id))
@@ -528,9 +603,11 @@ class SourceDownloader {
     }
 
     let last;
+    let lastStatus = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       signal.throwIfAborted();
       const partial = file + '.' + randomUUID() + '.part';
+      lastStatus = 0;
       try {
         const response = await fetchAllowlistedResponse(
           spec.url,
@@ -538,8 +615,10 @@ class SourceDownloader {
           180000,
           spec.sha1 ? GFL1_CDN_HOSTS : ALLOWED_HOST_SET,
         );
-        if (!response.ok)
+        if (!response.ok) {
+          lastStatus = response.status;
           throw Error(`Source returned HTTP ${response.status}`);
+        }
         if (!response.body) throw Error('Source returned an empty body');
         const handle = await fs.open(partial, 'wx');
         const hash = createHash('sha256');
@@ -586,10 +665,17 @@ class SourceDownloader {
         last = error;
         await fs.rm(partial, { force: true });
         signal.throwIfAborted();
+        if (lastStatus === 403 || lastStatus === 404) break;
       }
     }
     throw Error(
-      `${spec.filename}: ${last?.message || 'Download failed'}. Retry to reuse verified files.`,
+      await this.formatDownloadError(
+        spec.filename,
+        spec.url,
+        lastStatus,
+        last,
+        signal,
+      ),
     );
   }
   async loadFile(input, signal) {
@@ -643,15 +729,19 @@ class SourceDownloader {
       this.verified.delete(input.sha256);
     }
     let last;
+    let lastStatus = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       signal.throwIfAborted();
       const partial = file + '.' + randomUUID() + '.part';
+      lastStatus = 0;
       try {
         const response = await fetch(input.url, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(180000)]),
         });
-        if (!response.ok)
+        if (!response.ok) {
+          lastStatus = response.status;
           throw Error(`Source returned HTTP ${response.status}`);
+        }
         if (!response.body) throw Error('Source returned an empty body');
         // Large shared Unity packs go straight to disk. Bound untrusted source
         // responses by the pinned length and publish only after hashing them.
@@ -690,10 +780,17 @@ class SourceDownloader {
         last = error;
         await fs.rm(partial, { force: true });
         signal.throwIfAborted();
+        if (lastStatus === 403 || lastStatus === 404) break;
       }
     }
     throw Error(
-      `${input.filename}: ${last?.message || 'Download failed'}. Retry to reuse verified files.`,
+      await this.formatDownloadError(
+        input.filename,
+        input.url,
+        lastStatus,
+        last,
+        signal,
+      ),
     );
   }
 }
@@ -703,4 +800,5 @@ module.exports = {
   ALLOWED_UPSTREAM_HOSTS,
   validateAllowlistedUrl,
   computeCrc32,
+  activeBaJpMaintenance,
 };
