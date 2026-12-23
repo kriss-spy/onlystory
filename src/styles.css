@@ -1372,6 +1372,7 @@ kbd {
   margin-top: 4px;
 }
 .scene-reader {
+  --dialogue-height: clamp(176px, 25dvh, 240px);
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -1493,7 +1494,7 @@ kbd {
   border-radius: 7px;
   box-shadow: 0 14px 45px
     rgb(7 23 30 / calc(var(--dialogue-opacity, 1) * 0.125));
-  height: clamp(176px, 25dvh, 240px);
+  height: var(--dialogue-height);
   max-height: 48%;
   overflow: auto;
   scrollbar-gutter: stable;
@@ -1534,18 +1535,40 @@ kbd {
 .window-narration .speaker-row {
   color: var(--muted);
 }
-.layout-desk .dialogue-window {
+/* Keep the stage the same size while dialogue is hidden for a cue or choice. */
+.layout-desk .scene-reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) min(var(--dialogue-height), 44%);
+  background: var(--bg);
+}
+.layout-desk
+  .scene-reader:has(
+    .movie-container,
+    .gfl1-investigation,
+    .gfl1-shoot-panel,
+    .gfl1-password
+  ) {
+  grid-template-rows: minmax(0, 1fr);
+}
+.layout-desk .dialogue-window,
+.layout-desk .story-choices {
+  grid-row: 2;
   position: relative;
-  left: auto;
-  right: auto;
-  bottom: auto;
+  inset: auto;
+  overflow: auto;
   border: 0;
   border-top: 1px solid var(--line);
+}
+.layout-desk .story-choices {
+  align-content: safe center;
+  padding: 12px max(12px, (100% - 820px) / 2);
+}
+.layout-desk .dialogue-window {
+  height: auto;
+  max-height: none;
   border-radius: 0;
   box-shadow: none;
-  min-height: 0;
-  flex-shrink: 0;
-  max-height: 44%;
   padding: 20px 28px;
 }
 .layout-desk .actor {
@@ -2160,9 +2183,10 @@ input.reader-progress {
     font-size: 11px;
     margin-bottom: 7px;
   }
+  .layout-desk .scene-reader {
+    grid-template-rows: minmax(0, 1fr) min(var(--dialogue-height), 48%);
+  }
   .layout-desk .dialogue-window {
-    min-height: 0;
-    max-height: 48%;
     padding: 15px 19px;
   }
   .actor {
@@ -2331,9 +2355,6 @@ input.reader-progress {
   }
   .dialogue-window > p {
     font-size: 18px;
-  }
-  .layout-desk .dialogue-window {
-    min-height: 0;
   }
   .story-choices {
     top: 8%;

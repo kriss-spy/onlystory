@@ -41,6 +41,7 @@ export interface GameSyncProgress {
   addedEvents: number;
   version?: string;
   skippedUnchanged?: boolean;
+  unavailableCatalog?: string;
   message?: string;
   error?: string;
 }
@@ -231,14 +232,22 @@ export function catalogSyncSummary(
   }
   return result.targetGames
     .flatMap((id) => {
-      const { status, addedEpisodes, version } = result.games[id];
+      const { status, addedEpisodes, version, unavailableCatalog } =
+        result.games[id];
       const game = gameNames[id];
       if (status === 'error') return [t('{game} sync failed', { game })];
       if (status === 'up-to-date') return [t('{game} unchanged', { game })];
       if (status !== 'snapshot' && status !== 'updated') return [];
       const source =
         status === 'snapshot' && version
-          ? t('Blue Archive {version} (live version unavailable)', { version })
+          ? unavailableCatalog
+            ? t('Blue Archive {version} ({catalog} catalog unavailable)', {
+                version,
+                catalog: unavailableCatalog,
+              })
+            : t('Blue Archive {version} (live version unavailable)', {
+                version,
+              })
           : game;
       if (!addedEpisodes) return [source];
       return [
@@ -499,7 +508,7 @@ export async function runCatalogMetadataSync(
     }
     if (isStale()) return snapshot.games.ba;
     const region = options.baRegion ?? prev?.region ?? 'jp';
-    const transport = desktop ? options : baLibraryTransport(signal);
+    const transport = desktop ? options : baLibraryTransport(signal, region);
     try {
       updateGameProgress('ba', {
         message: 'Checking Blue Archive catalog version…',
@@ -551,6 +560,10 @@ export async function runCatalogMetadataSync(
         addedEvents: result.discoveredEvents,
         version: result.version,
         skippedUnchanged: result.skipped,
+        ...(isBaSnapshot(result.version) &&
+        !isBaSnapshot(versionCheck.latestVersion)
+          ? { unavailableCatalog: versionCheck.latestVersion }
+          : {}),
       };
     } catch (error) {
       if (isStale() || isAbortError(error)) {

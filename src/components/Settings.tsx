@@ -192,7 +192,7 @@ export function Settings({
                 aria-label={t('Appearance')}
                 value={p.theme}
                 onChange={(e) =>
-                  scoped({ theme: e.target.value as Preferences['theme'] })
+                  preferences({ theme: e.target.value as Preferences['theme'] })
                 }
               >
                 {appearances.map(([value, label]) => (

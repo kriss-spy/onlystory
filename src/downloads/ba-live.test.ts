@@ -15,6 +15,7 @@ import {
   resetUserCatalogForTests,
 } from './user-catalog';
 import {
+  catalogSyncSummary,
   runCatalogMetadataSync,
   resetCatalogSyncForTests,
 } from './startup-sync';
@@ -154,7 +155,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     vi.unstubAllGlobals();
   });
 
-  it('uses the JP snapshot after a desktop 403 and checks its binary index only once', async () => {
+  it('retries JP discovery after server and table failures and commits only a verified desktop recovery', async () => {
     const db = await createMinimalExcelDb(990019);
     // Little-endian record with a UTF-16 file key and name.
     const word = (n: number) => [
@@ -181,12 +182,45 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       ...word(-1),
     ]);
     const base = DEFAULT_BA_ENDPOINTS.jp.resourceBaseUrl + '/TableBundles/';
+    const liveRoot = 'https://prod-clientpatch.bluearchiveyostar.com/r98_live';
+    let published = false;
+    let blocked = true;
+    const json = (body: unknown) => ({
+      bytes: new TextEncoder().encode(JSON.stringify(body)),
+      status: 200,
+      contentType: 'application/json',
+    });
     const desktopFetch = vi.fn(async (url: string) => {
-      if (url === DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl)
-        throw Error(
-          "Error invoking remote method 'onlystory:fetch-allowlisted': Error: Upstream source returned HTTP 403",
-        );
-      if (url !== base + 'TableCatalog.bytes')
+      if (url.includes('prod-noticeindex'))
+        return json({ LatestAndroidClientVersion: '1.75.477510' });
+      if (url === DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl) {
+        if (!published)
+          throw Error(
+            "Error invoking remote method 'onlystory:fetch-allowlisted': Error: Upstream source returned HTTP 403",
+          );
+        return json({
+          ConnectionGroups: [
+            {
+              Name: 'Prod-Audit',
+              IsLivePublished: true,
+              OverrideConnectionGroups: [
+                { Name: '1.75', AddressablesCatalogUrlRoot: liveRoot },
+                {
+                  Name: '1.0',
+                  AddressablesCatalogUrlRoot:
+                    'https://prod-clientpatch.bluearchiveyostar.com/old',
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.startsWith(liveRoot) && (blocked || url.endsWith('.json')))
+        throw Error('HTTP 404');
+      if (
+        url !== base + 'TableCatalog.bytes' &&
+        url !== liveRoot + '/TableBundles/TableCatalog.bytes'
+      )
         throw Error('Unexpected URL: ' + url);
       return { bytes, status: 200, contentType: 'application/octet-stream' };
     });
@@ -207,10 +241,59 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(retry.skipped).toBe(true);
     expect(readCatalogAsset).toHaveBeenCalledTimes(1);
     expect(desktopFetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json',
       DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl,
       base + 'TableCatalog.bytes',
+      'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json',
       DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl,
     ]);
+
+    published = true;
+    resetCatalogSyncForTests();
+    const sync = () =>
+      runCatalogMetadataSync({
+        games: ['ba'],
+        isOnline: () => true,
+        isDesktop: () => true,
+        desktopFetch,
+        readCatalogAsset,
+      });
+    const denied = await sync();
+    expect(denied.games.ba).toMatchObject({
+      status: 'snapshot',
+      unavailableCatalog: 'JP 1.75',
+    });
+    expect(catalogSyncSummary(denied, (key) => key)).toContain(
+      'catalog unavailable',
+    );
+    expect(readCatalogAsset).toHaveBeenCalledTimes(1);
+    blocked = false;
+    readCatalogAsset.mockRejectedValueOnce(Error('Catalog checksum mismatch'));
+    expect((await sync()).games.ba.status).toBe('error');
+    expect(getUserCatalogSnapshot().syncState.ba?.version).toBe(first.version);
+    const live = await createMinimalExcelDb(990020);
+    readCatalogAsset.mockResolvedValueOnce(new Uint8Array(live));
+    const recovered = await sync();
+    expect(recovered.games.ba).toMatchObject({
+      status: 'updated',
+      version: 'JP 1.75',
+      addedEpisodes: 1,
+    });
+    expect(recovered.games.ba.unavailableCatalog).toBeUndefined();
+    expect(readCatalogAsset).toHaveBeenLastCalledWith({
+      url: liveRoot + '/TableBundles/ExcelDB.db',
+      bytes: live.length,
+      crc: '42',
+      filename: 'ExcelDB.db',
+      sha256: undefined,
+    });
+    expect(getUserCatalogSnapshot().syncState.ba?.resourceBaseUrl).toBe(
+      liveRoot,
+    );
+    expect(getDynamicRecipe('ba-jp-990020')?.kind).toBe('ba-live');
+    expect((await sync()).games.ba.status).toBe('up-to-date');
+    expect(readCatalogAsset).toHaveBeenCalledTimes(3);
+    resetCatalogSyncForTests();
   });
 
   it('does not hide failures for custom endpoints, cancelled requests or unrelated JP errors', async () => {
@@ -327,6 +410,9 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     const database = await createMinimalExcelDb(990005);
     const root = 'https://prod-clientpatch.bluearchiveyostar.com/r123';
     const requests: string[] = [];
+    let blocked = true;
+    const pinned = DEFAULT_BA_ENDPOINTS.jp.resourceBaseUrl!;
+    const snapshotDb = await createMinimalExcelDb(990006);
     vi.stubGlobal('window', {});
     vi.stubGlobal('fetch', async (input: string, options: RequestInit) => {
       const url = new URL(input, 'http://localhost');
@@ -336,8 +422,19 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
         return Response.json({ blueArchiveSync: true });
       expect(new Headers(options.headers).get('X-Onlystory-Sync')).toBe('1');
       const target = url.searchParams.get('url');
-      if (target?.includes('yostar-serverinfo'))
+      if (target?.includes('yostar-serverinfo')) {
+        if (url.searchParams.get('custom') === '1')
+          return Response.json({ error: 'HTTP 403' }, { status: 502 });
         return Response.json({ resourceBaseUrl: root, version: 'new-JP' });
+      }
+      if (target === root + '/TableBundles/TableCatalog.json' && blocked)
+        return Response.json({ error: 'HTTP 403' }, { status: 502 });
+      if (target === pinned + '/TableBundles/TableCatalog.json')
+        return Response.json({
+          Table: { 'ExcelDB.db': { Size: snapshotDb.length, Crc: 41 } },
+        });
+      if (target === pinned + '/TableBundles/ExcelDB.db')
+        return new Response(new Uint8Array(snapshotDb));
       if (target === root + '/TableBundles/TableCatalog.json')
         return Response.json({
           Table: { 'ExcelDB.db': { Size: database.length, Crc: 42 } },
@@ -358,8 +455,15 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       });
       expect(first.games.ba.status).toBe('skipped');
       expect(requests).toEqual([]);
+      const fallback = await runCatalogMetadataSync(options);
+      expect(fallback.games.ba.status).toBe('snapshot');
+      expect(getDynamicRecipe('ba-jp-990006')?.kind).toBe('ba-live');
+      blocked = false;
+      requests.length = 0;
       const manual = await runCatalogMetadataSync(options);
       expect(manual.games.ba.status).toBe('updated');
+      expect(manual.games.ba.version).toBe('new-JP');
+      expect(manual.games.ba.unavailableCatalog).toBeUndefined();
       expect(getDynamicRecipe('ba-jp-990005')?.kind).toBe('ba-live');
       expect(requests).toEqual([
         '/api/ba/capabilities.json',
@@ -377,6 +481,11 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
         '/api/ba/capabilities.json',
         '/api/ba/catalog',
       ]);
+      importCustomBaEndpoint({ ...DEFAULT_BA_ENDPOINTS.jp, label: 'Custom' });
+      expect((await runCatalogMetadataSync(options)).games.ba.status).toBe(
+        'error',
+      );
+      expect(getUserCatalogSnapshot().syncState.ba?.version).toBe('new-JP');
     } finally {
       resetCatalogSyncForTests();
     }

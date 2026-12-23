@@ -1,3 +1,4 @@
+import { getActiveBaEndpoint, type BaRegion } from './ba-config';
 import type { DesktopCatalogAssetSpec } from './providers';
 
 export async function hasBaLibraryServer(): Promise<boolean> {
@@ -41,11 +42,16 @@ async function request(
   return response;
 }
 
-export function baLibraryTransport(signal: AbortSignal) {
+export function baLibraryTransport(signal: AbortSignal, region: BaRegion) {
   return {
     fetchImpl: async (input: RequestInfo | URL) => {
       const url = input instanceof Request ? input.url : String(input);
-      return request('catalog', { url }, signal);
+      const custom = getActiveBaEndpoint(region).source === 'custom';
+      return request(
+        'catalog',
+        custom ? { url, custom: '1' } : { url },
+        signal,
+      );
     },
     readCatalogAsset: async (spec: DesktopCatalogAssetSpec) => {
       const response = await request(

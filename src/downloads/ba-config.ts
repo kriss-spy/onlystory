@@ -1,5 +1,6 @@
 import bundledJpSchema from '../../scripts/ba-jp-schema-1.73.json';
 import bundledGlSchema from '../../scripts/ba-gl-schema-1.93.json';
+import { jpInfo, jpSnapshot } from './ba/catalog-metadata.mjs';
 
 export type BaRegion = 'jp' | 'gl';
 
@@ -99,10 +100,8 @@ export const DEFAULT_BA_ENDPOINTS: Record<BaRegion, BaEndpointConfig> = {
     version: 1,
     region: 'jp',
     label: 'Blue Archive JP (Yostar Official)',
-    serverInfoUrl:
-      'https://yostar-serverinfo.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi.json',
-    resourceBaseUrl:
-      'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi',
+    serverInfoUrl: jpInfo,
+    resourceBaseUrl: jpSnapshot.resourceBaseUrl,
     tableCatalogPath: 'TableBundles/TableCatalog.json',
     mediaCatalogPath: 'MediaResources/Catalog/MediaCatalog.json',
     bundleCatalogPath: 'Android/bundleDownloadInfo.json',

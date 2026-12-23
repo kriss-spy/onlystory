@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { allEpisodes, episodeById, gameById } from '../content';
 import { catalogTitleLocales } from '../localized-titles';
-import type { Locale, Preferences } from '../model';
+import type { GameOverrides, Locale } from '../model';
 import { usePlaybackPreferences, useStore } from '../store';
 
 export const settingsSections = [
@@ -57,7 +57,7 @@ export function useSettingsOptions() {
     ];
   }, [currentStory, scope, episodes]);
 
-  const scoped = (patch: Partial<Preferences>) =>
+  const scoped = (patch: GameOverrides) =>
     scope === 'defaults'
       ? preferences(patch)
       : preferences({

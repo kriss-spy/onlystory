@@ -14,6 +14,8 @@ const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   'raw.githubusercontent.com',
   'prod-clientpatch.bluearchiveyostar.com',
   'yostar-serverinfo.bluearchiveyostar.com',
+  'prod-noticeindex.bluearchiveyostar.com',
+  'ba.pokeguy.dev',
   'ba.dn.nexoncdn.co.kr',
   'yuuka.cdn.diyigemt.com',
   'nxm-eu-bagl.nexon.com',
@@ -125,6 +127,16 @@ function validateAllowlistedUrl(urlString, allowedHosts = ALLOWED_HOST_SET) {
     if (segment === '.' || segment === '..')
       throw Error('Upstream URL path traversal is not allowed.');
   }
+  if (
+    (hostname === 'prod-noticeindex.bluearchiveyostar.com' &&
+      parsed.href !==
+        'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json') ||
+    (hostname === 'ba.pokeguy.dev' &&
+      !/^https:\/\/ba\.pokeguy\.dev\/com\.YostarJP\.BlueArchive\/(version\.txt|\d+\.\d+\.\d+\/GameMainConfig\.json)$/.test(
+        parsed.href,
+      ))
+  )
+    throw Error('Unsupported Blue Archive metadata URL.');
   if (hostname === 'raw.githubusercontent.com') {
     const allowedPrefix = GITHUB_RAW_ALLOWED_PREFIXES.some((prefix) =>
       decodedPath.startsWith(prefix),
@@ -175,8 +187,16 @@ async function fetchAllowlistedResponse(
       const location = response.headers.get('location');
       if (!location || hop === MAX_REDIRECTS)
         throw Error('Too many or invalid redirects from upstream host.');
-      const next = new URL(location, currentUrl).href;
-      currentUrl = validateAllowlistedUrl(next, allowedHosts).href;
+      const next = new URL(location, currentUrl);
+      // A client-config mirror may suggest an official server-info filename.
+      // It must never supply the response to an official catalog request.
+      const from = new URL(currentUrl);
+      if (
+        from.hostname !== next.hostname &&
+        [from.hostname, next.hostname].includes('ba.pokeguy.dev')
+      )
+        throw Error('Unexpected Blue Archive config redirect.');
+      currentUrl = validateAllowlistedUrl(next.href, allowedHosts).href;
       continue;
     }
     return response;

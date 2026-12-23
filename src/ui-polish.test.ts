@@ -123,16 +123,27 @@ it('inherits old defaults, isolates game preferences and validates backup values
   expect(invalid.preferences.gameThemes?.ba).toBeUndefined();
 });
 
-it('defaults BA dialogue to transparent and preserves explicit per-game opacity and appearance', () => {
+it('migrates an agreed legacy color mode and preserves per-game opacity', () => {
   const data = emptyData();
   data.preferences.gameThemes = { ba: 'ba' };
   expect(gamePreferences(data.preferences, 'ba').dialogueOpacity).toBe(0);
   expect(gamePreferences(data.preferences, 'gfl2').dialogueOpacity).toBe(1);
-  data.preferences.games = { ba: { dialogueOpacity: 0.6, theme: 'dark' } };
-  const restored = parseData(JSON.parse(JSON.stringify(data)));
+  const restored = parseData({
+    ...data,
+    preferences: {
+      ...data.preferences,
+      games: {
+        ba: { dialogueOpacity: 0.6, theme: 'dark' },
+        pjsk: { theme: 'dark' },
+        gfl1: { theme: 'invalid' },
+      },
+    },
+  });
+  expect(restored.preferences.games?.ba).toEqual({ dialogueOpacity: 0.6 });
+  expect(restored.preferences.games?.pjsk).not.toHaveProperty('theme');
   expect(gamePreferences(restored.preferences, 'ba').dialogueOpacity).toBe(0.6);
   expect(gamePreferences(restored.preferences, 'ba').theme).toBe('dark');
-  expect(gamePreferences(restored.preferences, 'gfl2').theme).toBe('system');
+  expect(gamePreferences(restored.preferences, 'gfl2').theme).toBe('dark');
   const invalid = parseData({
     version: 1,
     preferences: {
@@ -144,6 +155,24 @@ it('defaults BA dialogue to transparent and preserves explicit per-game opacity 
   });
   expect(gamePreferences(invalid.preferences, 'ba').dialogueOpacity).toBe(1);
   expect(gamePreferences(invalid.preferences, 'gfl2').dialogueOpacity).toBe(0);
+});
+
+it('keeps the global mode for conflicting legacy choices or a global light/dark selection', () => {
+  const preferences = (theme: string, pjsk: string) =>
+    parseData({
+      version: 1,
+      preferences: {
+        theme,
+        games: {
+          ba: { theme: 'light', playerName: 'Sensei' },
+          pjsk: { theme: pjsk },
+        },
+      },
+    }).preferences;
+  const conflicts = preferences('system', 'dark');
+  expect(conflicts.theme).toBe('system');
+  expect(conflicts.games?.ba).toEqual({ playerName: 'Sensei' });
+  expect(preferences('dark', 'light').theme).toBe('dark');
 });
 
 it('searches supplied localized aliases with Unicode and spacing normalization', () => {

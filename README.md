@@ -8,13 +8,13 @@ Read stories from **Blue Archive, Project SEKAI, and Girls' Frontline 1 & 2** in
 
 | Platform    | Download                                                                                                          | Open                                     |
 | ----------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Windows x64 | [Portable .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.0/Onlystory-0.4.0-portable-x64.exe) | Run it. No installation needed.          |
-| Windows x64 | [Installer .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.0/Onlystory-0.4.0-Setup-x64.exe)   | Install, then open Onlystory.            |
-| Linux x64   | [tar.gz](https://github.com/kriss-spy/onlystory/releases/download/v0.4.0/Onlystory-0.4.0-linux-x64.tar.gz)        | Extract, then run `./onlystory-desktop`. |
+| Windows x64 | [Portable .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-portable-x64.exe) | Run it. No installation needed.          |
+| Windows x64 | [Installer .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-Setup-x64.exe)   | Install, then open Onlystory.            |
+| Linux x64   | [tar.gz](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-linux-x64.tar.gz)        | Extract, then run `./onlystory-desktop`. |
 
 Windows apps are unsigned. Linux needs a graphical desktop and Electron's system libraries. See the release notes for verification details and checksums.
 
-To check for desktop updates, open **Settings → Library → App installation**. Choose **Stable** (default) or **Stable + prereleases**, then **Check for updates**. If your version has no **Download update** button, install 0.4.0 manually using the links above.
+To check for desktop updates, open **Settings → Library → App installation**. Choose **Stable** (default) or **Stable + prereleases**, then **Check for updates**. If your version has no **Download update** button, install 0.4.1 manually using the links above.
 
 ## Get started
 

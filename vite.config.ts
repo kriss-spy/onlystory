@@ -13,7 +13,7 @@ const allowedHosts = ['wtb.tailf4ab12.ts.net'];
 
 export default defineConfig({
   // Keep native color-scheme switching. Lowering light-dark() to a system-media
-  // query would ignore the user's explicit per-game appearance preference.
+  // query would ignore the user's explicit appearance preference.
   css: { lightningcss: { exclude: Features.LightDark } },
   server: {
     host: '127.0.0.1',

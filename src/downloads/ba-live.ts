@@ -9,6 +9,8 @@ import { builtInEpisodeIds } from '../content';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
 import { decodeRow, decryptDatabase, loadSqlJs } from './ba/database.mjs';
 import {
+  isMissingBaMetadata,
+  jpSnapshot,
   pinnedDatabaseSha256,
   readBaMetadata,
 } from './ba/catalog-metadata.mjs';
@@ -16,6 +18,7 @@ import { getBaWorkerPool } from './ba/worker-pool';
 import { convertBaMedia, type MediaConversion } from './ba/convert';
 import { withMediaLock } from '../media-lock';
 import {
+  DEFAULT_BA_ENDPOINTS,
   getActiveBaEndpoint,
   getActiveBaSchema,
   isAllowlistedBaUrl,
@@ -159,7 +162,9 @@ export function extractBaServerInfo(
       version = candidate.trim();
     }
   }
-  resourceBaseUrl ||= endpoint.resourceBaseUrl ?? '';
+  // The bundled resource root is a snapshot, never an implicit live response.
+  if (endpoint !== DEFAULT_BA_ENDPOINTS.jp)
+    resourceBaseUrl ||= endpoint.resourceBaseUrl ?? '';
   if (!resourceBaseUrl) {
     throw new Error(
       'Could not resolve Blue Archive resource base URL from server info.',
@@ -252,10 +257,17 @@ export async function checkBaCatalogVersion(
     options.signal,
     region,
   );
-  const { resourceBaseUrl, version: latestVersion } = extractBaServerInfo(
-    serverInfo,
-    endpoint,
-  );
+  return catalogVersion(endpoint, extractBaServerInfo(serverInfo, endpoint));
+}
+
+function catalogVersion(
+  endpoint: BaEndpointConfig,
+  {
+    resourceBaseUrl,
+    version: latestVersion,
+  }: { resourceBaseUrl: string; version: string },
+): BaCatalogVersionCheck {
+  const { region } = endpoint;
   const previous = getUserCatalogSnapshot().syncState.ba;
   const currentVersion = previous?.version ?? null;
   return {
@@ -949,18 +961,36 @@ export async function syncBaLiveCatalog(
       discoveredEpisodes: 0,
       discoveredEvents: 0,
       totalUserEpisodes: currentBaCount,
-      syncedAt,
+      syncedAt: getUserCatalogSnapshot().syncState.ba?.lastSyncedAt ?? syncedAt,
     };
   }
 
   options.onProgress?.('Fetching Blue Archive TableCatalog…');
-  const tableCatalogJson = await fetchAllowlistedJson(
-    check.tableCatalogUrl,
-    options.fetchImpl,
-    options.desktopFetch,
-    options.signal,
-    region,
-  );
+  let tableCatalogJson;
+  try {
+    tableCatalogJson = await fetchAllowlistedJson(
+      check.tableCatalogUrl,
+      options.fetchImpl,
+      options.desktopFetch,
+      options.signal,
+      region,
+    );
+  } catch (error) {
+    // A published version may precede access to its patch CDN. Never
+    // substitute a snapshot after a verification, database or import error.
+    const endpoint = getActiveBaEndpoint(region);
+    if (
+      region !== 'jp' ||
+      endpoint.source !== 'bundled' ||
+      check.resourceBaseUrl === jpSnapshot.resourceBaseUrl ||
+      !isMissingBaMetadata(error)
+    )
+      throw error;
+    return syncBaLiveCatalog({
+      ...options,
+      versionCheck: catalogVersion(endpoint.config, jpSnapshot),
+    });
+  }
   const tableEntries = parseBaTableCatalog(
     tableCatalogJson,
     check.resourceBaseUrl,

@@ -7,8 +7,68 @@ const glRoot =
   'https://ba.dn.nexoncdn.co.kr/com.nexon.bluearchive/14458de2094747e5/Preload';
 const jpRoot =
   'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi';
-const jpInfo =
-  'https://yostar-serverinfo.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi.json';
+// The client supplies a separate server-info filename. Patch directory
+// names are not server-info IDs, and older client URLs can still return 200.
+export const jpInfo =
+  'https://yostar-serverinfo.bluearchiveyostar.com/r98_75_7ycm0m7d7q3jb3tvqk3b.json';
+export const jpSnapshot = {
+  resourceBaseUrl: jpRoot,
+  version: `JP snapshot ${jp.gameVersion}`,
+};
+const noticeIndex =
+  'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json';
+
+async function currentJpInfo(metadata, readBytes) {
+  const notice = await metadata(noticeIndex);
+  const client =
+    notice?.LatestAndroidClientVersion ?? notice?.LatestClientVersion;
+  if (typeof client !== 'string') return jpSnapshot;
+  const release = /^(\d+\.\d+)\.\d+$/.exec(client)?.[1];
+  if (!release) return jpSnapshot;
+
+  let url = jpInfo;
+  if (release !== '1.75') {
+    // On client rotation, use the public Android config only as a pointer.
+    // The store build may differ from Yostar's minimum client build.
+    const base = 'https://ba.pokeguy.dev/com.YostarJP.BlueArchive/';
+    const build = new TextDecoder()
+      .decode(await readBytes(base + 'version.txt'))
+      .trim();
+    if (!/^\d+\.\d+\.\d+$/.test(build) || !build.startsWith(release + '.'))
+      return jpSnapshot;
+    const config = await metadata(base + build + '/GameMainConfig.json');
+    url = config?.ServerInfoDataUrl;
+    if (
+      typeof url !== 'string' ||
+      !/^https:\/\/yostar-serverinfo\.bluearchiveyostar\.com\/[\w-]+\.json$/.test(
+        url,
+      )
+    )
+      return jpSnapshot;
+  }
+
+  const info = await metadata(url);
+  if (!Array.isArray(info?.ConnectionGroups)) return jpSnapshot;
+  const group = info.ConnectionGroups.find((g) => g?.Name === 'Prod-Audit');
+  if (
+    group?.IsLivePublished !== true ||
+    !Array.isArray(group.OverrideConnectionGroups)
+  )
+    return jpSnapshot;
+  const root = group.OverrideConnectionGroups.findLast(
+    (g) => g?.Name === release,
+  )?.AddressablesCatalogUrlRoot;
+  if (
+    typeof root !== 'string' ||
+    root.replace(/\/$/, '') === jpRoot ||
+    !/^https:\/\/prod-clientpatch\.bluearchiveyostar\.com\/[\w-]+\/?$/.test(
+      root,
+    )
+  )
+    return jpSnapshot;
+  return { resourceBaseUrl: root, version: 'JP ' + release };
+}
+
 // Yostar's binary table index begins with a dictionary of individual files.
 // Read only the ExcelDB entry, ignoring the patch packs that follow it.
 export function excelFromTableBytes(data) {
@@ -56,6 +116,12 @@ export function pinnedDatabaseSha256(url) {
   if (url === glRoot + '/TableBundles/ExcelDB.db') return gl.databaseSha256;
 }
 
+export function isMissingBaMetadata(error) {
+  return (
+    error?.name !== 'AbortError' && /HTTP (403|404)\b/.test(error?.message)
+  );
+}
+
 // Both transports enforce their own URL policies and response size limits.
 // Match only the bundled server-info addresses, never a custom endpoint.
 export async function readBaMetadata(url, readBytes, allowSnapshot = true) {
@@ -67,6 +133,8 @@ export async function readBaMetadata(url, readBytes, allowSnapshot = true) {
   }
   if (!url.includes('/TableBundles/')) {
     try {
+      if (allowSnapshot && url === jpInfo)
+        return await currentJpInfo(metadata, readBytes);
       return await metadata(url);
     } catch (error) {
       // Server-info links can expire before the matching CDN data. Never
@@ -77,11 +145,8 @@ export async function readBaMetadata(url, readBytes, allowSnapshot = true) {
           resourceBaseUrl: glRoot,
           version: `Global snapshot ${gl.gameVersion}`,
         };
-      if (url !== jpInfo || !/HTTP (403|404)/.test(error.message)) throw error;
-      return {
-        resourceBaseUrl: jpRoot,
-        version: `JP snapshot ${jp.gameVersion}`,
-      };
+      if (url !== jpInfo || !isMissingBaMetadata(error)) throw error;
+      return jpSnapshot;
     }
   }
   let table;
@@ -97,13 +162,27 @@ export async function readBaMetadata(url, readBytes, allowSnapshot = true) {
       },
     };
   } else if (url === jpRoot + '/TableBundles/TableCatalog.json') {
-    table = await metadata(jpRoot + '/TableBundles/TableCatalog.bytes');
+    try {
+      table = await metadata(jpRoot + '/TableBundles/TableCatalog.bytes');
+    } catch (error) {
+      if (!allowSnapshot || !isMissingBaMetadata(error)) throw error;
+      // Maintenance can also block the pinned index. Its verified database
+      // may already be in the local cache. The SHA-256 pin still applies.
+      table = {
+        Table: {
+          'ExcelDB.db': {
+            Name: 'ExcelDB.db',
+            Size: 219500544,
+            Crc: 1754775223,
+          },
+        },
+      };
+    }
   } else {
     try {
       table = await metadata(url);
     } catch (error) {
-      if (!url.endsWith('.json') || !/HTTP (403|404)/.test(error.message))
-        throw error;
+      if (!url.endsWith('.json') || !isMissingBaMetadata(error)) throw error;
       table = await metadata(url.replace(/\.json$/, '.bytes'));
     }
   }

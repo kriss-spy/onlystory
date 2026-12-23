@@ -51,7 +51,6 @@ import {
 } from './DownloadSelection';
 import { activeGame, rememberGame } from '../active-game';
 import { games, gameById } from '../content';
-import { gamePreferences } from '../model';
 import { useI18n } from '../i18n';
 
 const switchOrder = { ba: 0, pjsk: 1, gfl1: 2, gfl2: 3 };
@@ -74,8 +73,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const selection = useDownloadSelection();
   const location = useLocation();
   const navigate = useNavigate();
-  const { notice, dismiss, data, catalogSync, checkForCatalogUpdates } =
-    useStore();
+  const { data, catalogSync, checkForCatalogUpdates } = useStore();
   const [panel, setPanel] = useState<GlobalPanel | null>(null);
   const [section, setSection] = useState<SettingsSection>('Reading');
   const focus = useRef<HTMLElement | null>(null);
@@ -85,9 +83,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   )?.id;
   const game = routeGame ?? activeGame();
   const palette = data.preferences.gameThemes?.[game] ?? game;
-  const theme = routeGame
-    ? gamePreferences(data.preferences, game).theme
-    : data.preferences.theme;
+  const theme = data.preferences.theme;
   useLayoutEffect(() => {
     // A previous route can finish rendering after a quick game switch.
     if (routeGame && location.pathname === window.location.pathname)
@@ -362,28 +358,7 @@ function ShellContent({ children }: { children: ReactNode }) {
           </header>
         ) : null}
         {children}
-        {notice ? (
-          <div className="toast" role="status">
-            <span>
-              {typeof notice.message === 'string'
-                ? t(notice.message, notice.params)
-                : catalogSyncSummary(notice.message, t)}
-            </span>
-            {notice.action ? (
-              <button
-                onClick={() => {
-                  notice.action?.run();
-                  dismiss();
-                }}
-              >
-                {t(notice.action.label)}
-              </button>
-            ) : null}
-            <IconButton label={t('Dismiss notification')} onClick={dismiss}>
-              <X size={15} />
-            </IconButton>
-          </div>
-        ) : null}
+        {panel !== 'settings' && <Notification />}
         <Panel
           open={panel === 'settings'}
           onClose={close}
@@ -396,6 +371,8 @@ function ShellContent({ children }: { children: ReactNode }) {
             initialSection={section}
             onNavigate={close}
           />
+          {/* Radix blocks interaction and focus outside the modal. */}
+          <Notification />
         </Panel>
         <Panel
           open={panel === 'commands'}
@@ -415,6 +392,34 @@ function ShellContent({ children }: { children: ReactNode }) {
         </Panel>
       </div>
     </UiContext.Provider>
+  );
+}
+
+function Notification() {
+  const { t } = useI18n();
+  const { notice, dismiss } = useStore();
+  if (!notice) return null;
+  return (
+    <div className="toast" role="status">
+      <span>
+        {typeof notice.message === 'string'
+          ? t(notice.message, notice.params)
+          : catalogSyncSummary(notice.message, t)}
+      </span>
+      {notice.action ? (
+        <button
+          onClick={() => {
+            notice.action?.run();
+            dismiss();
+          }}
+        >
+          {t(notice.action.label)}
+        </button>
+      ) : null}
+      <IconButton label={t('Dismiss notification')} onClick={dismiss}>
+        <X size={15} />
+      </IconButton>
+    </div>
   );
 }
 

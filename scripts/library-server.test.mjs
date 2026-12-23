@@ -213,3 +213,84 @@ test('JP binary table metadata identifies ExcelDB and rejects incomplete entries
   });
   assert.throws(() => excelFromTableBytes(data.subarray(0, -1)));
 });
+
+test('JP discovery follows client rotation and accepts only matching published Yostar catalogs', async (t) => {
+  const { jpInfo, jpSnapshot } =
+    await import('../src/downloads/ba/catalog-metadata.mjs');
+  const { validateAllowlistedUrl } =
+    await import('../desktop/source-downloader.cjs');
+  const notice =
+    'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json';
+  const mirror = 'https://ba.pokeguy.dev/com.YostarJP.BlueArchive/';
+  const rotated =
+    'https://yostar-serverinfo.bluearchiveyostar.com/r99_76_example.json';
+  const root = 'https://prod-clientpatch.bluearchiveyostar.com/r99_patch';
+  const live = { Name: '1.76', AddressablesCatalogUrlRoot: root };
+  const group = {
+    Name: 'Prod-Audit',
+    IsLivePublished: true,
+    OverrideConnectionGroups: [live],
+  };
+  const responses = new Map([
+    [notice, { LatestClientVersion: '1.76.123456' }],
+    [mirror + 'version.txt', '1.76.123457\n'],
+    [
+      mirror + '1.76.123457/GameMainConfig.json',
+      { ServerInfoDataUrl: rotated },
+    ],
+    [rotated, { ConnectionGroups: [group] }],
+  ]);
+  const requests = [];
+  const baDownloader = {
+    async fetchAllowlisted(url) {
+      validateAllowlistedUrl(url);
+      requests.push(url);
+      if (!responses.has(url)) throw Error('HTTP 403');
+      const value = responses.get(url);
+      return {
+        bytes: Buffer.from(
+          typeof value === 'string' ? value : JSON.stringify(value),
+        ),
+      };
+    },
+  };
+  const server = createServer(
+    libraryMiddleware('.', '.', [], { baDownloader }),
+  );
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const get = (url = jpInfo, suffix = '') =>
+    fetch(
+      `http://127.0.0.1:${server.address().port}/api/ba/catalog?url=${encodeURIComponent(url)}${suffix}`,
+      { headers: { 'X-Onlystory-Sync': '1' } },
+    );
+  const check = async () => (await get()).json();
+  assert.equal((await get(jpInfo, '&custom=1')).status, 502);
+  assert.deepEqual(requests, [jpInfo]);
+  assert.equal((await get(mirror + 'version.txt')).status, 400);
+  assert.throws(() =>
+    validateAllowlistedUrl(mirror + '1.76.123457/output.xapk'),
+  );
+  assert.throws(() => validateAllowlistedUrl(notice + '?extra=1'));
+  const accepted = { resourceBaseUrl: root, version: 'JP 1.76' };
+  assert.deepEqual(await check(), accepted);
+  live.Name = '1.75';
+  assert.deepEqual(await check(), jpSnapshot);
+  live.Name = '1.76';
+  group.IsLivePublished = false;
+  assert.deepEqual(await check(), jpSnapshot);
+  group.IsLivePublished = true;
+  live.AddressablesCatalogUrlRoot = 'https://attacker.example/r99_patch';
+  assert.deepEqual(await check(), jpSnapshot);
+  live.AddressablesCatalogUrlRoot = root;
+  const config = responses.get(mirror + '1.76.123457/GameMainConfig.json');
+  config.ServerInfoDataUrl =
+    'https://yostar-serverinfo.bluearchiveyostar.com.attacker.example/r99.json';
+  assert.deepEqual(await check(), jpSnapshot);
+  assert.equal(requests.includes(config.ServerInfoDataUrl), false);
+  config.ServerInfoDataUrl = rotated;
+  responses.set(mirror + 'version.txt', '1.75.123457');
+  assert.deepEqual(await check(), jpSnapshot);
+  responses.set(mirror + 'version.txt', '1.76.123457');
+  assert.deepEqual(await check(), accepted);
+});

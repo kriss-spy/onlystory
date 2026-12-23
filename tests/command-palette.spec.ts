@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
   data.preferences.theme = 'dark';
   data.preferences.games = {
     ba: { playerName: 'Sensei' },
-    pjsk: { theme: 'system' },
+    pjsk: { textLocale: 'ja' },
   };
   await page.addInitScript((data) => {
     if (!localStorage.getItem('onlystory.v1'))
@@ -71,7 +71,7 @@ test('closing Settings cannot steal focus from a newly opened palette', async ({
   await expect(input).toBeFocused();
 });
 
-test('appearance and light work in the reader without changing passage or other game preferences', async ({
+test('setting Light in the reader applies across games and preserves the current passage', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 640 });
@@ -106,12 +106,18 @@ test('appearance and light work in the reader without changing passage or other 
   const preferences = await page.evaluate(
     () => JSON.parse(localStorage.getItem('onlystory.v1')!).preferences,
   );
-  expect(preferences.theme).toBe('dark');
-  expect(preferences.games.ba).toMatchObject({
-    theme: 'light',
-    playerName: 'Sensei',
-  });
-  expect(preferences.games.pjsk.theme).toBe('system');
+  expect(preferences.theme).toBe('light');
+  expect(preferences.games.ba).toEqual({ playerName: 'Sensei' });
+  expect(preferences.games.pjsk).toEqual({ textLocale: 'ja' });
+  await page.goto('/games/pjsk');
+  await expect(page.getByLabel('Switch game')).toHaveValue('pjsk');
+  await search(page, 'color mode');
+  await expect(
+    page.getByRole('button', {
+      name: 'Set appearance to Light',
+      pressed: true,
+    }),
+  ).toBeVisible();
 });
 
 test('global theme commands and localized settings searches respect app language', async ({

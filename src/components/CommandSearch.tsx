@@ -114,7 +114,7 @@ export function CommandSearch({
       ],
       icon: Palette,
       selected: value === p.theme,
-      run: () => scoped({ theme: value }),
+      run: () => preferences({ theme: value }),
     })),
     ...language('App language', locales, locale, (uiLocale) =>
       preferences({ uiLocale }),

@@ -280,12 +280,12 @@ test('legacy launch, command palette and pinned startup preserve direct catalog 
   await expect(page).toHaveURL(/\/games\/pjsk$/);
 });
 
-test('a narrow catalog resumes the current game and follows its theme', async ({
+test('a narrow catalog resumes the current game and ignores stale color modes', async ({
   page,
 }) => {
   const data = emptyData();
   data.preferences.autoSyncOnStartup = false;
-  data.preferences.games = { pjsk: { theme: 'dark' }, ba: { theme: 'light' } };
+  data.preferences.theme = 'dark';
   data.saves['pjsk-cn-unit-30001'] = {
     episodeId: 'pjsk-cn-unit-30001',
     frames: [{ node: '30001:3', answers: {} }],
@@ -296,7 +296,13 @@ test('a narrow catalog resumes the current game and follows its theme', async ({
   };
   await page.addInitScript(
     (data) => localStorage.setItem('onlystory.v1', JSON.stringify(data)),
-    data,
+    {
+      ...data,
+      preferences: {
+        ...data.preferences,
+        games: { pjsk: { theme: 'system' }, ba: { theme: 'light' } },
+      },
+    },
   );
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto('/games/pjsk');
@@ -313,6 +319,7 @@ test('a narrow catalog resumes the current game and follows its theme', async ({
       .evaluate((node) => node.scrollWidth <= node.clientWidth),
   ).toBe(true);
   await page.getByLabel('Switch game').selectOption('ba');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('html')).toHaveAttribute('data-palette', 'ba');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(resume).toHaveCount(0);
 });

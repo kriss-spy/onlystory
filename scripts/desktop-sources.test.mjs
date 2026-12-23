@@ -359,6 +359,10 @@ test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CR
     let fetches = 0;
     globalThis.fetch = async (url) => {
       fetches++;
+      if (url.includes('redirect-config'))
+        return Response.redirect(
+          'https://ba.pokeguy.dev/com.YostarJP.BlueArchive/version.txt',
+        );
       if (url.includes('redirect-evil')) {
         return new Response(null, {
           status: 302,
@@ -384,6 +388,13 @@ test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CR
     await assert.rejects(
       downloader.fetchAllowlisted('https://storage.sekai.best/redirect-evil'),
       /not allowlisted/,
+    );
+
+    await assert.rejects(
+      downloader.fetchAllowlisted(
+        'https://yostar-serverinfo.bluearchiveyostar.com/redirect-config.json',
+      ),
+      /config redirect/,
     );
 
     // Reject oversized response

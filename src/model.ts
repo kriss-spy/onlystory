@@ -183,30 +183,26 @@ export interface Bookmark {
   snapshot: ReadingSave;
   createdAt: string;
 }
+const gameOverrideKeys = [
+  'textLocale',
+  'catalogLocale',
+  'voice',
+  'playerName',
+  'textVariant',
+  'waitVoice',
+  'voiceVolume',
+  'dialogueOpacity',
+] as const;
+export type GameOverrides = Partial<
+  Pick<Preferences, (typeof gameOverrideKeys)[number]>
+>;
+
 export interface Preferences {
   uiLocale?: Locale;
   catalogLocale?: 'original' | Locale;
   catalogLayout?: 'list' | 'table' | 'grid';
   gameThemes?: Partial<Record<GameId, 'default' | GameId>>;
-  games?: Partial<
-    Record<
-      GameId,
-      Partial<
-        Pick<
-          Preferences,
-          | 'textLocale'
-          | 'catalogLocale'
-          | 'voice'
-          | 'playerName'
-          | 'textVariant'
-          | 'waitVoice'
-          | 'voiceVolume'
-          | 'theme'
-          | 'dialogueOpacity'
-        >
-      >
-    >
-  >;
+  games?: Partial<Record<GameId, GameOverrides>>;
   theme: 'system' | 'light' | 'dark';
   dialogueOpacity?: number;
   layout: 'scene' | 'desk' | 'text';
@@ -877,43 +873,29 @@ export function parseData(input: unknown): AppData {
       data.preferences.playerName = p.playerName.slice(0, 40);
     if (record(p.games)) {
       data.preferences.games = {};
+      const legacyThemes = new Set<Preferences['theme']>();
       for (const game of ['gfl2', 'pjsk', 'ba', 'gfl1'] as const) {
         const raw = p.games[game];
         if (!record(raw)) continue;
+        if (
+          raw.theme === 'light' ||
+          raw.theme === 'dark' ||
+          raw.theme === 'system'
+        )
+          legacyThemes.add(raw.theme);
+        const keys = gameOverrideKeys.filter((key) => Object.hasOwn(raw, key));
         const parsed = parseData({
           version: 1,
-          preferences: Object.fromEntries(
-            Object.entries(raw).filter(([key]) =>
-              [
-                'textLocale',
-                'catalogLocale',
-                'voice',
-                'playerName',
-                'textVariant',
-                'waitVoice',
-                'voiceVolume',
-                'theme',
-                'dialogueOpacity',
-              ].includes(key),
-            ),
-          ),
+          preferences: Object.fromEntries(keys.map((key) => [key, raw[key]])),
         }).preferences;
-        const scoped: NonNullable<Preferences['games']>[GameId] = {};
-        for (const key of [
-          'textLocale',
-          'catalogLocale',
-          'voice',
-          'playerName',
-          'textVariant',
-          'waitVoice',
-          'voiceVolume',
-          'theme',
-          'dialogueOpacity',
-        ] as const)
-          if (Object.hasOwn(raw, key))
-            Object.assign(scoped, { [key]: parsed[key] });
-        data.preferences.games[game] = scoped;
+        data.preferences.games[game] = Object.fromEntries(
+          keys.map((key) => [key, parsed[key]]),
+        );
       }
+      // Older profiles saved appearance per game. Carry an unambiguous choice
+      // forward when the app-wide setting was still at its default.
+      if (data.preferences.theme === 'system' && legacyThemes.size === 1)
+        data.preferences.theme = [...legacyThemes][0];
     }
     if (record(p.gameThemes)) {
       data.preferences.gameThemes = {};

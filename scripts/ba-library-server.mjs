@@ -38,13 +38,17 @@ export function baLibraryServer(
   // Only files named by a catalog read by this server can enter the disk cache.
   // Never trust a browser-supplied checksum, file name, or download URL.
   const databases = new Map();
-  async function catalog(url) {
-    const table = await readBaMetadata(url, async (target) => {
-      const { bytes } = await downloader.fetchAllowlisted(target, {
-        maxBytes: 32 * 1024 * 1024,
-      });
-      return bytes;
-    });
+  async function catalog(url, allowSnapshot) {
+    const table = await readBaMetadata(
+      url,
+      async (target) => {
+        const { bytes } = await downloader.fetchAllowlisted(target, {
+          maxBytes: 32 * 1024 * 1024,
+        });
+        return bytes;
+      },
+      allowSnapshot,
+    );
     if (!url.includes('/TableBundles/')) return table;
     const entry = table?.Table?.['ExcelDB.db'];
     if (!entry || (entry.Name && entry.Name !== 'ExcelDB.db'))
@@ -95,7 +99,10 @@ export function baLibraryServer(
         } catch {}
         if (!target)
           return json(400, { error: 'Unsupported Blue Archive catalog URL.' });
-        return json(200, await catalog(target.href));
+        return json(
+          200,
+          await catalog(target.href, searchParams.get('custom') !== '1'),
+        );
       }
       if (pathname !== '/api/ba/database')
         return json(404, { error: 'Unknown sync request.' });

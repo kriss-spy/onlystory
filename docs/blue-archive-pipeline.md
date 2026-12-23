@@ -155,17 +155,32 @@ records the focused browser run and its retained screenshot.
 
 ## Catalog snapshots
 
-Desktop and the library server share the catalog reader in
-`src/downloads/ba/catalog-metadata.mjs`. When the bundled JP server-info
-URL returns HTTP 403 or 404, the app uses the pinned JP resource root and
-reads `TableCatalog.bytes`. If the bundled Global version check fails, the
-app can use the pinned Global database metadata. Both snapshots use the
-schema's SHA-256 in addition to the file size and CRC. The desktop app
-propagates failures from custom server-info configurations.
+Desktop and the library server share `src/downloads/ba/catalog-metadata.mjs`.
+Yostar uses different identifiers for server-info files and patch directories.
+Older server-info files can still return HTTP 200. Each bundled JP check reads
+[Yostar's notice index](https://prod-noticeindex.bluearchiveyostar.com/prod/index.json)
+and selects the published `Prod-Audit` override matching the Android major and
+minor version. Only an official `prod-clientpatch.bluearchiveyostar.com` root
+is accepted. A new root triggers a sync even within the same client version.
 
-A snapshot is labeled in **Downloads → Storage** because newer releases
-may be missing. Each sync retries the live version check. An unchanged
-version and resource root skip the database transfer and import.
+For 1.75 the app bundles the [official server-info URL](https://yostar-serverinfo.bluearchiveyostar.com/r98_75_7ycm0m7d7q3jb3tvqk3b.json).
+On a different release it checks the [public Android config mirror](https://ba.pokeguy.dev/com.YostarJP.BlueArchive/version.txt)
+for the matching build and reads only its `GameMainConfig.json` server-info
+pointer. The build number can differ from the minimum in Yostar's index.
+A stale mirror or unpublished release leaves the snapshot labeled. All JP
+catalogs, checksums and downloads still come from Yostar or pinned originals.
+
+HTTP 403 or 404 from JP discovery or the live table index can trigger the
+pinned JP snapshot. If the pinned binary index is also unavailable, its saved
+size and CRC allow a cached database to be reverified. Global can use its
+pinned database metadata when the bundled version check fails. Both snapshots
+also require the schema's SHA-256. Custom endpoints bypass bundled discovery
+and snapshot substitution on both platforms.
+
+**Downloads → Storage** distinguishes an unavailable version from a known
+version with an inaccessible catalog. Each sync retries live discovery.
+Unchanged versions and roots skip the database transfer. A failed integrity
+check or import leaves the saved version and stories intact.
 
 ## Live chapter identity
 

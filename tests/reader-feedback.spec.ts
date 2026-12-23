@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { emptyData } from '../src/model';
 const boundaries = JSON.parse(
   readFileSync('src/battle-boundaries.json', 'utf8'),
 ) as { before: string; after: string }[];
@@ -144,4 +145,50 @@ test('direct entry after a source battle boundary displays a notice', async ({
   await expect(page.locator('.battle-notice')).toContainText(
     'The next story continues after the battle.',
   );
+});
+
+test('notifications can be dismissed with Settings open by pointer or keyboard', async ({
+  page,
+}) => {
+  // A completed startup sync would replace the notification under test.
+  const data = emptyData();
+  data.preferences.autoSyncOnStartup = false;
+  await page.addInitScript(
+    (data) => localStorage.setItem('onlystory.v1', JSON.stringify(data)),
+    data,
+  );
+  await page.goto('/read/ba/ba-1?line=arrival');
+  const trigger = page.getByRole('button', { name: 'Reader settings' });
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  const dismiss = page.getByRole('button', {
+    name: 'Dismiss notification',
+  });
+  await trigger.waitFor();
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('.toast')).toContainText('Checkpoint saved.');
+  await trigger.click();
+  await dismiss.click();
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await expect(settings).toBeVisible();
+
+  await settings.getByRole('tab', { name: 'Library' }).click();
+  await settings.locator('input[type=file]').setInputFiles({
+    name: 'bad.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{"version":999}'),
+  });
+  await expect(dismiss).toBeVisible();
+  const close = settings.getByRole('button', { name: 'Close', exact: true });
+  await close.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await expect(
+    settings.getByRole('tab', { name: 'Library', selected: true }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
 });

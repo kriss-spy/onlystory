@@ -105,7 +105,7 @@ test('catalog layouts persist, fit narrow windows, and virtualize card rows', as
   await page.screenshot({ path: info.outputPath('catalog-mobile.png') });
 });
 
-test('settings tabs follow the current game and persist appearance independently', async ({
+test('Settings shares appearance across games and keeps player names separate', async ({
   page,
 }, info) => {
   await page.goto('/games/ba');
@@ -143,10 +143,17 @@ test('settings tabs follow the current game and persist appearance independently
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'ba');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.goto('/games/gfl2');
+  await page.getByLabel('Switch game').selectOption('gfl2');
   await expect(page.locator('html')).toHaveAttribute('data-palette', 'gfl2');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'system');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
+  const appearance = page.getByRole('combobox', {
+    name: 'Appearance',
+    exact: true,
+  });
+  await expect(appearance).toHaveValue('dark');
+  await appearance.selectOption('system');
   await page.getByRole('tab', { name: 'Language', exact: true }).click();
   await expect(page.getByLabel('Player name', { exact: true })).not.toHaveValue(
     'Sensei',
@@ -154,6 +161,7 @@ test('settings tabs follow the current game and persist appearance independently
   await page.getByLabel('Player name', { exact: true }).fill('Commander');
   await page.keyboard.press('Escape');
   await page.goto('/games/ba');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'system');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Language', exact: true }).click();
   await expect(page.getByLabel('Player name', { exact: true })).toHaveValue(

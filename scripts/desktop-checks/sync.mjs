@@ -93,9 +93,8 @@ export async function checkSync(page) {
     const catalog = await catalogEvidence(page);
     const version = catalog.syncState.ba.version;
     if (version.startsWith('JP snapshot ')) {
-      expect(message).toContain(
-        `Blue Archive ${version} (live version unavailable)`,
-      );
+      expect(message).toContain(`Blue Archive ${version} (`);
+      expect(message).toMatch(/(live version|JP [\d.]+ catalog) unavailable\)/);
       await expect(page.locator('.sync-status-button')).toHaveAttribute(
         'data-sync-status',
         'snapshot',

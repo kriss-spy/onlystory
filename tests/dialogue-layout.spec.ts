@@ -99,3 +99,55 @@ test('long dialogue scrolls inside the stable box and the next passage starts at
   await expect.poll(() => box.evaluate((element) => element.scrollTop)).toBe(0);
   expect((await box.boundingBox())!.height).toBe(before!.height);
 });
+
+for (const width of [1365, 320]) {
+  test(`Reading desk keeps the scene steady through choices at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
+    const data = emptyData();
+    Object.assign(data.preferences, {
+      layout: 'desk',
+      theme: 'light',
+      chaptersOpen: true,
+      dialogueOpacity: 0,
+      textSpeed: 0,
+      autoSyncOnStartup: false,
+    });
+    await page.addInitScript(
+      (data) => localStorage.setItem('onlystory.v1', JSON.stringify(data)),
+      data,
+    );
+    await page.goto('/read/ba/ba-1?line=signal');
+    const stage = page.getByTestId('scene-stage');
+    const dialogue = page.locator('.dialogue-window');
+    await expect(dialogue).toBeVisible();
+    const initial = (await stage.boundingBox())!;
+    const panel = await dialogue.boundingBox();
+    await page
+      .getByRole('button', { name: 'Next passage', exact: true })
+      .click();
+    const answer = page.getByRole('button', {
+      name: 'Stay and listen',
+      exact: true,
+    });
+    await expect(answer).toBeVisible();
+    await expect(dialogue).toBeHidden();
+    expect(await stage.boundingBox()).toEqual(initial);
+    expect(await page.locator('.story-choices').boundingBox()).toEqual(panel);
+    await answer.click();
+    await expect(page).toHaveURL(/line=listen/);
+    await expect(dialogue).toBeVisible();
+    expect(await stage.boundingBox()).toEqual(initial);
+
+    // Movies still use the full workspace, with room for their own controls.
+    const next = page.getByRole('button', {
+      name: 'Next passage',
+      exact: true,
+    });
+    await next.click();
+    await next.click();
+    await expect(page.locator('.movie-container')).toBeVisible();
+    expect((await stage.boundingBox())!.height).toBeGreaterThan(initial.height);
+  });
+}

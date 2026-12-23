@@ -365,7 +365,7 @@ export function DynamicLibrarySettings() {
         {isBaSnapshot(baVersion) && (
           <p className="field-note">
             {t(
-              'The live version check was unavailable. This Blue Archive snapshot may omit recent releases.',
+              'This Blue Archive snapshot may omit recent releases. Sync again to check for updates.',
             )}
           </p>
         )}
