@@ -1,67 +1,65 @@
 # Onlystory
 
-Read stories from **Blue Archive, Project SEKAI, and Girls' Frontline 1 & 2** in one app, with original visuals, audio, choices, bookmarks, and offline reading.
+Read stories from **Blue Archive**, **Project SEKAI** and **Girls' Frontline 1 & 2** offline. Follow the original scenes, music and choices, then pick up where you left off.
+
+[**Download Onlystory**](#download) · [Blue Archive quick start](docs/blue-archive-get-started.md) · [Watch the demo](https://youtu.be/5lmKZqsqZWI) · [Release notes](https://github.com/kriss-spy/onlystory/releases/latest)
+
+![Blue Archive prologue with Japanese dialogue, the chapter list and a link to the track Connected Sky](docs/screenshots/blue-archive-reader.png)
 
 ## Download
 
-[**Get the latest release**](https://github.com/kriss-spy/onlystory/releases/latest)
+| Platform    | Download                                                                                                          | How to start                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Windows x64 | [Portable .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-portable-x64.exe) | Run the file directly.                                          |
+| Windows x64 | [Installer .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-Setup-x64.exe)   | Install, then open Onlystory.                                   |
+| Linux x64   | [tar.gz](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-linux-x64.tar.gz)        | Extract, then run `./onlystory-desktop`.                        |
+| Web         | [Web app .zip](https://github.com/kriss-spy/onlystory/releases/latest/download/Onlystory-web.zip)                 | Extract, then run `node serve.mjs` with Node.js 22.12 or newer. |
 
-| Platform    | Download                                                                                                          | Open                                     |
-| ----------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| Windows x64 | [Portable .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-portable-x64.exe) | Run it. No installation needed.          |
-| Windows x64 | [Installer .exe](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-Setup-x64.exe)   | Install, then open Onlystory.            |
-| Linux x64   | [tar.gz](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-linux-x64.tar.gz)        | Extract, then run `./onlystory-desktop`. |
+Windows builds are unsigned. Linux requires a graphical desktop and Electron's system libraries. [SHA-256 checksums](https://github.com/kriss-spy/onlystory/releases/download/v0.4.1/Onlystory-0.4.1-SHA256SUMS.txt) · [Web setup guide](docs/standalone-app.md#using-the-web-app)
 
-Windows apps are unsigned. Linux needs a graphical desktop and Electron's system libraries. See the release notes for verification details and checksums.
-
-To check for desktop updates, open **Settings → Library → App installation**. Choose **Stable** (default) or **Stable + prereleases**, then **Check for updates**. If your version has no **Download update** button, install 0.4.1 manually using the links above.
+Already installed? Open **Settings → Library → App installation → Check for updates**, then choose **Download update**. If your version lacks that option, close Onlystory and install the new version under the same OS account to keep your library and progress.
 
 ## Get started
 
-[Watch the Blue Archive demo on YouTube](https://youtu.be/5lmKZqsqZWI).
+1. Choose a game. Onlystory opens your last game by default. You can pin a favorite in **Settings → Library**.
+2. Open a story and choose **Download & Read**, or select **Download** on a whole collection. Follow progress in **Downloads → Queue**.
+3. Once a story is installed, you can read it offline. Onlystory saves your progress automatically.
 
-1. Open a game and find a story.
-2. Download it, then choose **Read story**.
-3. Downloaded stories stay available offline. Progress saves automatically.
-
-**Blue Archive, Project SEKAI, and Girls' Frontline 1** download from the desktop app. **Girls' Frontline 2** currently needs a separately prepared local library; its stories are not bundled.
-
-Event badges **JP / CN / EN** show supported dialogue languages. Availability varies by story.
-
-For Blue Archive, follow the [getting-started guide](docs/blue-archive-get-started.md) to download a whole collection, choose a dialogue language and set up the reader.
-
-To run Onlystory in a browser, follow the [web app setup instructions](docs/standalone-app.md#using-the-web-app). Blue Archive stories require downloading the original files and selecting them in the app to import.
+The desktop app downloads **Blue Archive**, **Project SEKAI** and **Girls' Frontline** stories directly. The web app downloads Project SEKAI and Girls' Frontline stories and supports [importing Blue Archive files](docs/blue-archive-get-started.md#using-the-browser-version). **Girls' Frontline 2** requires a prepared local library.
 
 ## Screenshots
 
-Shown in dark mode.
+### Browse the catalog
 
-Game library and reading progress.
+Search for a collection, filter by school or sort by release order. The **JP**, **CN** and **EN** badges show which dialogue languages are available.
 
-![Game library and reading progress](docs/screenshots/game-library.png)
+Onlystory checks for new stories on startup. Open **Downloads → Storage** to sync manually. **BA snapshot** means the reader is using a saved Blue Archive catalog that may lack recent stories. You can retry with **Sync Blue Archive** on desktop or in a browser connected to an Onlystory library server.
 
-Blue Archive collections with school filters, search and card layouts.
+| Event stories in dark mode                                                                                                                                | Group stories in light mode                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| [![Blue Archive catalog with school filters and collection covers](docs/screenshots/blue-archive-catalog.png)](docs/screenshots/blue-archive-catalog.png) | [![Blue Archive group stories in light mode](docs/screenshots/blue-archive-groups.png)](docs/screenshots/blue-archive-groups.png) |
 
-![Blue Archive collections with a left sidebar, school filters and searchable cards](docs/screenshots/blue-archive-catalog.png)
+### Follow a reading route
 
-Story lists keep collection artwork, dialogue languages and reading progress beside searchable chapters.
+In Blue Archive, open **Reading routes**. Choose **Main story + linked events** to see where events fit between chapters, or **Community chronology** for a longer route that includes group stories.
 
-![Blue Archive collection sidebar beside its searchable story list](docs/screenshots/blue-archive-stories.png)
+![Blue Archive reading routes with chapter progress and linked events](docs/screenshots/blue-archive-routes.png)
 
-Blue Archive reader with chapter navigation and English dialogue.
+### Customize the reader
 
-![Blue Archive reader with chapter navigation and English dialogue](docs/screenshots/blue-archive-reader.jpg)
+Press **Ctrl+K** or **Cmd+K** and type `light` or `language` to change settings without leaving the story. Light, Dark and System apply across games. Each game keeps its own color palette and dialogue opacity.
 
-## Main features
+| Commands and shortcuts                                                                                                                                             | Appearance settings                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Command palette over a story with shortcuts for chapters, history and checkpoints](docs/screenshots/command-palette.png)](docs/screenshots/command-palette.png) | [![Project SEKAI settings showing System appearance, the PJSK theme and 75% dialogue opacity](docs/screenshots/appearance.png)](docs/screenshots/appearance.png) |
 
-- Shared catalog and story-list sidebars, with search, filters and list, table or card layouts.
-- Original story scenes with character animation, backgrounds, music, voices and choices where supported.
-- A story progress bar with choice markers. Seek along your selected route; unanswered choices pause further navigation.
-- A dialogue language switch in the reader. App menus and catalog titles have separate language settings.
-- Automatic progress saving, passage bookmarks, searchable history and named save points.
-- Auto reading, fast-forward, keyboard shortcuts and a chapter panel for moving between stories.
-- Light, dark and game themes, adjustable dialogue opacity, text size, reading speed and audio levels.
-- Whole-collection downloads, download history and offline reading after installation.
+## Reading and listening
+
+- Switch dialogue languages without losing your place. Menu language and catalog titles have separate settings.
+- Choose **Reading desk** to keep dialogue and response choices below the scene. Adjust text size, reading speed and audio levels in Settings.
+- Use auto reading or fast-forward, or seek along the progress bar. Unanswered choices pause playback.
+- Bookmark passages, search dialogue history or create named save points to revisit a branch.
+- In Blue Archive, select the current track title to open it on **Blue Musphere**. Import personal voice clips under **Settings → Audio**.
 
 ## Development
 

@@ -48,7 +48,7 @@ The catalog follows an archived Japanese release snapshot. Its order and English
 
 ## Set up the reader
 
-Open **Settings** from the BA catalog, or **Reader settings** while reading. Appearance settings made here apply to Blue Archive.
+Open **Settings** from the BA catalog, or **Reader settings** while reading. **Light**, **Dark** and **System** apply across games. Blue Archive keeps its own game theme and dialogue opacity.
 
 For the look used in the demo, open **Appearance** and choose:
 
