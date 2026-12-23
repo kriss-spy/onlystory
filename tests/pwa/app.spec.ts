@@ -60,6 +60,17 @@ const test = base.extend<{
 });
 
 async function ready(page: import('@playwright/test').Page, url: string) {
+  // A live catalog notification can cover the app update controls in Settings.
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('onlystory.v1'))
+      localStorage.setItem(
+        'onlystory.v1',
+        JSON.stringify({
+          version: 1,
+          preferences: { autoSyncOnStartup: false },
+        }),
+      );
+  });
   await page.goto(url + '/games');
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
 }
