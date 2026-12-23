@@ -181,6 +181,19 @@ wrote JP IDs. Existing Global catalog entries move to the separate paths on
 load. If a previously downloaded Global story is unavailable, remove that
 story download and import it again. Reading progress is retained.
 
+## Characters in newly discovered chapters
+
+Live imports match each script actor to a character prefab and look up its Spine
+model in the patch catalog. Desktop downloads verify the enclosing ZIP against
+the catalog size and CRC. Folder imports accept original ZIPs and loose Unity
+bundles. When the official JP catalog is unavailable, Onlystory can reuse
+verified packs from the bundled recipes for the same resource root.
+
+The worker reads the skeleton, atlas and every referenced texture before saving
+a model. If a model is incomplete, the importer records a diagnostic and keeps
+the dialogue readable. A missing background leaves the previous one in place.
+Chapters imported before this fix need a fresh import to gain character files.
+
 ## Importing local voice clips
 
 Open **Settings → Audio → Blue Archive voices** in the BA catalog or reader.

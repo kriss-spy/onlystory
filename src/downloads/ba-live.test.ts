@@ -593,6 +593,12 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       'voice',
       'character-bundle',
     ]);
+    expect(plan.models).toEqual([
+      { model: 'arona_spr', actors: ['아로나'], parts: [{ input: 4 }] },
+    ]);
+    expect(plan.assets.characters['없는캐릭터']).toMatchObject({
+      invisible: true,
+    });
     expect(plan.assets.backgrounds['1001']?.url).toBe(
       '/private/ba-live/990001/media/bg_1001.jpg',
     );

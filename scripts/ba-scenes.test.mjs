@@ -292,6 +292,8 @@ test('compileBaScenes tolerant mode degrades unknown expressions, emotions, effe
   // Tolerant mode succeeds and records structured diagnostics + degradation warnings
   const program = compileBaScenes(source, chapter, assets, { tolerant: true });
   assert.equal(program.id, 'ba-jp-990200');
+  assert.equal(program.steps[0].rows[0].BGName, 0);
+  assert.equal(source.content[0].BGName, 999999);
   assert.equal(program.steps.length, 2);
   const codes = new Set(program.diagnostics.map((d) => d.code));
   assert.ok(codes.has('missing-bgname'));

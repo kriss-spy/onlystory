@@ -1,3 +1,9 @@
+import {
+  bundleMembers,
+  planCharacters,
+  type LiveCharacterModel,
+} from './ba/live-characters';
+import type { BaActorAsset } from '../playback/ba/types';
 import type { CompilerDiagnostic, Episode } from '../model';
 import { builtInEpisodeIds } from '../content';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
@@ -50,9 +56,11 @@ export interface BaCatalogEntry {
   crc: string;
   assetType: 'table' | 'media' | 'bundle';
   memberPaths?: string[];
+  pinnedId?: number;
 }
 
 export interface BaAssetPlanInput {
+  pinnedId?: number;
   id: number;
   filename: string;
   path: string;
@@ -64,6 +72,7 @@ export interface BaAssetPlanInput {
 
 export interface BaAssetPlan {
   inputs: BaAssetPlanInput[];
+  models: LiveCharacterModel[];
   outputs: {
     kind: 'copy' | 'text' | 'texture';
     url: string;
@@ -80,7 +89,7 @@ export interface BaAssetPlan {
       string,
       { renderer: 'image'; name: string; url: string }
     >;
-    characters: Record<string, unknown>;
+    characters: Record<string, BaActorAsset>;
     music: Record<
       string,
       { url: string; gain: number; loopStart: number; loopEnd: number }
@@ -365,9 +374,47 @@ export function parseBaMediaCatalog(
 export function parseBaBundleCatalog(
   input: unknown,
   resourceBaseUrl: string,
+  catalogUrl?: string,
 ): BaCatalogEntry[] {
   const obj = input as Record<string, any> | null;
   const entries: BaCatalogEntry[] = [];
+  const packRoot = catalogUrl?.endsWith('/BundlePackingInfo.json')
+    ? new URL('.', catalogUrl).href
+    : joinCatalogUrl(resourceBaseUrl, 'Android_PatchPack');
+  // The downloadable files are ZIP packs. Nested BundleFiles carry Unity
+  // checksums, so only use the outer size and CRC to verify the transfer.
+  for (const packs of [obj?.FullPatchPacks, obj?.UpdatePacks]) {
+    if (!Array.isArray(packs)) continue;
+    for (const pack of packs) {
+      const name = pack?.PackName;
+      const bytes = Number(pack?.PackSize);
+      const crc = String(pack?.Crc ?? '');
+      if (
+        typeof name !== 'string' ||
+        !/^[a-z0-9_.-]+\.zip$/i.test(name) ||
+        !Number.isSafeInteger(bytes) ||
+        bytes <= 0 ||
+        !/^\d+$/.test(crc) ||
+        Number(crc) > 0xffffffff ||
+        !Array.isArray(pack.BundleFiles)
+      )
+        continue;
+      const memberPaths = pack.BundleFiles.map(
+        (file: { Name?: string } | null) => file?.Name,
+      ).filter((path: unknown) => typeof path === 'string' && path);
+      if (!memberPaths.length) continue;
+      entries.push({
+        path: `Bundle/${name}`,
+        name,
+        url: joinCatalogUrl(packRoot, name),
+        bytes,
+        crc,
+        assetType: 'bundle',
+        memberPaths,
+      });
+    }
+  }
+  if (entries.length) return entries;
   const list = Array.isArray(obj?.BundleFiles)
     ? obj.BundleFiles
     : Array.isArray(obj?.assets)
@@ -402,6 +449,45 @@ export function parseBaBundleCatalog(
     });
   }
   return entries;
+}
+
+export async function fetchBaBundleCatalog(
+  resourceBaseUrl: string,
+  catalogUrl: string,
+  signal: AbortSignal,
+  options: DynamicBaImportOptions,
+): Promise<BaCatalogEntry[]> {
+  // Existing recipes store the individual-bundle index. Prefer the matching
+  // patch index for those recipes while respecting custom catalog URLs.
+  const legacy = joinCatalogUrl(
+    resourceBaseUrl,
+    'Android/bundleDownloadInfo.json',
+  );
+  const packing = joinCatalogUrl(
+    resourceBaseUrl,
+    'Android_PatchPack/BundlePackingInfo.json',
+  );
+  const candidates = catalogUrl === legacy ? [packing, legacy] : [catalogUrl];
+  for (const url of candidates) {
+    const entries = await fetchAllowlistedJson(
+      url,
+      options.fetchImpl,
+      options.desktopFetch,
+      signal,
+    )
+      .then((json) => parseBaBundleCatalog(json, resourceBaseUrl, url))
+      .catch(() => []);
+    signal.throwIfAborted();
+    if (entries.length) return entries;
+  }
+
+  // Only reuse known ZIPs from this exact game version when its official
+  // index has expired. Never combine packs from different revisions.
+  if (catalogUrl !== legacy && catalogUrl !== packing) return [];
+  const { characterPacks } = await import('./ba/character-packs');
+  return characterPacks.filter(
+    (pack) => new URL('../', pack.url).href === resourceBaseUrl + '/',
+  );
 }
 
 function safeExecTable(
@@ -1000,14 +1086,6 @@ function findMediaEntry(
   return undefined;
 }
 
-function characterModelFromPrefab(prefabPath: string): string | null {
-  if (!prefabPath) return null;
-  const base = prefabPath.replace(/\\/g, '/').split('/').at(-1) ?? '';
-  const stripped = base.replace(/^CharacterSpine_/, '').replace(/ND$/, '');
-  if (!stripped) return null;
-  return stripped.toLowerCase().endsWith('spr') ? stripped : `${stripped}_spr`;
-}
-
 /**
  * Pure on-demand BA asset planner. Resolves a discovered chapter's referenced
  * backgrounds, Spine character bundles, BGM, SE, and voice packs dynamically
@@ -1061,6 +1139,7 @@ export function planBaChapterAssets(params: {
     inputs.push({
       id,
       filename: entry.name,
+      ...(entry.pinnedId !== undefined ? { pinnedId: entry.pinnedId } : {}),
       path: entry.path,
       url: entry.url,
       bytes: entry.bytes,
@@ -1241,41 +1320,16 @@ export function planBaChapterAssets(params: {
     }
   }
 
-  // Resolve Spine character bundles from bundleCatalog
-  const charByHash = new Map<number, Record<string, any>>();
-  const charByKr = new Map<string, Record<string, any>>();
-  for (const c of characters) {
-    if (typeof c.CharacterName === 'number') charByHash.set(c.CharacterName, c);
-    if (typeof c.NameKR === 'string') charByKr.set(c.NameKR, c);
-  }
-  for (const actor of seenActors) {
-    const charRow =
-      charByHash.get(scriptNameHash(actor)) ??
-      charByKr.get(actor) ??
-      (actor.startsWith('통신') ? charByKr.get(actor.slice(2)) : undefined);
-    const model = characterModelFromPrefab(
-      String(charRow?.SpinePrefabName ?? ''),
-    );
-    if (!model) {
-      missing.push({ kind: 'character', reference: actor });
-      continue;
-    }
-    const needle = model.toLowerCase();
-    const matchedBundles = bundleCatalog.filter(
-      (b) =>
-        b.name.toLowerCase().includes(needle) ||
-        (b.memberPaths?.some((m) => m.toLowerCase().includes(needle)) ?? false),
-    );
-    if (!matchedBundles.length) {
-      missing.push({ kind: 'character-bundle', reference: model });
-      continue;
-    }
-    for (const bundle of matchedBundles) {
-      addInput(bundle, 'character-bundle');
-    }
-  }
-
-  return { inputs, outputs, assets, missing };
+  const charactersPlan = planCharacters(
+    seenActors,
+    characters,
+    bundleCatalog,
+    prefix,
+    (entry) => addInput(entry, 'character-bundle'),
+    missing,
+  );
+  assets.characters = charactersPlan.assets;
+  return { inputs, outputs, assets, missing, models: charactersPlan.models };
 }
 
 export interface DynamicBaImportOptions {
@@ -1329,13 +1383,15 @@ export async function importDynamicBaChapter(
       ? window.onlystoryDesktop?.prepareCatalogAsset
       : undefined);
 
+  const localByUrl = new Map<string, File>();
   if (localFiles?.length) {
-    // Build synthetic catalogs directly from user-supplied local files!
     for (const file of localFiles) {
       const rel = (
         (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
         file.name
       ).replace(/\\/g, '/');
+      signal.throwIfAborted();
+      localByUrl.set('local://' + rel, file);
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.bundle') || lower.endsWith('.zip')) {
         bundleCatalog.push({
@@ -1345,6 +1401,9 @@ export async function importDynamicBaChapter(
           bytes: file.size,
           crc: '0',
           assetType: 'bundle',
+          ...(lower.endsWith('.zip')
+            ? { memberPaths: await bundleMembers(file) }
+            : {}),
         });
       } else if (/\.(jpg|jpeg|png|ogg|mp3|wav|mp4)$/i.test(lower)) {
         mediaCatalog.push({
@@ -1359,36 +1418,31 @@ export async function importDynamicBaChapter(
     }
   } else if (
     recipe.resourceBaseUrl &&
-    recipe.mediaCatalogUrl &&
+    (recipe.mediaCatalogUrl || recipe.bundleCatalogUrl) &&
     (desktopPrepare || options.fetchImpl)
   ) {
-    try {
-      const [mediaJson, bundleJson] = await Promise.all([
-        fetchAllowlistedJson(
-          recipe.mediaCatalogUrl,
-          options.fetchImpl,
-          options.desktopFetch,
-          signal,
-        ).catch(() => null),
-        recipe.bundleCatalogUrl
-          ? fetchAllowlistedJson(
-              recipe.bundleCatalogUrl,
-              options.fetchImpl,
-              options.desktopFetch,
-              signal,
-            ).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (mediaJson)
-        mediaCatalog = parseBaMediaCatalog(mediaJson, recipe.resourceBaseUrl);
-      if (bundleJson)
-        bundleCatalog = parseBaBundleCatalog(
-          bundleJson,
-          recipe.resourceBaseUrl,
-        );
-    } catch {
-      // Proceed in best-effort tolerant mode even if optional catalog fetch fails
-    }
+    const [media, bundles] = await Promise.all([
+      recipe.mediaCatalogUrl
+        ? fetchAllowlistedJson(
+            recipe.mediaCatalogUrl,
+            options.fetchImpl,
+            options.desktopFetch,
+            signal,
+          )
+            .then((json) => parseBaMediaCatalog(json, recipe.resourceBaseUrl!))
+            .catch(() => [])
+        : [],
+      recipe.bundleCatalogUrl
+        ? fetchBaBundleCatalog(
+            recipe.resourceBaseUrl,
+            recipe.bundleCatalogUrl,
+            signal,
+            options,
+          )
+        : [],
+    ]);
+    mediaCatalog = media;
+    bundleCatalog = bundles;
   }
 
   const plan = planBaChapterAssets({
@@ -1402,10 +1456,8 @@ export async function importDynamicBaChapter(
     bundleCatalog,
   });
 
-  // Download or bind planned media inputs (copy outputs; character bundles are optional)
-  const copyInputIds = new Set(plan.outputs.map((o) => o.input));
-  const activeInputs = plan.inputs.filter((inp) => copyInputIds.has(inp.id));
-  const totalBytes = activeInputs.reduce((n, inp) => n + inp.bytes, 0);
+  const { inputs } = plan;
+  const totalBytes = inputs.reduce((n, inp) => n + inp.bytes, 0);
   let downloadedBytes = 0;
   let filesDone = 0;
   const workerFiles: unknown[] = [];
@@ -1416,10 +1468,9 @@ export async function importDynamicBaChapter(
   }));
 
   if (localFiles?.length) {
-    for (const inp of activeInputs) {
-      const matched = localFiles.find(
-        (f) => f.name.toLowerCase() === inp.filename.toLowerCase(),
-      );
+    for (const inp of inputs) {
+      signal.throwIfAborted();
+      const matched = localByUrl.get(inp.url);
       if (matched) {
         const buf = new Uint8Array(await matched.arrayBuffer());
         workerFiles.push({
@@ -1434,16 +1485,21 @@ export async function importDynamicBaChapter(
         filesDone++;
       }
     }
-  } else if (activeInputs.length && desktopPrepare) {
-    for (const inp of activeInputs) {
+  } else if (inputs.length && desktopPrepare) {
+    const pinned =
+      typeof window !== 'undefined' && window.onlystoryDesktop?.prepareOriginal;
+    for (const inp of inputs) {
       signal.throwIfAborted();
       try {
-        const prepared = await desktopPrepare({
-          url: inp.url,
-          bytes: inp.bytes,
-          crc: inp.crc,
-          filename: inp.filename,
-        });
+        const prepared =
+          inp.pinnedId !== undefined && pinned
+            ? await pinned(inp.pinnedId)
+            : await desktopPrepare({
+                url: inp.url,
+                bytes: inp.bytes,
+                crc: inp.crc,
+                filename: inp.filename,
+              });
         if (prepared.kind === 'url') {
           workerFiles.push({
             id: inp.id,
@@ -1474,7 +1530,7 @@ export async function importDynamicBaChapter(
           bytes: downloadedBytes,
           total: totalBytes,
           filesDone,
-          filesTotal: activeInputs.length,
+          filesTotal: inputs.length,
           fraction: 0.1 + 0.5 * (downloadedBytes / Math.max(1, totalBytes)),
           message: 'Downloading verified BA assets',
         });
@@ -1492,8 +1548,9 @@ export async function importDynamicBaChapter(
     group: recipe.group,
     tolerant: true,
     episode,
-    inputs: activeInputs,
+    inputs,
     outputs: plan.outputs,
+    models: plan.models,
     assets: plan.assets,
     inlineSource: {
       source: recipe.cachedSource,

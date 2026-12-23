@@ -25,6 +25,7 @@ import {
   sha256 as sha,
 } from './output-cache.mjs';
 import { encodePng } from './png.mjs';
+import { extractLiveSpine } from './live-spine.ts';
 
 configure({ useWebWorkers: false });
 
@@ -437,6 +438,12 @@ export async function run({
     for (const part of output.parts ?? []) needed.add(part.input);
   }
 
+  const models = recipe.inlineSource ? (recipe.models ?? []) : [];
+  const liveTotal = recipe.inlineSource
+    ? recipe.inputs.length + recipe.outputs.length + models.length
+    : 0;
+  for (const model of models)
+    for (const part of model.parts) needed.add(part.input);
   const requiredSpecs = recipe.inputs.filter((i) => needed.has(i.id));
   let checkedCount = 0;
   await mapBounded(requiredSpecs, 4, async (spec) => {
@@ -456,7 +463,11 @@ export async function run({
     const bytes = await resolveInputBytes(entry, spec, tolerant);
     originals.set(spec.id, bytes);
     checkedCount++;
-    report('Checking original files', checkedCount, recipe.inputs.length);
+    report(
+      'Checking original files',
+      checkedCount,
+      liveTotal || recipe.inputs.length,
+    );
   });
 
   const media = await caches.open('onlystory.media.v1');
@@ -514,7 +525,11 @@ export async function run({
       tolerant,
     );
     produced.push(file);
-    report('Importing story media', produced.length, recipe.outputs.length);
+    report(
+      'Importing story media',
+      (liveTotal ? recipe.inputs.length : 0) + produced.length,
+      liveTotal || recipe.outputs.length,
+    );
   }
 
   try {
@@ -769,6 +784,65 @@ export async function run({
       chapter.id = recipe.episode.id;
     }
     const assets = structuredClone(recipe.assets);
+    if (recipe.inlineSource && tolerant) {
+      const available = new Set(produced.map((file) => file.url));
+      for (const [id, background] of Object.entries(assets.backgrounds)) {
+        if (!available.has(background.url)) delete assets.backgrounds[id];
+      }
+    }
+    for (const [index, plan] of models.entries()) {
+      report(
+        'Extracting Blue Archive characters',
+        liveTotal - models.length + index,
+        liveTotal,
+      );
+      const actors = plan.actors.map((name) => assets.characters[name]);
+      const base = actors[0];
+      let model;
+      try {
+        model = await extractLiveSpine(plan, originalBytes, ensureTextureInit);
+      } catch (error) {
+        if (!tolerant) throw error;
+        diagnostics.push({
+          code: 'missing-character-model',
+          detail: plan.model + ': ' + error.message,
+        });
+        for (const actor of actors) {
+          actor.invisible = true;
+          actor.skeleton = actor.atlas = '';
+        }
+        continue;
+      }
+      // Only commit a complete, decodable model. Keep storage failures fatal
+      // so the normal worker rollback removes partially written files.
+      const directory = base.atlas.slice(0, base.atlas.lastIndexOf('/') + 1);
+      const pages = model.pages.map((page) => directory + page.name);
+      const write = async (url, bytes, mime) => {
+        produced.push(
+          await writeVerifiedOutput(media, { url }, bytes, mime, trackWritten),
+        );
+      };
+      await write(base.atlas, model.atlasBytes, 'text/plain');
+      await write(
+        base.skeleton,
+        model.skeletonBytes,
+        'application/octet-stream',
+      );
+      for (const [i, page] of model.pages.entries())
+        await write(pages[i], page.bytes, 'image/png');
+      for (const actor of actors) {
+        actor.pages = pages;
+        actor.expressionNames = model.expressionNames;
+        if (actor.skin && !model.skins.includes(actor.skin)) {
+          diagnostics.push({
+            code: 'missing-character-skin',
+            detail: plan.model + ': ' + actor.skin,
+          });
+          delete actor.skin;
+        }
+      }
+    }
+    if (models.length) report('Compiling story', liveTotal, liveTotal);
     if (recipe.localization) {
       const english =
         cachedEnglish ??
@@ -865,7 +939,8 @@ export async function run({
       const receipts = await caches.open('onlystory.ba-output.v1');
       const byUrl = new Map(produced.map((file) => [file.url, file]));
       await mapBounded(pendingOutputs, 16, async (output) => {
-        await recordOutput(recipe, output, byUrl.get(output.url), receipts);
+        const file = byUrl.get(output.url);
+        if (file) await recordOutput(recipe, output, file, receipts);
       });
     }
 

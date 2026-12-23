@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { characterPacks } from './src/downloads/ba/character-packs.ts';
 import { libraryPlugin } from './scripts/library-plugin.mjs';
 import { localPort } from './scripts/local-environment.mjs';
 import { pwaPlugin } from './scripts/pwa-plugin.mjs';
@@ -42,6 +43,14 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    {
+      // Ship only the character index, not the multi-megabyte source manifests.
+      name: 'onlystory-ba-character-packs',
+      load(id) {
+        if (id.endsWith('/src/downloads/ba/character-packs.ts'))
+          return `export const characterPacks = ${JSON.stringify(characterPacks)};`;
+      },
+    },
     {
       name: 'onlystory-catalog-maps',
       apply: 'serve',

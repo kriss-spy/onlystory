@@ -401,6 +401,14 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
     }
   }
   const steps = compileBaSceneSteps(source, chapter, { tolerant });
+  if (tolerant) {
+    // A missing background must not stop the stage before it draws the
+    // characters. Leave the current backdrop in place and retain the original
+    // cue in the source and diagnostics.
+    for (const step of steps)
+      for (const row of [...step.rows, ...(step.afterRows ?? [])])
+        if (row.BGName && !assets.backgrounds?.[row.BGName]) row.BGName = 0;
+  }
   return {
     version: 1,
     id: chapter.id,
