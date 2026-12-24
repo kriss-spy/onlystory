@@ -5,10 +5,10 @@ export interface ReusedBaFile {
   sha256: string;
 }
 export function requiredBaInputs(recipe: BaRecipe): Promise<BaOriginal[]>;
-export function inspectBaOutputs(
-  recipe: BaRecipe,
+export function inspectBaOutputs<Input>(
+  recipe: { inputs: Input[]; outputs: unknown[] },
   alreadyReused?: ReusedBaFile[],
 ): Promise<{
-  requiredInputs: BaOriginal[];
+  requiredInputs: Input[];
   reusedFiles: ReusedBaFile[];
 }>;

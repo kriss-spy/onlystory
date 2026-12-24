@@ -3710,5 +3710,53 @@
     "width": 488,
     "height": 208,
     "originalSha256": "ffe8eb2c79f4e0695911b72f97b96fd1e8f0ac078e661b81b94b2286b27faf50"
+  },
+  "/private/ba-jp/catalog/event-864.aff728a84f6b.png": {
+    "url": "/catalog-art/503292111f5cb4c44deb6c5c.webp",
+    "sha256": "503292111f5cb4c44deb6c5c677357c05c348ce9311cb57d2502e122466d5c30",
+    "bytes": 27320,
+    "width": 768,
+    "height": 256,
+    "originalSha256": "aff728a84f6b6fafa8158ef1d1341f7f398ea81bcad0c021ade94b47792d1896"
+  },
+  "/private/ba-jp/catalog/event-865.b46ea6d57aa8.png": {
+    "url": "/catalog-art/295c182efed9556d177c6c4a.webp",
+    "sha256": "295c182efed9556d177c6c4a94faf55da9fd9025d0b5e94f2697e4816ccf4925",
+    "bytes": 35830,
+    "width": 768,
+    "height": 256,
+    "originalSha256": "b46ea6d57aa83777c43f2d5fae7a733c38e6b2c1f5f10d512e659c15a9c8c583"
+  },
+  "/private/ba-jp/catalog/event-866.a5a5b7f79306.png": {
+    "url": "/catalog-art/e6cf297c929332b508433d64.webp",
+    "sha256": "e6cf297c929332b508433d6471c209b6e82f43df6bff0a1a987bfe78d842fba3",
+    "bytes": 43960,
+    "width": 768,
+    "height": 256,
+    "originalSha256": "a5a5b7f79306e7b0a8ecd997609b7b35932d37727fccdfb6cdf3c9e08ea0a81c"
+  },
+  "/private/ba-jp/catalog/event-background-864.658fe40d582e.png": {
+    "url": "/catalog-art/97cd268bf4511d7d79fcda54.webp",
+    "sha256": "97cd268bf4511d7d79fcda5419be281bf8c2687138d2cb81927bda9a354c8526",
+    "bytes": 39042,
+    "width": 911,
+    "height": 640,
+    "originalSha256": "658fe40d582e013710c058373b5b9bf0b1244cdc2ade89ba4839a37a924385b8"
+  },
+  "/private/ba-jp/catalog/event-background-865.49b9cebffbcf.png": {
+    "url": "/catalog-art/42f97c69a2336e5b12649182.webp",
+    "sha256": "42f97c69a2336e5b12649182ec2beacfd8e592e406b41b1dbc2c6d1ba06b58f0",
+    "bytes": 33216,
+    "width": 911,
+    "height": 640,
+    "originalSha256": "49b9cebffbcf4a48ee7de5d7c5f8ec3c998cb592ee20e232a122b36010112b1a"
+  },
+  "/private/ba-jp/catalog/event-background-866.5e823c696ceb.png": {
+    "url": "/catalog-art/7fe0413d2ec3e445c136269c.webp",
+    "sha256": "7fe0413d2ec3e445c136269c5eb7080cdc65d534b317d1aebe24346c1dcbdc0f",
+    "bytes": 48178,
+    "width": 911,
+    "height": 640,
+    "originalSha256": "5e823c696ceb7642ada4af615ba46953e8119df04f8aed3e9d198b6b6ed926fc"
   }
 }

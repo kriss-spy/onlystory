@@ -372,6 +372,15 @@ export function formatReportMarkdown(report) {
       );
     }
   }
+  if (report.reader) {
+    const { group, latestGroup, passages, backgrounds } = report.reader;
+    lines.push(
+      '',
+      '### Live reader',
+      `- Planned event groups ${group} and ${latestGroup} against the live media and bundle catalogs.`,
+      `- Imported ${passages} passages with ${backgrounds} verified backgrounds for group ${group} and rendered its opening offline. Audio and character packs were checked by reference only.`,
+    );
+  }
   if (report.issues?.length) {
     lines.push('', '### Action required');
     for (const item of report.issues) lines.push(`- ${item}`);
@@ -614,6 +623,23 @@ async function runCli() {
     report.status = 'needs-attention';
     report.issues.push(...audit.errors);
     return finish();
+  }
+
+  if (args.includes('--reader')) {
+    try {
+      const { checkLiveReader } = await import('./check-ba-live-reader.mjs');
+      report.reader = await checkLiveReader(
+        plainBytes,
+        resourceBaseUrl,
+        downloader,
+      );
+    } catch (error) {
+      report.status = maintenance ? 'maintenance' : 'needs-attention';
+      report.issues.push(
+        `Live reader compatibility check failed: ${error.message}`,
+      );
+      return finish();
+    }
   }
 
   if (report.drift.length > 0) {

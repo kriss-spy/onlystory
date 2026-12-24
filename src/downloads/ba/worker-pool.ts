@@ -62,6 +62,61 @@ function extractTransferables(value: unknown): Transferable[] {
   return [];
 }
 
+// Keep unopened Cache Storage response streams until commit. A failed repair
+// must restore any previous files overwritten by a worker or a helper.
+async function previousFiles(
+  payload: Record<string, unknown>,
+  signal: AbortSignal,
+) {
+  const previous = new Map<string, Response>();
+  const recipe = payload.recipe as
+    | {
+        episode?: { content?: { url: string; sceneUrl: string } };
+        outputs?: { url: string }[];
+      }
+    | undefined;
+  const content = recipe?.episode?.content;
+  if (!content?.sceneUrl || typeof caches === 'undefined') return previous;
+  const media = await caches.open('onlystory.media.v1');
+  const prefix = content.url.slice(0, content.url.lastIndexOf('/'));
+  const reused = new Set(
+    (payload.preverifiedReused as { url: string }[] | undefined)?.map(
+      (file) => file.url,
+    ),
+  );
+  const urls = new Set([
+    content.url,
+    content.sceneUrl,
+    ...['assets', 'characters', 'source', 'provenance'].map(
+      (name) => prefix + '/' + name + '.json',
+    ),
+  ]);
+  for (const output of recipe?.outputs ?? [])
+    if (!reused.has(output.url)) urls.add(output.url);
+  // Model pages are named by the atlas during extraction.
+  const manifest = await media.match(prefix + '/assets.json');
+  if (manifest) {
+    const assets = await manifest.json().catch(() => null);
+    if (Array.isArray(assets?.files))
+      for (const file of assets.files) {
+        if (
+          typeof file?.url === 'string' &&
+          file.url.startsWith(prefix + '/media/characters/') &&
+          !reused.has(file.url)
+        )
+          urls.add(file.url);
+      }
+  }
+  await Promise.all(
+    [...urls].map(async (url) => {
+      signal.throwIfAborted();
+      const response = await media.match(url);
+      if (response) previous.set(url, response);
+    }),
+  );
+  return previous;
+}
+
 export class BaWorkerPool {
   readonly maxWorkers: number;
   private readonly idleMs: number;
@@ -275,6 +330,8 @@ export class BaWorkerPool {
     signal: AbortSignal,
   ): Promise<T> {
     signal.throwIfAborted();
+    const previous = await previousFiles(payload, signal);
+    signal.throwIfAborted();
     const slot = await this.waitForOrchestratorSlot(signal);
     const jobId = crypto.randomUUID();
     const helperAbort = new AbortController();
@@ -292,7 +349,11 @@ export class BaWorkerPool {
       try {
         const media = await caches.open('onlystory.media.v1');
         await Promise.allSettled(
-          [...writtenKeys].map((url) => media.delete(url)),
+          [...writtenKeys].map(async (url) => {
+            const original = previous.get(url);
+            if (original) await media.put(url, original);
+            else await media.delete(url);
+          }),
         );
       } catch {
         // Best-effort cleanup on abort/crash.
@@ -313,8 +374,9 @@ export class BaWorkerPool {
             signal.reason ?? new DOMException('Import canceled', 'AbortError'),
           );
           this.evictWorker(slot);
-          void rollbackWritten();
-          reject(new DOMException('Import canceled', 'AbortError'));
+          void rollbackWritten().then(() =>
+            reject(new DOMException('Import canceled', 'AbortError')),
+          );
         });
       signal.addEventListener('abort', onAbort, { once: true });
       if (signal.aborted) {
@@ -326,8 +388,9 @@ export class BaWorkerPool {
         finish(() => {
           helperAbort.abort(Error(event.message || 'Worker crashed'));
           this.evictWorker(slot);
-          void rollbackWritten();
-          reject(Error(event.message || 'The importer could not start.'));
+          void rollbackWritten().then(() =>
+            reject(Error(event.message || 'The importer could not start.')),
+          );
         });
 
       slot.worker.onmessage = ({ data }) => {
@@ -385,7 +448,7 @@ export class BaWorkerPool {
           finish(() => {
             helperAbort.abort(Error(data.message));
             this.releaseWorker(slot);
-            reject(Error(data.message));
+            void rollbackWritten().then(() => reject(Error(data.message)));
           });
         } else if (data.type === 'complete') {
           finish(() => {

@@ -6,6 +6,7 @@ import sceneImport from './generated/gfl2-scenes.json';
 import packageImport from './generated/gfl2-packages.json';
 import { withBaTitles } from './ba-search';
 import baImport from './generated/ba-stories.json';
+import { reconcileLiveAudio } from './playback/ba/live-media';
 import { decodeBaChapter } from './playback/ba/text';
 import { decodeTextSection } from './playback/gfl2/text';
 import { decodePjskText } from './playback/pjsk/text';
@@ -343,6 +344,12 @@ export function loadEpisode(
         throw new Error(
           'The BA scene does not match this chapter. Reimport the source data.',
         );
+      // Older live imports kept failed transfers in the playback maps.
+      if (isDynamicBa) {
+        const available = reconcileLiveAudio(program.assets);
+        for (const node of chapter.nodes)
+          if (node.voice && !available.has(node.voice)) delete node.voice;
+      }
       return {
         ...chapter,
         renderer: { id: 'ba-scene', payload: program },

@@ -27,13 +27,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node scripts/setup-ci.mjs
+      - run: npx playwright install --with-deps chromium
 
       - name: Run Blue Archive JP live compatibility check
         id: compat
         run: |
           set +e
-          node scripts/check-ba-live-compat.mjs --apply --report /tmp/ba-compat-report.json | tee /tmp/ba-compat-summary.md
-          code=$?
+          xvfb-run -a node scripts/check-ba-live-compat.mjs --reader --apply --report /tmp/ba-compat-report.json | tee /tmp/ba-compat-summary.md
+          code=${PIPESTATUS[0]}
           set -e
           status=$(node -e 'const r = JSON.parse(require("fs").readFileSync("/tmp/ba-compat-report.json","utf8")); console.log(r.status);')
           release=$(node -e 'const r = JSON.parse(require("fs").readFileSync("/tmp/ba-compat-report.json","utf8")); console.log(r.live?.release ?? "");')
@@ -84,3 +85,7 @@ jobs:
           else
             gh issue create --title "$TITLE" --body-file /tmp/ba-compat-summary.md
           fi
+
+      - name: Fail the check after reporting unresolved drift
+        if: steps.compat.outputs.status == 'needs-attention'
+        run: exit 2

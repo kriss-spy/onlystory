@@ -113,3 +113,70 @@ test('auditExcelDatabase reports missing tables cleanly and formats markdown sum
   assert.match(md, /Blue Archive JP Live Compatibility Report/);
   assert.match(md, /Action required/);
 });
+
+test('live reader monitor rejects stale catalog paths and unresolved cues before browser playback', async () => {
+  const { validatePlan } = await import('./check-ba-live-reader.mjs');
+  const track = {
+    role: 'bgm',
+    filename: 'Theme_242.ogg',
+    url: 'https://example.org/MediaResources/GameData/Audio/BGM/Theme_242.ogg',
+    bytes: 123,
+    crc: '456',
+  };
+  const plan = {
+    inputs: [track],
+    assets: {
+      backgrounds: { 1: {} },
+      music: { 242: {} },
+      sounds: { SE_Cartoon_02: 'test.wav' },
+    },
+    models: [{}],
+    missing: [],
+  };
+  validatePlan(plan, 10058005);
+  assert.throws(
+    () =>
+      validatePlan(
+        {
+          ...plan,
+          inputs: [
+            {
+              ...track,
+              url: 'https://example.org/MediaResources/audio/bgm/theme_242',
+            },
+          ],
+        },
+        10058005,
+      ),
+    /invalid bgm/,
+  );
+  assert.throws(
+    () =>
+      validatePlan(
+        { ...plan, missing: [{ kind: 'background', reference: 'Image' }] },
+        10060005,
+      ),
+    /unresolved references/,
+  );
+  assert.throws(
+    () =>
+      validatePlan(
+        { ...plan, assets: { ...plan.assets, music: {} } },
+        10058005,
+      ),
+    /BGM 242/,
+  );
+  assert.match(
+    formatReportMarkdown({
+      status: 'ok',
+      checkedAt: 'now',
+      reader: {
+        group: 10058005,
+        latestGroup: 10060005,
+        passages: 30,
+        backgrounds: 2,
+      },
+    }),
+    /Imported 30 passages with 2 verified backgrounds/,
+  );
+});

@@ -8,8 +8,11 @@ import {
   hasZeroAlphaColor,
 } from './ba/png.mjs';
 import { BaWorkerPool, type WorkerLike } from './ba/worker-pool';
+import * as baCatalog from './ba-catalog';
+import { downloadBaInputs } from './ba/transfers';
 import { run as runBaWorker } from './ba/worker.mjs';
 import {
+  getBaWorkerPool,
   importBaChapter,
   resetBaWorkerPool,
   BA_DOWNLOAD_CONCURRENCY,
@@ -632,6 +635,73 @@ describe('direct BA media cache writes, rollback, and desktop skip-rehash', () =
     ).rejects.toThrow('Original checksum mismatch');
   });
 
+  it('bounds prepared chapters until extraction releases their originals', async () => {
+    vi.stubGlobal('caches', createCachesMock().mock);
+    vi.stubGlobal('navigator', {});
+    const { recipe, storyBytes, charBytes, copyBytes } =
+      makeMinimalBaRecipe(9006);
+    const files = [
+      new File([storyBytes], 'source.json'),
+      new File([charBytes], 'characters.json'),
+      new File([copyBytes], 'voice.ogg'),
+    ];
+    const load = vi.spyOn(baCatalog, 'loadBaRecipe').mockResolvedValue(recipe);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const extract = vi
+      .spyOn(getBaWorkerPool(), 'runChapter')
+      .mockImplementation(async () => {
+        await gate;
+        if (extract.mock.calls.length === 1) throw Error('Extraction failed');
+        return { installationFiles: ['/installed'] };
+      });
+    const batch = Array.from({ length: BA_PIPELINE_CHAPTERS + 2 }, () =>
+      importBaChapter(
+        recipe.episode,
+        files,
+        new AbortController().signal,
+        () => {},
+      ),
+    );
+    await vi.waitFor(() => expect(extract).toHaveBeenCalledOnce());
+    const prepared = load.mock.calls.length;
+    release();
+    const results = await Promise.allSettled(batch);
+    expect(prepared).toBe(BA_PIPELINE_CHAPTERS);
+    expect(extract).toHaveBeenCalledTimes(batch.length);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(
+      batch.length - 1,
+    );
+  });
+
+  it('does not cancel unrelated desktop transfers when one original fails', async () => {
+    vi.stubGlobal('caches', createCachesMock().mock);
+    vi.stubGlobal('navigator', {});
+    const { recipe } = makeMinimalBaRecipe(9007);
+    vi.spyOn(baCatalog, 'loadBaRecipe').mockResolvedValue(recipe);
+    const cancelDownloads = vi.fn(async () => {});
+    vi.stubGlobal('window', {
+      onlystoryDesktop: {
+        prepareOriginal: vi
+          .fn()
+          .mockRejectedValue(Error('Original unavailable')),
+        cancelDownloads,
+      },
+    });
+
+    await expect(
+      importBaChapter(
+        recipe.episode,
+        undefined,
+        new AbortController().signal,
+        () => {},
+      ),
+    ).rejects.toThrow('Original unavailable');
+    expect(cancelDownloads).not.toHaveBeenCalled();
+  });
+
   it('exposes tuned BA concurrency constants and deduplicates in-flight Desktop downloads', async () => {
     expect(BA_DOWNLOAD_CONCURRENCY).toBeGreaterThanOrEqual(6);
     expect(BA_PIPELINE_CHAPTERS).toBeGreaterThanOrEqual(2);
@@ -695,5 +765,103 @@ describe('direct BA media cache writes, rollback, and desktop skip-rehash', () =
     releaseFirst();
     await rejA;
     await rejB;
+  });
+});
+
+describe('shared BA input transfers', () => {
+  const input = {
+    id: 0,
+    filename: 'bg.jpg',
+    url: 'https://example.test/bg.jpg',
+    path: 'bg.jpg',
+    crc: '1',
+    bytes: 1,
+    role: 'background' as const,
+  };
+  const result = () => ({
+    kind: 'bytes' as const,
+    bytes: Uint8Array.of(1),
+    verified: true as const,
+    sha256: 'digest',
+  });
+  it('shares verified inputs across live chapters without conflating chapter-local IDs or CRCs', async () => {
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const prepare = vi.fn(async () => {
+      await ready;
+      return result();
+    });
+    const first = new AbortController();
+    const second = new AbortController();
+    const canceled = downloadBaInputs([input], prepare, first.signal, () => {});
+    const remaining = downloadBaInputs(
+      [
+        { ...input, id: 4 },
+        { ...input, crc: '2' },
+      ],
+      prepare,
+      second.signal,
+      () => {},
+    );
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    first.abort();
+    await expect(canceled).rejects.toMatchObject({ name: 'AbortError' });
+    release();
+    const { files } = await remaining;
+    expect(files).toHaveLength(2);
+    expect(files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 4 }),
+        expect.objectContaining({ id: 0 }),
+      ]),
+    );
+    expect(prepare).toHaveBeenCalledTimes(2);
+  });
+  it('enforces one limit across pinned and live requests and releases queued slots on cancel', async () => {
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const prepare = vi.fn(async () => {
+      await ready;
+      return result();
+    });
+    vi.stubGlobal('window', { onlystoryDesktop: { prepareOriginal: prepare } });
+    const cancel = new AbortController();
+    const jobs = Array.from({ length: BA_DOWNLOAD_CONCURRENCY }, (_, id) => ({
+      ...input,
+      id,
+      url: input.url + id,
+    }));
+    const live = downloadBaInputs(
+      jobs,
+      prepare,
+      new AbortController().signal,
+      () => {},
+    );
+    const pinned = downloadBaInputs(
+      [
+        {
+          id: 1,
+          filename: 'pinned',
+          url: 'https://example.test/pinned',
+          bytes: 1,
+          sha256: 'digest',
+        },
+      ],
+      undefined,
+      cancel.signal,
+      () => {},
+    );
+    await vi.waitFor(() =>
+      expect(prepare).toHaveBeenCalledTimes(BA_DOWNLOAD_CONCURRENCY),
+    );
+    cancel.abort();
+    await expect(pinned).rejects.toMatchObject({ name: 'AbortError' });
+    release();
+    expect((await live).files).toHaveLength(BA_DOWNLOAD_CONCURRENCY);
+    expect(prepare).toHaveBeenCalledTimes(BA_DOWNLOAD_CONCURRENCY);
   });
 });

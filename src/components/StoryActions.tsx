@@ -284,8 +284,9 @@ function ActionMenu({ menu, close }: { menu: Menu; close: () => void }) {
       {menu.scope === 'story' &&
         !active.length &&
         installed.length === 1 &&
-        isDynamicGfl1(first) &&
-        !window.onlystoryDesktop && (
+        ((isDynamicGfl1(first) && !window.onlystoryDesktop) ||
+          (first.dynamicSource?.kind === 'ba-live' &&
+            window.onlystoryDesktop?.prepareCatalogAsset)) && (
           <button role="menuitem" onClick={() => download(first)}>
             <RotateCw size={16} />
             {t('Download again')}

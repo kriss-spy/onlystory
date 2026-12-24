@@ -39,7 +39,8 @@ export function withBaTitles(episode: Episode): Episode {
   const exChapter =
     routeData.chapters.findIndex((groups) => groups.includes(Number(group))) +
     1;
-  if (exChapter && /^Blue Archive Collection \d+$/.test(episode.story)) {
+  const bucket = /^Blue Archive Collection \d+$/.test(episode.story);
+  if (exChapter && bucket) {
     return {
       ...episode,
       category: 'Main story',
@@ -51,10 +52,18 @@ export function withBaTitles(episode: Episode): Episode {
       collectionAliases: [...(episode.collectionAliases ?? []), episode.story],
     };
   }
+  // Earlier live and local imports labeled every leftover script as an event.
+  // Keep the same IDs so downloads, saves and direct collection links survive.
+  if (
+    bucket &&
+    /^ba-(jp|gl)-discovered-\d+$/.test(episode.collectionId ?? '') &&
+    episode.category === 'Event'
+  ) {
+    episode = { ...episode, category: 'Unclassified' };
+  }
   if (!collection && !localized) return episode;
   const placeholder =
     /^(?:Event \d+|Group Story \d+|Main Vol\.\d+ Ch\.\d+)$/.test(episode.story);
-  const bucket = /^Blue Archive Collection \d+$/.test(episode.story);
   return {
     ...episode,
     story: placeholder && collection ? collection.title : episode.story,

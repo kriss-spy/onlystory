@@ -10,16 +10,18 @@ const library = JSON.parse(readFileSync('scripts/ba-library.json', 'utf8')) as {
   collectionId: string;
   story: string;
 }[];
-const eventCollectionCount = new Set(
+const eventCollections = new Set(
   library
     .filter((definition) => definition.category === 'Event')
     .map((definition) => definition.collectionId),
-).size;
+);
+const eventCollectionCount = eventCollections.size;
 const coverArt = JSON.parse(readFileSync('src/cover-art.json', 'utf8')) as {
   events: Record<string, { logo?: unknown }>;
 };
-const coveredEvents = Object.keys(coverArt.events).filter(
-  (key) => key.startsWith('ba:ba-jp-event-') && coverArt.events[key].logo,
+// Live events can ship art before the corresponding stories join the snapshot.
+const coveredEvents = [...eventCollections].filter(
+  (id) => coverArt.events['ba:' + id]?.logo,
 ).length;
 const catalogCollections = (
   JSON.parse(readFileSync('src/ba-catalog.json', 'utf8')) as {
@@ -171,4 +173,80 @@ test('the BA events show decoded original covers, title logos and school emblems
     ).toBe(true);
     await page.screenshot({ path: info.outputPath(`event-${size.width}.png`) });
   }
+});
+
+test('live event art and older unclassified scripts stay accessible without mixing them in Events', async ({
+  page,
+}) => {
+  const live = [
+    ['864', 'Start Your Engines!'],
+    ['865', '踊らされし芸術'],
+    ['866', 'ENGAGE!'],
+  ];
+  const bucket = 'ba-jp-discovered-1012';
+  const episodes = [
+    ...live.map(([event, story]) => ({
+      id: 'ba-jp-9999' + event,
+      collectionId: 'ba-jp-event-' + event,
+      story,
+    })),
+    {
+      id: 'ba-jp-1012002',
+      collectionId: bucket,
+      story: 'Blue Archive Collection 1012',
+    },
+  ].map((entry) => ({
+    ...entry,
+    game: 'ba',
+    category: 'Event',
+    acquisition: 'ba-live-v1',
+    title: 'Live test',
+    description: '',
+    order: 1,
+    date: '2026-12-23',
+    origin: 'game',
+    nodes: [],
+    assets: [],
+    capabilities: [],
+    availability: 'remote',
+  }));
+  await page.addInitScript((episodes) => {
+    localStorage.setItem(
+      'onlystory.user-catalog.v1',
+      JSON.stringify({ version: 1, episodes }),
+    );
+  }, episodes);
+  await page.goto('/games/ba');
+  const category = page.getByRole('combobox', { name: 'Story category' });
+  await expect(category.locator('option[value="Unclassified"]')).toHaveText(
+    'Unclassified (1)',
+  );
+  const placeholder = page.getByText('Blue Archive Collection 1012', {
+    exact: true,
+  });
+  await expect(placeholder).toHaveCount(0);
+  await category.selectOption('Event');
+  for (const [id] of live) {
+    const card = page
+      .locator('.event-row')
+      .filter({ has: page.locator('a[href*="ba-jp-event-' + id + '"]') });
+    await expect(card.locator('.event-artwork-logo')).toBeVisible();
+    await expect
+      .poll(() =>
+        card
+          .locator('.event-artwork img')
+          .evaluateAll((images) =>
+            images.every(
+              (image) => (image as HTMLImageElement).naturalWidth > 0,
+            ),
+          ),
+      )
+      .toBe(true);
+  }
+  await expect(placeholder).toHaveCount(0);
+  await category.selectOption('Unclassified');
+  await expect(placeholder).toBeVisible();
+  await placeholder.click();
+  await expect(page).toHaveURL(new RegExp('/events/' + bucket));
+  await expect(page.getByText('Live test', { exact: true })).toBeVisible();
 });

@@ -3,6 +3,7 @@ import {
   planCharacters,
   type LiveCharacterModel,
 } from './ba/live-characters';
+import emotionSounds from '../playback/ba/emotion-sounds.json';
 import type { BaActorAsset } from '../playback/ba/types';
 import type { CompilerDiagnostic, Episode } from '../model';
 import { builtInEpisodeIds } from '../content';
@@ -21,10 +22,6 @@ import {
   pinnedDatabaseSha256,
   readBaMetadata,
 } from './ba/catalog-metadata.mjs';
-import { getBaWorkerPool } from './ba/worker-pool';
-import { convertBaMedia, type MediaConversion } from './ba/convert';
-import { withMediaLock } from '../media-lock';
-import { waitForOfflinePlayback } from '../pwa';
 import {
   BUNDLED_BA_DATABASE_KEYS,
   DEFAULT_BA_ENDPOINTS,
@@ -49,6 +46,7 @@ import type {
   DesktopPreparedOriginal,
 } from './providers';
 import type { ImportProgress } from './ba';
+import { withBaPipelineSlot } from './ba/pipeline';
 
 export interface BaCatalogVersionCheck {
   upToDate: boolean;
@@ -86,7 +84,7 @@ export interface BaAssetPlan {
   inputs: BaAssetPlanInput[];
   models: LiveCharacterModel[];
   outputs: {
-    kind: 'copy' | 'text' | 'texture';
+    kind: 'copy' | 'text' | 'texture' | 'vorbis';
     url: string;
     input: number;
     member?: string;
@@ -353,7 +351,12 @@ export function parseBaMediaCatalog(
     for (const [key, value] of Object.entries(
       obj.Table as Record<string, any>,
     )) {
-      const rawPath = String(value?.Path ?? key).replace(/\\/g, '/');
+      // JP uses lowercase "path". The table key is an extensionless lookup
+      // name and cannot be used as the download URL.
+      const rawPath = String(value?.path ?? value?.Path ?? key).replace(
+        /\\/g,
+        '/',
+      );
       const fileName = String(
         value?.FileName ?? rawPath.split('/').at(-1) ?? key,
       );
@@ -1064,7 +1067,8 @@ export async function discoverBaStoriesFromDatabase(
         collectionId: `ba-${region}-discovered-${collectionBucket}`,
         story: `Blue Archive Collection ${collectionBucket}`,
         title: titleFromRows(rows, `Story ${group}`),
-        category: 'Event',
+        // Preserve direct links to unmapped scripts without inventing events.
+        category: 'Unclassified',
         order: group % 1000,
         date: '',
       });
@@ -1391,6 +1395,7 @@ export function planBaChapterAssets(params: {
   };
   mediaCatalog: BaCatalogEntry[];
   bundleCatalog: BaCatalogEntry[];
+  soundPacks?: ReadonlyMap<string, { entry: BaCatalogEntry; member: string }>;
 }): BaAssetPlan {
   const { group, rows, characters, mediaCatalog, bundleCatalog } = params;
   const region = params.region ?? 'jp';
@@ -1535,13 +1540,21 @@ export function planBaChapterAssets(params: {
 
     // Sound effects
     const soundName = typeof row.Sound === 'string' ? row.Sound.trim() : '';
-    if (soundName && !seenSound.has(soundName)) {
+    const cues = [soundName];
+    if (row.BGEffect === 3134544579) cues.push('UI_FX_BG_UnderFire');
+    for (const [, token] of String(row.ScriptKr ?? '').matchAll(
+      /;em;(\[[^\]\n]+\])/g,
+    ))
+      cues.push(emotionSounds[token as keyof typeof emotionSounds]);
+    for (const soundName of cues) {
+      if (!soundName || seenSound.has(soundName)) continue;
       seenSound.add(soundName);
       const entry = findMediaEntry(mediaByPath, mediaByName, [
         `Audio/SFX/${soundName}.ogg`,
         `Audio/SFX/${soundName}.wav`,
         `${soundName}.ogg`,
       ]);
+      const pack = params.soundPacks?.get(soundName);
       if (entry) {
         const inputId = addInput(entry, 'sound');
         const outUrl = `${prefix}/sfx_${encodeURIComponent(soundName)}.ogg`;
@@ -1552,6 +1565,16 @@ export function planBaChapterAssets(params: {
           mime: 'audio/ogg',
         });
         assets.sounds[soundName] = outUrl;
+      } else if (pack) {
+        const url = `${prefix}/sfx_${soundName}.wav`;
+        outputs.push({
+          kind: 'vorbis',
+          input: addInput(pack.entry, 'sound'),
+          member: pack.member,
+          name: soundName,
+          url,
+        });
+        assets.sounds[soundName] = url;
       } else {
         missing.push({ kind: 'sound', reference: soundName });
       }
@@ -1641,6 +1664,18 @@ export async function importDynamicBaChapter(
   report: (value: ImportProgress) => void,
   options: DynamicBaImportOptions = {},
 ): Promise<string[]> {
+  return withBaPipelineSlot(signal, () =>
+    installDynamicBaChapter(episode, localFiles, signal, report, options),
+  );
+}
+
+async function installDynamicBaChapter(
+  episode: Episode,
+  localFiles: File[] | undefined,
+  signal: AbortSignal,
+  report: (value: ImportProgress) => void,
+  options: DynamicBaImportOptions,
+): Promise<string[]> {
   const recipe = getDynamicRecipe(episode.id);
   if (!recipe || (recipe.kind !== 'ba-live' && recipe.kind !== 'ba-local')) {
     throw new Error('Missing dynamic recipe for this Blue Archive chapter.');
@@ -1715,9 +1750,7 @@ export async function importDynamicBaChapter(
             options.fetchImpl,
             options.desktopFetch,
             signal,
-          )
-            .then((json) => parseBaMediaCatalog(json, recipe.resourceBaseUrl!))
-            .catch(() => [])
+          ).then((json) => parseBaMediaCatalog(json, recipe.resourceBaseUrl!))
         : [],
       recipe.bundleCatalogUrl
         ? fetchBaBundleCatalog(
@@ -1728,6 +1761,10 @@ export async function importDynamicBaChapter(
           )
         : [],
     ]);
+    if (recipe.mediaCatalogUrl && !media.length)
+      throw new Error(
+        'The Blue Archive media catalog is empty or unsupported.',
+      );
     mediaCatalog = media;
     bundleCatalog = bundles;
   }
@@ -1739,103 +1776,37 @@ export async function importDynamicBaChapter(
     rows: recipe.cachedSource.content,
     characters: recipe.cachedCharacters.DataList,
     tables: recipe.cachedTables,
+    soundPacks: bundleCatalog.length
+      ? (await import('./ba/live-sounds')).liveSoundPacks(bundleCatalog)
+      : undefined,
     mediaCatalog,
     bundleCatalog,
   });
 
-  const { inputs } = plan;
-  const totalBytes = inputs.reduce((n, inp) => n + inp.bytes, 0);
-  let downloadedBytes = 0;
-  let filesDone = 0;
-  const workerFiles: unknown[] = [];
-  const transfer: Transferable[] = [];
+  const local = !!localFiles?.length;
+  if (!local) {
+    const missing = plan.missing.find(
+      (m) =>
+        m.kind === 'background' ||
+        m.kind === 'bgm' ||
+        (m.kind === 'character-bundle' &&
+          !!recipe.bundleCatalogUrl &&
+          !bundleCatalog.length),
+    );
+    if (missing)
+      throw Error(`Missing Blue Archive ${missing.kind}: ${missing.reference}`);
+  }
   const downloadDiagnostics: CompilerDiagnostic[] = plan.missing.map((m) => ({
     code: `missing-${m.kind}`,
     detail: `Unresolved ${m.kind}: ${m.reference}`,
   }));
-
-  if (localFiles?.length) {
-    for (const inp of inputs) {
-      signal.throwIfAborted();
-      const matched = localByUrl.get(inp.url);
-      if (matched) {
-        const buf = new Uint8Array(await matched.arrayBuffer());
-        workerFiles.push({
-          id: inp.id,
-          filename: inp.filename,
-          bytes: buf.byteLength,
-          buffer: buf,
-          verified: false,
-        });
-        transfer.push(buf.buffer);
-        downloadedBytes += buf.byteLength;
-        filesDone++;
-      }
-    }
-  } else if (inputs.length && desktopPrepare) {
-    const pinned =
-      typeof window !== 'undefined' && window.onlystoryDesktop?.prepareOriginal;
-    for (const inp of inputs) {
-      signal.throwIfAborted();
-      try {
-        const prepared =
-          inp.pinnedId !== undefined && pinned
-            ? await pinned(inp.pinnedId)
-            : await desktopPrepare({
-                url: inp.url,
-                bytes: inp.bytes,
-                crc: inp.crc,
-                filename: inp.filename,
-              });
-        if (prepared.kind === 'url') {
-          workerFiles.push({
-            id: inp.id,
-            filename: inp.filename,
-            bytes: prepared.bytes,
-            sha256: prepared.sha256,
-            url: prepared.url,
-            verified: true,
-          });
-        } else {
-          const buf =
-            prepared.bytes instanceof Uint8Array
-              ? prepared.bytes
-              : new Uint8Array(prepared.bytes);
-          workerFiles.push({
-            id: inp.id,
-            filename: inp.filename,
-            bytes: buf.byteLength,
-            sha256: prepared.sha256,
-            buffer: buf,
-            verified: true,
-          });
-          transfer.push(buf.buffer);
-        }
-        downloadedBytes += inp.bytes;
-        filesDone++;
-        report({
-          bytes: downloadedBytes,
-          total: totalBytes,
-          filesDone,
-          filesTotal: inputs.length,
-          fraction: 0.1 + 0.5 * (downloadedBytes / Math.max(1, totalBytes)),
-          message: 'Downloading verified BA assets',
-        });
-      } catch (error) {
-        downloadDiagnostics.push({
-          code: 'asset-download-failed',
-          detail: `Skipped ${inp.filename}: ${error instanceof Error ? error.message : String(error)}`,
-        });
-      }
-    }
-  }
-
   const workerRecipe = {
     version: 2,
     group: recipe.group,
     tolerant: true,
+    requireComplete: !local,
     episode,
-    inputs,
+    inputs: plan.inputs,
     outputs: plan.outputs,
     models: plan.models,
     assets: plan.assets,
@@ -1844,58 +1815,16 @@ export async function importDynamicBaChapter(
       names: recipe.cachedCharacters,
     },
   };
-
-  if (
-    import.meta.env.PROD &&
-    typeof navigator !== 'undefined' &&
-    !navigator.serviceWorker?.controller
-  ) {
-    report({
-      bytes: totalBytes,
-      total: totalBytes,
-      filesDone,
-      filesTotal: inputs.length,
-      fraction: 0.6,
-      message: 'Preparing the app for offline use…',
-    });
-    await waitForOfflinePlayback(signal);
-  }
-
-  return withMediaLock('onlystory:ba-import', signal, async () => {
-    const pool = getBaWorkerPool();
-    const result = await pool.runChapter<{
-      installationFiles: string[];
-      diagnostics?: CompilerDiagnostic[];
-    }>(
-      {
-        recipe: workerRecipe,
-        files: workerFiles,
-        tolerant: true,
-      },
-      transfer,
-      {
-        onProgress: (data) =>
-          report({
-            bytes: totalBytes,
-            total: totalBytes,
-            filesDone: data.done,
-            filesTotal: data.total,
-            fraction: 0.65 + 0.3 * (data.done / Math.max(1, data.total)),
-            message: data.message,
-          }),
-        onConvert: (conversion) =>
-          convertBaMedia(conversion as MediaConversion, signal),
-      },
-      signal,
-    );
-
-    const allDiagnostics = [
-      ...downloadDiagnostics,
-      ...(result.diagnostics ?? []),
-    ];
-    await updateEpisodeDiagnostics(episode.id, allDiagnostics);
-    return result.installationFiles;
+  const { installBaRecipe } = await import('./ba');
+  const result = await installBaRecipe(workerRecipe, signal, report, {
+    local: local ? (input) => localByUrl.get(input.url) : undefined,
+    prepare: desktopPrepare,
   });
+  await updateEpisodeDiagnostics(episode.id, [
+    ...downloadDiagnostics,
+    ...(result.diagnostics ?? []),
+  ]);
+  return result.installationFiles;
 }
 
 export interface LocalBaFolderResult {

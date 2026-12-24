@@ -26,6 +26,8 @@ vi.mock('unity-asset-reader-texture', () => ({
 vi.mock('unity-asset-reader', () => ({
   load: (bytes: Uint8Array) => ({
     assets: (type: string) => {
+      if (type === 'AudioClip' && bytes[0] === 4)
+        return [{ name: 'SE_Cartoon_02', data: { audioData: bytes } }];
       if (type === 'TextAsset' && bytes[0] & 1)
         return [
           {
@@ -220,4 +222,198 @@ it('keeps dialogue readable without publishing an incomplete character', async (
   );
   expect(installed.some((url) => url.includes('/characters/'))).toBe(false);
   expect(scene.steps[0].rows[0].TextJp).toBe('こんにちは');
+});
+
+it.each([true, false])(
+  'uses JP media paths and commits only complete downloads (transfer succeeds: %s)',
+  async (success) => {
+    const recipe = catalog.getDynamicRecipe(episode.id)!;
+    if (recipe.kind !== 'ba-live') throw Error('Expected live recipe');
+    recipe.mediaCatalogUrl = root + '/MediaResources/Catalog/MediaCatalog.json';
+    recipe.bundleCatalogUrl = undefined;
+    recipe.cachedTables = {
+      backgrounds: [{ Name: 1, BGFileName: 'UIs/BG_Test' }],
+      bgm: [{ Id: 242, Path: 'Audio/BGM/Theme_242' }],
+    };
+    Object.assign(recipe.cachedSource!.content[0], {
+      BGName: 1,
+      BGMId: 242,
+      Sound: 'SE_Test',
+      VoiceJp: 'JP_Test',
+    });
+    const entry = (path: string) => ({
+      path,
+      FileName: path.split('\\').at(-1),
+      Bytes: 1,
+      Crc: 123,
+    });
+    const prepareCatalogAsset = vi.fn(async ({ url }: { url: string }) => {
+      if (!success && url.endsWith('.ogg')) throw Error('Transfer interrupted');
+      return {
+        kind: 'bytes' as const,
+        bytes: Uint8Array.of(1),
+        sha256: 'fixture',
+        verified: true as const,
+      };
+    });
+    const installation = importDynamicBaChapter(
+      episode,
+      undefined,
+      new AbortController().signal,
+      () => {},
+      {
+        fetchImpl: async () =>
+          Response.json({
+            Table: {
+              'uis/bg_test': entry('Prologue\\UIs\\BG_Test.jpg'),
+              'audio/bgm/theme_242': entry(
+                'GameData\\Audio\\BGM\\Theme_242.ogg',
+              ),
+              'audio/sfx/se_test': entry('GameData\\Audio\\SFX\\SE_Test.ogg'),
+              'audio/voc_jp/jp_test': entry(
+                'GameData\\Audio\\VOC_JP\\JP_Test.ogg',
+              ),
+            },
+          }),
+        prepareCatalogAsset,
+      },
+    );
+    if (!success) {
+      await expect(installation).rejects.toThrow('Transfer interrupted');
+      expect(files.has(episode.content!.sceneUrl!)).toBe(false);
+      expect(files.size).toBe(0);
+      return;
+    }
+    const installed = await installation;
+    expect(prepareCatalogAsset.mock.calls.map(([spec]) => spec.url)).toEqual([
+      root + '/MediaResources/Prologue/UIs/BG_Test.jpg',
+      root + '/MediaResources/GameData/Audio/BGM/Theme_242.ogg',
+      root + '/MediaResources/GameData/Audio/SFX/SE_Test.ogg',
+      root + '/MediaResources/GameData/Audio/VOC_JP/JP_Test.ogg',
+    ]);
+    const scene = await files.get(episode.content!.sceneUrl!)!.json();
+    const chapter = await files.get(episode.content!.url)!.json();
+    expect(installed).toContain(scene.assets.backgrounds[1].url);
+
+    expect(installed).toContain(scene.assets.music[242].url);
+    expect(installed).toContain(scene.assets.sounds.SE_Test);
+    expect(installed).toContain(chapter.nodes[0].voice);
+  },
+);
+
+it('keeps a failed online transfer retryable instead of installing a blank scene', async () => {
+  const recipe = catalog.getDynamicRecipe(episode.id)!;
+  if (recipe.kind !== 'ba-live') throw Error('Expected live recipe');
+  recipe.mediaCatalogUrl = root + '/MediaResources/Catalog/MediaCatalog.json';
+  recipe.bundleCatalogUrl = undefined;
+  recipe.cachedTables = {
+    backgrounds: [{ Name: 1, BGFileName: 'UIs/BG_Test' }],
+  };
+  recipe.cachedSource!.content[0].BGName = 1;
+  await expect(
+    importDynamicBaChapter(
+      episode,
+      undefined,
+      new AbortController().signal,
+      () => {},
+      {
+        fetchImpl: async () =>
+          Response.json({
+            Table: {
+              'uis/bg_test': {
+                path: 'Prologue/UIs/BG_Test.jpg',
+                Bytes: 1,
+                Crc: 123,
+              },
+            },
+          }),
+        prepareCatalogAsset: async () => {
+          throw Error('Transfer interrupted');
+        },
+      },
+    ),
+  ).rejects.toThrow('Transfer interrupted');
+  expect(files.has(episode.content!.sceneUrl!)).toBe(false);
+});
+
+it('keeps a live chapter readable when a bundled sound cannot be decoded', async () => {
+  const recipe = catalog.getDynamicRecipe(episode.id)!;
+  if (recipe.kind !== 'ba-live') throw Error('Expected live recipe');
+  recipe.cachedSource!.content[0].Sound = 'SE_Cartoon_02';
+  const member =
+    'prologgroup-assets-_mx-addressableasset-audio-sfx_scenarioeffect-_mxprolog-2025-07-02_assets_all_abcdef.bundle';
+  const diagnostics = vi.spyOn(catalog, 'updateEpisodeDiagnostics');
+  await importDynamicBaChapter(
+    episode,
+    [new File([zipSync({ [member]: Uint8Array.of(4) })], 'pack.zip')],
+    new AbortController().signal,
+    () => {},
+  );
+  expect(diagnostics).toHaveBeenCalledWith(
+    episode.id,
+    expect.arrayContaining([
+      expect.objectContaining({ code: 'unsupported-sound' }),
+    ]),
+  );
+  const scene = await files.get(episode.content!.sceneUrl!)!.json();
+  expect(scene.assets.sounds).toEqual({});
+  expect(scene.steps[0].rows[0].TextJp).toBe('こんにちは');
+});
+
+it.each(['BGName', 'BGMId'])(
+  'rejects unresolved online %s before preparing any media',
+  async (field) => {
+    const recipe = catalog.getDynamicRecipe(episode.id)!;
+    if (recipe.kind !== 'ba-live') throw Error('Expected live recipe');
+    recipe.cachedSource!.content[0][field] = 42;
+    const prepareCatalogAsset = vi.fn();
+    await expect(
+      importDynamicBaChapter(
+        episode,
+        undefined,
+        new AbortController().signal,
+        () => {},
+        { fetchImpl: async () => Response.json({}), prepareCatalogAsset },
+      ),
+    ).rejects.toThrow(/Missing Blue Archive (background|bgm): 42/);
+    expect(prepareCatalogAsset).not.toHaveBeenCalled();
+    expect(files.size).toBe(0);
+  },
+);
+
+it('reuses only verified live outputs for the same origin, size and CRC', async () => {
+  const recipe = catalog.getDynamicRecipe(episode.id)!;
+  if (recipe.kind !== 'ba-live') throw Error('Expected live recipe');
+  recipe.mediaCatalogUrl = root + '/media.json';
+  recipe.bundleCatalogUrl = undefined;
+  recipe.cachedTables = { backgrounds: [{ Name: 1, BGFileName: 'BG_Test' }] };
+  recipe.cachedSource!.content[0].BGName = 1;
+  const prepareCatalogAsset = vi.fn(async () => ({
+    kind: 'bytes' as const,
+    bytes: Uint8Array.of(42),
+    verified: true as const,
+    sha256: 'fixture',
+  }));
+  const install = (crc: number) =>
+    importDynamicBaChapter(
+      episode,
+      undefined,
+      new AbortController().signal,
+      () => {},
+      {
+        fetchImpl: async () =>
+          Response.json({
+            Table: { bg: { path: 'Prologue/BG_Test.jpg', Bytes: 1, Crc: crc } },
+          }),
+        prepareCatalogAsset,
+      },
+    );
+  await install(12);
+  await install(12);
+  expect(prepareCatalogAsset).toHaveBeenCalledTimes(1);
+  await install(13);
+  expect(prepareCatalogAsset).toHaveBeenCalledTimes(2);
+  files.set(prefix + '/media/bg_1.jpg', new Response(Uint8Array.of(43)));
+  await install(13);
+  expect(prepareCatalogAsset).toHaveBeenCalledTimes(3);
 });

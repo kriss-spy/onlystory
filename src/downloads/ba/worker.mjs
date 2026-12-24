@@ -14,6 +14,8 @@ import {
 import { compileStory } from '../../../scripts/ba-story.mjs';
 import { localizeBaChapter } from '../../../scripts/ba-localization.mjs';
 import { compileBaScenes } from '../../../scripts/ba-scenes.mjs';
+import { assertBaAssets } from './completeness.ts';
+import { reconcileLiveAudio } from '../../playback/ba/live-media.ts';
 import { canonicalBaScript } from '../../playback/ba/script.ts';
 import setupsBase64 from './vorbis/setups.json';
 import { fsbAudio } from './fsb-audio.mjs';
@@ -212,7 +214,17 @@ export async function processBundle({
         produced.push(file);
         onOutputDone?.(file);
       } else if (output.kind === 'vorbis') {
-        const converted = fsbAudio(asset.data.audioData, setups);
+        let converted;
+        try {
+          converted = fsbAudio(asset.data.audioData, setups);
+        } catch (error) {
+          if (!tolerant) throw error;
+          diagnostics.push({
+            code: 'unsupported-sound',
+            detail: output.name + ': ' + error.message,
+          });
+          continue;
+        }
         audio.push({
           url: output.url,
           frames: converted.frames,
@@ -751,8 +763,11 @@ export async function run({
       }
     }
 
-    if (!tolerant && produced.length !== recipe.outputs.length)
-      throw Error('Incomplete chapter');
+    if (!tolerant || recipe.requireComplete) {
+      const written = new Set(produced.map((file) => file.url));
+      const missing = recipe.outputs.find((output) => !written.has(output.url));
+      if (missing) throw Error('Incomplete chapter: ' + missing.url);
+    }
 
     const { source, names } = recipe.inlineSource
       ? recipe.inlineSource
@@ -784,7 +799,7 @@ export async function run({
       chapter.id = recipe.episode.id;
     }
     const assets = structuredClone(recipe.assets);
-    if (recipe.inlineSource && tolerant) {
+    if (recipe.inlineSource && tolerant && !recipe.requireComplete) {
       const available = new Set(produced.map((file) => file.url));
       for (const [id, background] of Object.entries(assets.backgrounds)) {
         if (!available.has(background.url)) delete assets.backgrounds[id];
@@ -802,7 +817,7 @@ export async function run({
       try {
         model = await extractLiveSpine(plan, originalBytes, ensureTextureInit);
       } catch (error) {
-        if (!tolerant) throw error;
+        if (!tolerant || recipe.requireComplete) throw error;
         diagnostics.push({
           code: 'missing-character-model',
           detail: plan.model + ': ' + error.message,
@@ -856,6 +871,9 @@ export async function run({
       localizeBaChapter(chapter, source, english.source, english.names);
     }
     assets.files = produced;
+    if (recipe.inlineSource && tolerant && !recipe.requireComplete)
+      reconcileLiveAudio(assets);
+    assertBaAssets(assets);
     const program = compileBaScenes(source, chapter, assets, { tolerant });
     const allDiagnostics = [
       ...diagnostics,
@@ -895,6 +913,7 @@ export async function run({
       if (font) node.scene.fontScale = Number(font[1]) / 80;
     }
     if (allDiagnostics.length) program.diagnostics = allDiagnostics;
+    if (recipe.inlineSource) program.localImport = !recipe.requireComplete;
 
     // Commit chapter metadata directly to onlystory.media.v1 only after all
     // pinned inputs and derived outputs have succeeded.

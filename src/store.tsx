@@ -43,7 +43,9 @@ import {
   type SyncGameId,
 } from './downloads/startup-sync';
 import type { BaRegion } from './downloads/ba-config';
-import { loadEpisode } from './content';
+import { loadEpisode, episodeById } from './content';
+import { verifyBaInstallation } from './downloads/ba/completeness';
+import { canRepairBa } from './downloads/ba/repair';
 import {
   HISTORY_KEY,
   restoreTransfers,
@@ -298,15 +300,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let active = true;
     void (async () => {
       if (!('caches' in window)) return;
-      await migrateMediaCache().catch(() => {});
+      await Promise.all([
+        migrateMediaCache().catch(() => {}),
+        hydrateUserCatalog(),
+      ]);
       const cache = await caches.open(CACHE_NAME);
-      const missing: string[] = [];
+      const missing = new Map<string, boolean>();
       const checked = new Map<string, boolean>();
-      for (const [id, installation] of Object.entries(
-        latestData.current.installations ?? {},
-      )) {
-        if (!latestData.current.installed[id]) continue;
+      const scanned = latestData.current;
+      for (const id of Object.keys(scanned.installed)) {
+        const installation = scanned.installations?.[id];
+        if (!active) return;
+        if (!latestData.current.installed[id] || controllers.has(id)) continue;
+        const episode = episodeById(id);
+        const ba =
+          episode?.content?.format === 'ba-text-v1' && episode.content.sceneUrl
+            ? episode
+            : undefined;
+        if (!installation) {
+          if (ba && canRepairBa(ba)) missing.set(id, true);
+          continue;
+        }
         try {
+          if (ba) {
+            await verifyBaInstallation(cache, ba, installation.files);
+            continue;
+          }
           for (const url of await installationFiles(
             cache,
             id,
@@ -316,22 +335,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (!checked.has(url))
               checked.set(url, !!(await matchMedia(cache, url)));
             if (!checked.get(url)) {
-              missing.push(id);
+              missing.set(id, false);
               break;
             }
           }
         } catch {
-          missing.push(id);
+          missing.set(id, !!ba && canRepairBa(ba));
         }
       }
-      if (active && missing.length)
-        setData((old) => ({
-          ...old,
-          installed: {
-            ...old.installed,
-            ...Object.fromEntries(missing.map((id) => [id, false])),
-          },
-        }));
+      if (active && missing.size)
+        setData((old) => {
+          const installed = { ...old.installed };
+          const installations = { ...old.installations };
+          for (const [id, repair] of missing) {
+            if (
+              !installed[id] ||
+              controllers.has(id) ||
+              installations[id] !== scanned.installations?.[id]
+            )
+              continue;
+            installed[id] = false;
+            if (repair)
+              installations[id] = {
+                ...(installations[id] ?? { files: [], voices: [] }),
+                repairPending: true,
+              };
+          }
+          return { ...old, installed, installations };
+        });
     })().catch(() => {});
     return () => {
       active = false;
@@ -531,7 +562,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 })),
             );
           }
+          const directBa =
+            directFiles && episode.content?.format === 'ba-text-v1';
+          if (directBa && directFiles) {
+            bytes = total = await verifyBaInstallation(
+              cache,
+              catalogEpisode,
+              directFiles,
+              controller.signal,
+            );
+          }
           if (
+            directBa ||
             episode.content?.format === 'pjsk-text-v1' ||
             episode.content?.format === 'gfl1-story-v1'
           )
@@ -694,10 +736,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           };
 
           const sceneUrl = episode.content?.sceneUrl;
-          if (sceneUrl && queued.has(sceneUrl)) {
+          if (!directBa && sceneUrl && queued.has(sceneUrl)) {
             await processAssetPath(sceneUrl, controller.signal);
           }
-          const remaining = paths.filter((path) => path !== sceneUrl);
+          const remaining = directBa
+            ? []
+            : paths.filter((path) => path !== sceneUrl);
           const failure = new AbortController();
           const combinedSignal = AbortSignal.any([
             controller.signal,
@@ -743,7 +787,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   [episode.id]: {
                     files: [
                       ...new Set([
-                        ...(compactInventory || !old.installed[episode.id]
+                        ...(compactInventory ||
+                        isBaImport(catalogEpisode) ||
+                        !old.installed[episode.id]
                           ? []
                           : (old.installations?.[episode.id]?.files ?? [])),
                         ...installationPaths,
@@ -832,7 +878,45 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [notify, navigate, localLibrary],
   );
-  const cancel = useCallback((id: string) => controllers.get(id)?.abort(), []);
+  const attemptedRepairs = useRef(new Set<string>());
+  useEffect(() => {
+    if (!window.onlystoryDesktop) return;
+    const repair = () => {
+      if (navigator.onLine === false) return;
+      for (const [id, installation] of Object.entries(
+        data.installations ?? {},
+      )) {
+        if (
+          !installation.repairPending ||
+          data.installed[id] ||
+          controllers.has(id) ||
+          attemptedRepairs.current.has(id)
+        )
+          continue;
+        const episode = episodeById(id);
+        if (!episode || !canRepairBa(episode)) continue;
+        attemptedRepairs.current.add(id);
+        download(episode);
+      }
+    };
+    repair();
+    window.addEventListener('online', repair);
+    return () => window.removeEventListener('online', repair);
+  }, [data.installations, data.installed, download, userCatalog]);
+  const cancel = useCallback((id: string) => {
+    controllers.get(id)?.abort();
+    setData((old) => {
+      const item = old.installations?.[id];
+      if (!item?.repairPending) return old;
+      return {
+        ...old,
+        installations: {
+          ...old.installations,
+          [id]: { ...item, repairPending: false },
+        },
+      };
+    });
+  }, []);
   const remove = useCallback(
     (input: Episode | Episode[]) => {
       const items = Array.isArray(input) ? input : [input];

@@ -190,6 +190,55 @@ version with an inaccessible catalog. Each sync retries live discovery.
 Unchanged versions and roots skip the database transfer. A failed integrity
 check or import leaves the saved version and stories intact.
 
+## Download verification and repair
+
+Pinned recipes and live chapters share the transfer queue and the extraction
+worker. Two chapters can be in flight through commit, with at most eight
+concurrent original-file requests. Canceling a chapter releases its subscriptions.
+Already-started desktop requests may finish and populate the verified disk cache.
+
+An online import must resolve required backgrounds and music and produce every
+planned output and model. The worker checks media references before publishing
+the scene. The installer then compares the saved chapter and scene, their media
+inventory and the stored file sizes before marking the story downloaded.
+A local folder can intentionally contain only some assets. Such imports record
+diagnostics and omit unavailable cues.
+
+At startup the reader checks existing installations, including older live
+downloads that recorded failed transfers. On desktop it queues repairs for
+incomplete stories with an available online source. Offline repairs wait for
+connectivity. A failed repair can be retried manually or on the next launch.
+Canceling the repair clears its automatic retry flag. User-supplied folders
+still require the original files. Repair keeps reading progress and bookmarks.
+
+## Daily live reader check
+
+The JP compatibility workflow runs the database audit and a Chromium smoke test
+before applying catalog updates. To reproduce it on Linux, install Playwright
+Chromium with `npx playwright install --with-deps chromium` and run
+`xvfb-run -a npm run check:ba-compat -- --reader`.
+
+The smoke test discovers event openings from the current JP database and plans
+both the newest dated event and the Start Your Engines! prologue (group 10058005) against the current media and bundle catalogs. It checks paths and
+references for the reported BGM 242 regression. It downloads only the prologue
+backgrounds, verifies size and CRC, imports the chapter through the local
+folder worker, then reloads the reader with network media blocked. Audio and
+character packs are checked by reference only. Failures block automatic
+updates and appear in the compatibility tracking issue.
+
+## Live collections
+
+Scripts without a matching story or event record remain available under
+**Story type → Unclassified**, in searches and through existing links. This
+keeps numbered script groups out of the default collection list and event
+filter. Recognized Decagrammaton chapters still appear under Main story.
+The reader applies the same classification to previously synced libraries.
+
+The catalog also bundles the JP 1.76 lobby backgrounds and title logos for live
+events 864–866. Their source packs, texture names and hashes are recorded in
+`src/cover-art.json`. The corresponding thumbnails can ship independently of
+the pinned story snapshot.
+
 ## Live chapter identity
 
 Live discovery estimates the number of passages from text rows. The imported

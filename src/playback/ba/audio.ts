@@ -103,10 +103,9 @@ export class BaAudio {
   playSound(name: string) {
     if (this.disposed || !name) return;
     const url = this.assets.sounds[name];
-    if (!url) {
-      this.report(`Original sound unavailable: ${name}`);
-      return;
-    }
+    // Unresolved cues are recorded in the compiler diagnostics. Retrying
+    // the scene cannot recover a sound absent from the installed package.
+    if (!url) return;
     const revision = this.soundRevision;
     void this.buffer(url)
       .then((buffer) => {

@@ -159,7 +159,12 @@ export function CatalogPage() {
               event.stories.some((story) => !isRead(data, story))) &&
             (view !== 'read' ||
               event.stories.every((story) => isRead(data, story))) &&
-            (category === 'all' || event.category === category) &&
+            (category === 'all'
+              ? event.category !== 'Unclassified' ||
+                !!matches ||
+                view === 'installed' ||
+                view === 'read'
+              : event.category === category) &&
             (group === 'all' ||
               event.stories.some((story) => story.group === group)) &&
             (school === 'all' ||
@@ -557,18 +562,25 @@ export function CatalogPage() {
                     })}
                   </>
                 ) : (
-                  categories.map((value) => (
-                    <option key={value} value={value}>
-                      {t(value)}
-                      {game.id === 'ba'
-                        ? t(' ({value0})', {
-                            value0: events.filter(
-                              (event) => event.category === value,
-                            ).length,
-                          })
-                        : ''}
-                    </option>
-                  ))
+                  categories
+                    .filter(
+                      (value) =>
+                        value !== 'Unclassified' ||
+                        category === value ||
+                        events.some((event) => event.category === value),
+                    )
+                    .map((value) => (
+                      <option key={value} value={value}>
+                        {t(value)}
+                        {game.id === 'ba'
+                          ? t(' ({value0})', {
+                              value0: events.filter(
+                                (event) => event.category === value,
+                              ).length,
+                            })
+                          : ''}
+                      </option>
+                    ))
                 )}
               </select>
             </label>

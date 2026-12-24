@@ -7,6 +7,7 @@ export const baStoryCategories = [
   'Mini story',
   'Relationship story',
   'Event',
+  'Unclassified',
 ] as const;
 export function storyCategories(
   game: GameId | undefined,

@@ -123,7 +123,8 @@ export interface Episode {
     | 'Side story'
     | 'Group story'
     | 'Mini story'
-    | 'Relationship story';
+    | 'Relationship story'
+    | 'Unclassified';
   eventType?: 'story' | 'collaboration' | 'special';
   order: number;
   date: string;
@@ -236,7 +237,12 @@ export interface AppData {
   installed: Record<string, boolean>;
   installations?: Record<
     string,
-    { files: string[]; voices: VoiceLanguage[]; variants?: string[] }
+    {
+      files: string[];
+      voices: VoiceLanguage[];
+      variants?: string[];
+      repairPending?: boolean;
+    }
   >;
 }
 
@@ -996,6 +1002,7 @@ export function parseData(input: unknown): AppData {
       )
         data.installations[id] = {
           files: value.files as string[],
+          ...(value.repairPending === true ? { repairPending: true } : {}),
           voices: value.voices.filter(
             (voice): voice is VoiceLanguage =>
               voice === 'zh-CN' || voice === 'ja',

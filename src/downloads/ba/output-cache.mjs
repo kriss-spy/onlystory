@@ -14,7 +14,11 @@ async function receiptKey(recipe, output) {
   ]);
   const inputs = recipe.inputs
     .filter((i) => ids.has(i.id))
-    .map((i) => ({ id: i.id, sha256: i.sha256 }));
+    .map((i) =>
+      i.sha256
+        ? { id: i.id, sha256: i.sha256 }
+        : { id: i.id, url: i.url, bytes: i.bytes, crc: i.crc },
+    );
   return (
     '/__onlystory/ba-output-v1/' +
     (await sha256(utf8Encoder.encode(JSON.stringify({ output, inputs }))))
@@ -78,6 +82,8 @@ export async function inspectBaOutputs(recipe, alreadyReused = []) {
   ]);
   const knownByUrl = new Map(alreadyReused.map((file) => [file.url, file]));
   const required = new Set([recipe.story, recipe.characters]);
+  for (const model of recipe.models ?? [])
+    for (const part of model.parts) required.add(part.input);
   const dbChecks = [];
   if (recipe.source || recipe.localization) {
     const { cachedDatabaseChapter } = await import('./source-cache.mjs');

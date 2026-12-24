@@ -580,7 +580,23 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
         urls.add(url);
       }
       const chapter = await cache.get(episode.content!.url)!.clone().json();
+      // Old tolerant downloads persisted planned audio even when no media
+      // made it into the installation. They must still open offline.
+      const sceneUrl = episode.content!.sceneUrl!;
+      const scene = await cache.get(sceneUrl)!.json();
+      const media = sceneUrl.replace('scene.json', 'media/');
+      scene.assets.music[242] = { url: media + 'bgm_242.ogg' };
+      scene.assets.sounds.SE_Test = media + 'sfx_SE_Test.ogg';
+      scene.assets.voices.JP_Test = media + 'voice_JP_Test.ogg';
+      chapter.nodes[0].voice = scene.assets.voices.JP_Test;
+      cache.set(sceneUrl, Response.json(scene));
+      cache.set(episode.content!.url, Response.json(chapter));
       const loaded = await loadEpisode(episode, true);
+      expect(loaded.nodes[0].voice).toBeUndefined();
+      const payload = loaded.renderer!.payload as typeof scene;
+      expect(payload.assets.music).toEqual({});
+      expect(payload.assets.sounds).toEqual({});
+      expect(payload.assets.voices).toEqual({});
       expect(episode.entryNodeId).toBe(group + ':0');
       expect(loaded.entryNodeId).toBe(group + ':1');
       expect(loaded.content!.count).toBe(episode.content!.count + 1);
@@ -1096,4 +1112,47 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       db.close();
     }
   });
+});
+
+it('selects the current JP sound archive by bundle name and extracts clips by name', async () => {
+  const { liveSoundPacks } = await import('./ba/live-sounds');
+  const member =
+    'prologdepengroup-assets-_mx-addressableasset-audio-_mxprolog-2025-07-02_assets_all_deadbeef.bundle';
+  const bundleCatalog = parseBaBundleCatalog(
+    {
+      FullPatchPacks: [
+        {
+          PackName: 'FullPatch_Prologue_013.zip',
+          PackSize: 100,
+          Crc: 123,
+          BundleFiles: [{ Name: member }],
+        },
+      ],
+    },
+    'https://prod-clientpatch.bluearchiveyostar.com/test',
+  );
+  const plan = planBaChapterAssets({
+    group: 990001,
+    rows: [
+      {
+        ScriptKr: '#1;em;[!]\n#2;em;[?]',
+        Sound: 'SFX_Emoticon_Motion_Exclaim',
+      },
+    ],
+    characters: [],
+    bundleCatalog,
+    mediaCatalog: [],
+    soundPacks: liveSoundPacks(bundleCatalog),
+  });
+  expect(plan.inputs).toHaveLength(1);
+  expect(plan.outputs).toEqual(
+    ['Exclaim', 'Question'].map((name) =>
+      expect.objectContaining({
+        kind: 'vorbis',
+        member,
+        input: 0,
+        name: 'SFX_Emoticon_Motion_' + name,
+      }),
+    ),
+  );
 });
