@@ -139,6 +139,34 @@
     "zh-CN": "检查更新",
     "ja": "更新を確認"
   },
+  "Check for app updates": {
+    "zh-CN": "检查应用更新",
+    "ja": "アプリの更新を確認"
+  },
+  "Check for updates automatically": {
+    "zh-CN": "自动检查更新",
+    "ja": "更新を自動的に確認"
+  },
+  "Update {version}": {
+    "zh-CN": "更新 {version}",
+    "ja": "更新 {version}"
+  },
+  "Install {version}": {
+    "zh-CN": "安装 {version}",
+    "ja": "{version} をインストール"
+  },
+  "View update": {
+    "zh-CN": "查看更新",
+    "ja": "更新を表示"
+  },
+  "Update ready": {
+    "zh-CN": "更新已就绪",
+    "ja": "更新の準備完了"
+  },
+  "A new version of Onlystory is ready.": {
+    "zh-CN": "新版本 Onlystory 已准备就绪。",
+    "ja": "新しいバージョンの Onlystory の準備ができました。"
+  },
   "Checking for updates…": {
     "zh-CN": "正在检查更新…",
     "ja": "更新を確認中…"

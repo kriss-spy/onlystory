@@ -161,3 +161,77 @@ test('desktop remembers the prerelease channel and requires separate download an
   await restart.click();
   await expect.poll(installed).toBe('yes');
 });
+
+test('desktop auto-checks on startup, prompts once with toast and header pill, and respects opt-out', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (
+      window as Window & { __onlystoryAllowAutoUpdateCheck?: boolean }
+    ).__onlystoryAllowAutoUpdateCheck = true;
+    const updater = {
+      kind: 'linux',
+      async download() {},
+      cancel() {},
+      async install() {
+        return true;
+      },
+    };
+    Object.defineProperty(window, 'onlystoryDesktop', {
+      value: { platform: 'linux', updater },
+    });
+  });
+  let checks = 0;
+  await page.route(api + '/latest', async (route) => {
+    checks++;
+    return route.fulfill({
+      json: {
+        tag_name: 'v99.0.0',
+        assets: [
+          {
+            state: 'uploaded',
+            name: 'Onlystory-99.0.0-linux-x64.tar.gz',
+          },
+        ],
+      },
+    });
+  });
+
+  await page.goto('/games/ba', { waitUntil: 'domcontentloaded' });
+  const toast = page.locator('.toast');
+  await expect(toast).toContainText('Onlystory 99.0.0 is available.');
+  const pill = page.getByRole('button', {
+    name: 'Onlystory 99.0.0 is available.',
+  });
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText('Update 99.0.0');
+  expect(checks).toBe(1);
+
+  // Clicking View update opens Settings -> Library -> App installation directly.
+  await toast.getByRole('button', { name: 'View update' }).click();
+  const section = page.getByRole('region', { name: 'App installation' });
+  await expect(section).toContainText('Onlystory 99.0.0 is available.');
+  await expect(
+    section.getByRole('button', { name: 'Download update' }),
+  ).toBeEnabled();
+
+  // Reloading keeps the subtle header pill once re-checked, without re-popping the toast.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(pill).toBeVisible();
+  await expect(toast).toBeHidden();
+  expect(checks).toBe(2);
+
+  // Disabling automatic checks persists across reloads and makes no GitHub request.
+  await pill.click();
+  const autoToggle = section.getByRole('checkbox', {
+    name: 'Check for updates automatically',
+  });
+  await expect(autoToggle).toBeChecked();
+  await autoToggle.uncheck();
+  await expect(autoToggle).not.toBeChecked();
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(500);
+  expect(checks).toBe(2);
+  await expect(pill).toBeHidden();
+});

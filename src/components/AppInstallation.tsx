@@ -1,8 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import {
-  checkDesktopUpdate,
+  cancelDesktopUpdateDownload,
+  desktopUpdateSnapshot,
   desktopVersion,
+  downloadDesktopUpdate,
+  installDesktopUpdate,
   releasesUrl,
+  runDesktopUpdateCheck,
+  setDesktopUpdateChannel,
+  subscribeDesktopUpdate,
   type UpdateChannel,
 } from '../desktop-updates';
 import {
@@ -16,44 +22,15 @@ import {
 import { useStore } from '../store';
 import { useI18n } from '../i18n';
 
-type Release = Awaited<ReturnType<typeof checkDesktopUpdate>>;
-type UpdateState = {
-  channel: UpdateChannel;
-  release?: Release;
-  status:
-    | 'idle'
-    | 'checking'
-    | 'failed'
-    | 'checked'
-    | 'downloading'
-    | 'canceling'
-    | 'downloadFailed'
-    | 'ready'
-    | 'installing'
-    | 'installFailed';
-  percent?: number;
-};
-
-// Keep the transfer visible when the user returns to Settings.
-let update: UpdateState = { channel: 'stable', status: 'idle' };
-const listeners = new Set<() => void>();
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-function publish(next: UpdateState) {
-  update = next;
-  for (const listener of listeners) listener();
-}
-const snapshot = () => update;
-
 function DesktopUpdates({ downloading }: { downloading: boolean }) {
   const { t } = useI18n();
   const { data, preferences } = useStore();
   const channel = data.preferences.updateChannel ?? 'stable';
-  const state = useSyncExternalStore(subscribe, snapshot);
+  const autoCheck = data.preferences.autoCheckUpdates !== false;
+  const state = useSyncExternalStore(
+    subscribeDesktopUpdate,
+    desktopUpdateSnapshot,
+  );
   const updater = window.onlystoryDesktop?.updater;
   const { status, release, percent } =
     state.channel === channel
@@ -74,47 +51,6 @@ function DesktopUpdates({ downloading }: { downloading: boolean }) {
     updater &&
     release?.available &&
     release.assets.includes(`Onlystory-${release.version}-${suffix}`);
-  async function check() {
-    updater?.cancel();
-    publish({ channel, status: 'checking' });
-    try {
-      const next = await checkDesktopUpdate(desktopVersion, channel);
-      publish({ channel, status: 'checked', release: next });
-    } catch {
-      publish({ channel, status: 'failed' });
-    }
-  }
-  async function download() {
-    if (!updater || !release) return;
-    publish({ channel, release, status: 'downloading', percent: 0 });
-    try {
-      await updater.download(release.tag, channel, (percent) => {
-        if (update.status === 'downloading')
-          publish({ channel, release, status: 'downloading', percent });
-      });
-      publish({
-        channel,
-        release,
-        status: update.status === 'canceling' ? 'checked' : 'ready',
-      });
-    } catch {
-      publish({
-        channel,
-        release,
-        status: update.status === 'canceling' ? 'checked' : 'downloadFailed',
-      });
-    }
-  }
-  async function install() {
-    if (!updater || !release || downloading) return;
-    publish({ channel, release, status: 'installing' });
-    try {
-      if (!(await updater.install()))
-        publish({ channel, release, status: 'ready' });
-    } catch {
-      publish({ channel, release, status: 'installFailed' });
-    }
-  }
   function message() {
     if (status === 'failed')
       return t(
@@ -152,10 +88,9 @@ function DesktopUpdates({ downloading }: { downloading: boolean }) {
           value={channel}
           disabled={busy}
           onChange={(event) => {
-            const next =
+            const next: UpdateChannel =
               event.target.value === 'prerelease' ? 'prerelease' : 'stable';
-            updater?.cancel();
-            publish({ channel: next, status: 'idle' });
+            setDesktopUpdateChannel(next);
             preferences({ updateChannel: next });
           }}
         >
@@ -163,8 +98,21 @@ function DesktopUpdates({ downloading }: { downloading: boolean }) {
           <option value="prerelease">{t('Stable + prereleases')}</option>
         </select>
       </label>
+      <label className="setting toggle">
+        <span>{t('Check for updates automatically')}</span>
+        <input
+          type="checkbox"
+          checked={autoCheck}
+          onChange={(event) =>
+            preferences({ autoCheckUpdates: event.target.checked })
+          }
+        />
+      </label>
       <div className="button-row">
-        <button disabled={busy} onClick={check}>
+        <button
+          disabled={busy}
+          onClick={() => void runDesktopUpdateCheck(channel)}
+        >
           {status === 'checking'
             ? t('Checking for updates…')
             : t('Check for updates')}
@@ -192,22 +140,24 @@ function DesktopUpdates({ downloading }: { downloading: boolean }) {
               />
               <button
                 disabled={status === 'canceling'}
-                onClick={() => {
-                  publish({ ...state, status: 'canceling' });
-                  updater.cancel();
-                }}
+                onClick={cancelDesktopUpdateDownload}
               >
                 {t('Cancel download')}
               </button>
             </>
           ) : ready || status === 'installing' ? (
-            <button disabled={busy || downloading} onClick={install}>
+            <button
+              disabled={busy || downloading}
+              onClick={() => void installDesktopUpdate(downloading)}
+            >
               {updater.kind === 'setup'
                 ? t('Open installer')
                 : t('Restart and update')}
             </button>
           ) : (
-            <button onClick={download}>{t('Download update')}</button>
+            <button onClick={() => void downloadDesktopUpdate(channel)}>
+              {t('Download update')}
+            </button>
           )}
         </div>
       )}

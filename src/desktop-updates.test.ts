@@ -1,10 +1,23 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { compareVersions } from '../desktop/release-version.mjs';
-import { checkDesktopUpdate, releasesUrl } from './desktop-updates';
+import {
+  AUTO_UPDATE_CHECK_INTERVAL_MS,
+  checkDesktopUpdate,
+  desktopUpdateSnapshot,
+  releasesUrl,
+  resetDesktopUpdatesForTests,
+  runDesktopUpdateCheck,
+  scheduleDesktopUpdateCheck,
+  setDesktopUpdateChannel,
+} from './desktop-updates';
 
 const api = 'https://api.github.com/repos/kriss-spy/onlystory/releases';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  resetDesktopUpdatesForTests();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it.each([
   ['0.3.9', 'v0.3.10', true],
@@ -188,4 +201,106 @@ it('orders SemVer identifiers numerically or lexically and ignores build metadat
       compareVersions('1.0.0-' + order[index - 1], '1.0.0-' + order[index]),
     ).toBeLessThan(0);
   expect(compareVersions('1.0.0-rc.1+build.1', 'v1.0.0-rc.1+build.2')).toBe(0);
+});
+
+it('throttles silent background checks, fails quietly offline, and re-checks after 4 hours', async () => {
+  let clock = 1_000_000;
+  const fetch = vi.fn(async () => Response.json({ tag_name: 'v99.0.0' }));
+  vi.stubGlobal('fetch', fetch);
+
+  // Offline silent check makes no request and leaves state idle.
+  const offline = await runDesktopUpdateCheck('stable', {
+    silent: true,
+    isOnline: () => false,
+    now: () => clock,
+  });
+  expect(offline).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(desktopUpdateSnapshot().status).toBe('idle');
+
+  // Online silent check succeeds and updates shared state.
+  const first = await runDesktopUpdateCheck('stable', {
+    silent: true,
+    current: '0.4.2',
+    isOnline: () => true,
+    now: () => clock,
+  });
+  expect(first?.available).toBe(true);
+  expect(desktopUpdateSnapshot()).toMatchObject({
+    channel: 'stable',
+    status: 'checked',
+    release: expect.objectContaining({ tag: 'v99.0.0', available: true }),
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  // Within 4 hours, silent checks reuse cached result without hitting GitHub.
+  clock += AUTO_UPDATE_CHECK_INTERVAL_MS - 1000;
+  await runDesktopUpdateCheck('stable', {
+    silent: true,
+    current: '0.4.2',
+    isOnline: () => true,
+    now: () => clock,
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  // After 4 hours, a silent error leaves the prior checked state intact (no error banner).
+  clock += 2000;
+  fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  const failed = await runDesktopUpdateCheck('stable', {
+    silent: true,
+    current: '0.4.2',
+    isOnline: () => true,
+    now: () => clock,
+  });
+  expect(failed).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(desktopUpdateSnapshot().status).toBe('checked');
+  expect(desktopUpdateSnapshot().release?.tag).toBe('v99.0.0');
+
+  // Switching channel resets shared state cleanly.
+  setDesktopUpdateChannel('prerelease');
+  expect(desktopUpdateSnapshot()).toEqual({
+    channel: 'prerelease',
+    status: 'idle',
+  });
+});
+
+it('schedules silent desktop update checks only when enabled and outside browser-test mode', async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn(async () => Response.json({ tag_name: 'v99.0.0' }));
+  vi.stubGlobal('fetch', fetch);
+
+  // Disabled or browser-test mode skips unsolicited network requests.
+  const stopDisabled = scheduleDesktopUpdateCheck({
+    channel: 'stable',
+    enabled: false,
+    delayMs: 10,
+    isDesktop: () => true,
+    isBrowserTest: () => false,
+  });
+  const stopBrowserTest = scheduleDesktopUpdateCheck({
+    channel: 'stable',
+    enabled: true,
+    delayMs: 10,
+    isDesktop: () => true,
+    isBrowserTest: () => true,
+  });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fetch).not.toHaveBeenCalled();
+  stopDisabled();
+  stopBrowserTest();
+
+  // Enabled desktop mode runs deferred silent check.
+  const stop = scheduleDesktopUpdateCheck({
+    channel: 'stable',
+    enabled: true,
+    delayMs: 50,
+    isDesktop: () => true,
+    isBrowserTest: () => false,
+    isOnline: () => true,
+  });
+  await vi.advanceTimersByTimeAsync(60);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(desktopUpdateSnapshot().release?.tag).toBe('v99.0.0');
+  stop();
 });

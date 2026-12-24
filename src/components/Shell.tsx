@@ -6,9 +6,11 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   AlertCircle,
+  ArrowUpCircle,
   BookOpen,
   PanelsTopLeft,
   ChevronDown,
@@ -38,6 +40,15 @@ import {
   catalogSyncSummary,
   type CatalogSyncSnapshot,
 } from '../downloads/startup-sync';
+import {
+  desktopUpdateSnapshot,
+  hasPromptedDesktopUpdate,
+  markDesktopUpdatePrompted,
+  runDesktopUpdateCheck,
+  scheduleDesktopUpdateCheck,
+  subscribeDesktopUpdate,
+} from '../desktop-updates';
+import { appSnapshot, subscribeApp } from '../pwa';
 import { readerCommand, UiContext } from '../ui';
 import type { GlobalPanel, ReaderCommand } from '../ui';
 import { IconButton, Panel } from './Primitives';
@@ -73,11 +84,30 @@ function ShellContent({ children }: { children: ReactNode }) {
   const selection = useDownloadSelection();
   const location = useLocation();
   const navigate = useNavigate();
-  const { data, catalogSync, checkForCatalogUpdates } = useStore();
+  const { data, catalogSync, checkForCatalogUpdates, notify } = useStore();
+  const desktopUpdate = useSyncExternalStore(
+    subscribeDesktopUpdate,
+    desktopUpdateSnapshot,
+  );
+  const app = useSyncExternalStore(subscribeApp, appSnapshot);
   const [panel, setPanel] = useState<GlobalPanel | null>(null);
   const [section, setSection] = useState<SettingsSection>('Reading');
+  const pwaPrompted = useRef(false);
   const focus = useRef<HTMLElement | null>(null);
   const inReader = location.pathname.startsWith('/read/');
+  const updateChannel = data.preferences.updateChannel ?? 'stable';
+  const autoCheckUpdates = data.preferences.autoCheckUpdates !== false;
+  const availableDesktopRelease =
+    typeof window !== 'undefined' &&
+    window.onlystoryDesktop &&
+    desktopUpdate.channel === updateChannel &&
+    desktopUpdate.release?.available
+      ? desktopUpdate.release
+      : undefined;
+  const pwaUpdateReady =
+    typeof window !== 'undefined' &&
+    !window.onlystoryDesktop &&
+    app.updateReady;
   const routeGame = gameById(
     location.pathname.match(/^\/(?:games|read)\/([^/]+)/)?.[1],
   )?.id;
@@ -106,7 +136,55 @@ function ShellContent({ children }: { children: ReactNode }) {
     setSection('Reading');
     setPanel(name);
   }, []);
+  const openSection = useCallback((name: SettingsSection) => {
+    focus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setSection(name);
+    setPanel('settings');
+  }, []);
   const close = useCallback(() => setPanel(null), []);
+  useEffect(() => {
+    const allowInBrowserTest =
+      typeof window !== 'undefined' &&
+      Boolean(
+        (window as Window & { __onlystoryAllowAutoUpdateCheck?: boolean })
+          .__onlystoryAllowAutoUpdateCheck,
+      );
+    return scheduleDesktopUpdateCheck({
+      channel: updateChannel,
+      enabled: autoCheckUpdates,
+      allowInBrowserTest,
+    });
+  }, [updateChannel, autoCheckUpdates]);
+  useEffect(() => {
+    if (inReader || panel === 'settings') return;
+    if (
+      availableDesktopRelease &&
+      !hasPromptedDesktopUpdate(availableDesktopRelease.tag)
+    ) {
+      markDesktopUpdatePrompted(availableDesktopRelease.tag);
+      notify(
+        'Onlystory {version} is available.',
+        { label: 'View update', run: () => openSection('Library') },
+        { version: availableDesktopRelease.version },
+      );
+    } else if (pwaUpdateReady && !pwaPrompted.current) {
+      pwaPrompted.current = true;
+      notify('A new version of Onlystory is ready.', {
+        label: 'View update',
+        run: () => openSection('Library'),
+      });
+    }
+  }, [
+    availableDesktopRelease,
+    pwaUpdateReady,
+    inReader,
+    panel,
+    notify,
+    openSection,
+  ]);
   useEffect(() => {
     setPanel(null);
   }, [location.pathname]);
@@ -246,6 +324,19 @@ function ShellContent({ children }: { children: ReactNode }) {
         run: () => void checkForCatalogUpdates(),
         shortcut: '',
       },
+      ...(typeof window !== 'undefined' && window.onlystoryDesktop
+        ? [
+            {
+              label: 'Check for app updates',
+              icon: ArrowUpCircle,
+              run: () => {
+                openSection('Library');
+                void runDesktopUpdateCheck(updateChannel);
+              },
+              shortcut: '',
+            },
+          ]
+        : []),
       {
         label: inReader ? 'Reader settings' : 'General settings',
         icon: Settings2,
@@ -283,7 +374,9 @@ function ShellContent({ children }: { children: ReactNode }) {
       checkForCatalogUpdates,
       inReader,
       navigate,
+      openSection,
       selection.press,
+      updateChannel,
       game,
       location.pathname,
     ],
@@ -333,6 +426,48 @@ function ShellContent({ children }: { children: ReactNode }) {
               <DownloadNav />
             </nav>
             <div className="app-tools">
+              {availableDesktopRelease ? (
+                <button
+                  type="button"
+                  className="sync-status-button"
+                  data-sync-status="updated"
+                  aria-label={t(
+                    desktopUpdate.status === 'ready'
+                      ? 'Onlystory {version} is ready to install.'
+                      : 'Onlystory {version} is available.',
+                    { version: availableDesktopRelease.version },
+                  )}
+                  title={t(
+                    desktopUpdate.status === 'ready'
+                      ? 'Onlystory {version} is ready to install.'
+                      : 'Onlystory {version} is available.',
+                    { version: availableDesktopRelease.version },
+                  )}
+                  onClick={() => openSection('Library')}
+                >
+                  <ArrowUpCircle size={15} aria-hidden="true" />
+                  <span className="sync-status-label">
+                    {t(
+                      desktopUpdate.status === 'ready'
+                        ? 'Install {version}'
+                        : 'Update {version}',
+                      { version: availableDesktopRelease.version },
+                    )}
+                  </span>
+                </button>
+              ) : pwaUpdateReady ? (
+                <button
+                  type="button"
+                  className="sync-status-button"
+                  data-sync-status="updated"
+                  aria-label={t('A new version of Onlystory is ready.')}
+                  title={t('A new version of Onlystory is ready.')}
+                  onClick={() => openSection('Library')}
+                >
+                  <ArrowUpCircle size={15} aria-hidden="true" />
+                  <span className="sync-status-label">{t('Update ready')}</span>
+                </button>
+              ) : null}
               {catalogSync.status !== 'idle' &&
               catalogSync.status !== 'up-to-date' ? (
                 <CatalogSyncIndicator
@@ -367,7 +502,7 @@ function ShellContent({ children }: { children: ReactNode }) {
           returnFocus={focus.current}
         >
           <Settings
-            key={location.pathname}
+            key={`${location.pathname}:${section}`}
             initialSection={section}
             onNavigate={close}
           />

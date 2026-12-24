@@ -222,6 +222,7 @@ export interface Preferences {
   textVariant: 'male' | 'female';
   playerName: string;
   autoSyncOnStartup?: boolean;
+  autoCheckUpdates?: boolean;
   startupGame?: GameId;
   updateChannel?: 'stable' | 'prerelease';
 }
@@ -259,6 +260,7 @@ export const defaultPreferences: Preferences = {
   textVariant: 'male',
   playerName: '指挥官',
   autoSyncOnStartup: true,
+  autoCheckUpdates: true,
   updateChannel: 'stable',
 };
 export const emptyData = (): AppData => ({
@@ -865,6 +867,7 @@ export function parseData(input: unknown): AppData {
       'reducedMotion',
       'chaptersOpen',
       'autoSyncOnStartup',
+      'autoCheckUpdates',
     ] as const)
       if (typeof p[key] === 'boolean') data.preferences[key] = p[key];
     // Migrate the previous sample-voice mute without losing the user's choice.
