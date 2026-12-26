@@ -482,6 +482,7 @@ export async function downloadDynamicPjskChapter(
     string,
     { url: string; sourceUrl?: string; sha256: string; bytes: number }
   >();
+  // Keep deduplication for the full chapter without pinning completed downloads.
   const urlCache = new Map<
     string,
     Promise<{
@@ -489,7 +490,6 @@ export async function downloadDynamicPjskChapter(
       sourceUrl: string;
       sha256: string;
       bytes: number;
-      data: Uint8Array<ArrayBuffer>;
     }>
   >();
 
@@ -510,7 +510,6 @@ export async function downloadDynamicPjskChapter(
       }),
     );
     storedFiles.set(url, { url, sourceUrl, sha256, bytes: bytes.byteLength });
-    return { url, sha256, bytes: bytes.byteLength, data: bytes };
   };
 
   const fetchAndStore = (sourceUrl: string) => {
@@ -555,11 +554,18 @@ export async function downloadDynamicPjskChapter(
         bytes: bytes.byteLength,
       };
       storedFiles.set(localUrl, record);
-      return { ...record, data: bytes };
+      return record;
     })();
     urlCache.set(sourceUrl, job);
     void job.catch(() => urlCache.delete(sourceUrl));
     return job;
+  };
+
+  // Each model rewrite needs its own mutable copy, even for a shared URL.
+  const readStoredJson = async (url: string) => {
+    const response = await cache.match(url);
+    if (!response) throw new Error(`Missing cached JSON: ${url}`);
+    return response.json();
   };
 
   const fetchFirstAvailable = async (candidates: string[]) => {
@@ -578,9 +584,10 @@ export async function downloadDynamicPjskChapter(
 
   // 1. Fetch scenario JSON
   const scenarioFile = await fetchAndStore(recipe.scenarioUrl);
-  const source = JSON.parse(
-    new TextDecoder().decode(scenarioFile.data),
-  ) as Record<string, any>;
+  const source = (await readStoredJson(scenarioFile.url)) as Record<
+    string,
+    any
+  >;
   const decoded = decodeScenario(source, recipe.scenarioId);
 
   // 2. Fetch character metadata and Live2D model index (best-effort)
@@ -716,7 +723,7 @@ export async function downloadDynamicPjskChapter(
     try {
       const modelBase = `${PJSK_LIVE2D_BASE}live2d/model/${modelEntry.modelPath}/`;
       const modelFile = await fetchAndStore(modelBase + modelEntry.modelFile);
-      const settings = JSON.parse(new TextDecoder().decode(modelFile.data)) as {
+      const settings = (await readStoredJson(modelFile.url)) as {
         FileReferences: {
           Textures: string[];
           Motions?: Record<string, { File: string }[]>;
