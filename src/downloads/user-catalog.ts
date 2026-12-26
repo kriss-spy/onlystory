@@ -97,7 +97,27 @@ let snapshot: UserCatalogSnapshot = readLocalFallback() ?? emptySnapshot();
 let revision = 0;
 let hydrated = false;
 let hydratingPromise: Promise<UserCatalogSnapshot> | null = null;
+let persistedSourceParts: number | null = null;
 const listeners = new Set<() => void>();
+
+function diagnosticsEqual(
+  a: CompilerDiagnostic[] | undefined,
+  b: CompilerDiagnostic[] | undefined,
+): boolean {
+  const left = a?.length ? a : undefined;
+  const right = b?.length ? b : undefined;
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (
+      left[i].code !== right[i].code ||
+      left[i].detail !== right[i].detail ||
+      left[i].row !== right[i].row
+    )
+      return false;
+  }
+  return true;
+}
 
 function notifyListeners() {
   revision++;
@@ -235,8 +255,10 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
         req.onsuccess = () => {
           if (!req.result) return;
           loaded = normalizeSnapshot(req.result);
+          const partCount = req.result.sourceParts ?? 0;
+          persistedSourceParts = partCount;
           // Older snapshots already contain the source rows inline.
-          for (let part = 0; part < (req.result.sourceParts ?? 0); part++) {
+          for (let part = 0; part < partCount; part++) {
             const read = store.get(['ba-source', part]);
             read.onsuccess = () => {
               for (const [id, source] of read.result ?? []) {
@@ -258,9 +280,13 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
   }
 }
 
-async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
+async function writeIdb(
+  value: UserCatalogSnapshot,
+  writeSources = true,
+): Promise<boolean> {
   const db = await openIdb();
   if (!db) return false;
+  const mustWriteSources = writeSources || persistedSourceParts === null;
   try {
     return await new Promise<boolean>((resolve) => {
       const tx = db.transaction(USER_CATALOG_STORE, 'readwrite');
@@ -275,22 +301,28 @@ async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
             (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
             recipe.cachedSource
           ) {
-            sources.push([id, recipe.cachedSource]);
+            if (mustWriteSources) sources.push([id, recipe.cachedSource]);
             recipes[id] = { ...recipe, cachedSource: undefined };
           }
         }
-        store.delete(
-          IDBKeyRange.bound(['ba-source', 0], ['ba-source', Infinity]),
-        );
-        let sourceParts = 0;
-        const batchSize = 128;
-        for (let start = 0; start < sources.length; start += batchSize)
-          store.put(sources.slice(start, start + batchSize), [
-            'ba-source',
-            sourceParts++,
-          ]);
+        let sourceParts = persistedSourceParts ?? 0;
+        if (mustWriteSources) {
+          store.delete(
+            IDBKeyRange.bound(['ba-source', 0], ['ba-source', Infinity]),
+          );
+          sourceParts = 0;
+          const batchSize = 128;
+          for (let start = 0; start < sources.length; start += batchSize)
+            store.put(sources.slice(start, start + batchSize), [
+              'ba-source',
+              sourceParts++,
+            ]);
+        }
         store.put({ ...value, recipes, sourceParts }, USER_CATALOG_KEY);
-        tx.oncomplete = () => resolve(true);
+        tx.oncomplete = () => {
+          persistedSourceParts = sourceParts;
+          resolve(true);
+        };
         tx.onerror = () => resolve(false);
         tx.onabort = () => resolve(false);
       } catch {
@@ -303,11 +335,14 @@ async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
   }
 }
 
-async function persistSnapshot(next: UserCatalogSnapshot): Promise<void> {
+async function persistSnapshot(
+  next: UserCatalogSnapshot,
+  options: { writeSources?: boolean } = {},
+): Promise<void> {
   snapshot = next;
   notifyListeners();
   writeLocalFallback(next);
-  await writeIdb(next);
+  await writeIdb(next, options.writeSources ?? true);
 }
 
 export function subscribeUserCatalog(listener: () => void): () => void {
@@ -399,8 +434,11 @@ export async function upsertUserCatalog(
     byId.set(ep.id, ep);
   }
   const nextRecipes = { ...snapshot.recipes };
+  let baSourcesChanged = false;
   for (const [id, recipe] of Object.entries(input.recipes ?? {})) {
     if (input.builtInIds?.has(id)) continue;
+    if (recipe.kind === 'ba-live' || recipe.kind === 'ba-local')
+      baSourcesChanged = true;
     nextRecipes[id] = recipe;
   }
   const next: UserCatalogSnapshot = {
@@ -410,7 +448,7 @@ export async function upsertUserCatalog(
     recipes: nextRecipes,
     syncState: { ...snapshot.syncState, ...(input.syncState ?? {}) },
   };
-  await persistSnapshot(next);
+  await persistSnapshot(next, { writeSources: baSourcesChanged });
   return { added, updated, snapshot: next };
 }
 
@@ -425,7 +463,7 @@ export async function setGameSyncState(
       [game]: state,
     },
   };
-  await persistSnapshot(next);
+  await persistSnapshot(next, { writeSources: false });
   return next;
 }
 
@@ -436,6 +474,12 @@ export async function updateEpisodeDiagnostics(
   const idx = snapshot.episodes.findIndex((ep) => ep.id === episodeId);
   if (idx < 0) return;
   const current = snapshot.episodes[idx];
+  const nextDiagnostics = diagnostics.length ? diagnostics : undefined;
+  if (
+    current.dynamicSource &&
+    diagnosticsEqual(current.dynamicSource.diagnostics, nextDiagnostics)
+  )
+    return;
   const updated: Episode = {
     ...current,
     dynamicSource: {
@@ -445,12 +489,12 @@ export async function updateEpisodeDiagnostics(
       discoveredAt:
         current.dynamicSource?.discoveredAt ?? new Date().toISOString(),
       ...current.dynamicSource,
-      diagnostics: diagnostics.length ? diagnostics : undefined,
+      diagnostics: nextDiagnostics,
     },
   };
   const episodes = [...snapshot.episodes];
   episodes[idx] = updated;
-  await persistSnapshot({ ...snapshot, episodes });
+  await persistSnapshot({ ...snapshot, episodes }, { writeSources: false });
 }
 
 export function getDynamicRecipe(
@@ -550,12 +594,18 @@ export async function removeUserEpisodes(
     if (ep.content?.sceneUrl) keepUrls.add(ep.content.sceneUrl);
   }
 
-  await persistSnapshot({
-    ...snapshot,
-    episodes: remainingEpisodes,
-    covers: nextCovers,
-    recipes: nextRecipes,
-  });
+  const baSourcesChanged = removedRecipes.some(
+    (r) => r.kind === 'ba-live' || r.kind === 'ba-local',
+  );
+  await persistSnapshot(
+    {
+      ...snapshot,
+      episodes: remainingEpisodes,
+      covers: nextCovers,
+      recipes: nextRecipes,
+    },
+    { writeSources: baSourcesChanged },
+  );
 
   const deletedCacheEntries =
     options.cleanupCache === false
@@ -599,6 +649,7 @@ export async function resetUserCatalogForTests(): Promise<void> {
   snapshot = emptySnapshot();
   hydrated = false;
   hydratingPromise = null;
+  persistedSourceParts = null;
   notifyListeners();
   try {
     if (typeof localStorage !== 'undefined') {
