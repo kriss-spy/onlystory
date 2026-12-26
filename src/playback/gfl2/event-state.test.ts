@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildTimeline, buildPathTimeline } from './event-state';
+import {
+  buildTimeline,
+  buildPathTimeline,
+  buildBranchTimeline,
+} from './event-state';
 import type { EventProgram, SceneStep } from './event-types';
 import type { Command } from './types';
 
@@ -96,6 +100,97 @@ describe('GFL2 source scene timeline', () => {
       'Missing scene edge',
     );
   });
+
+  it('extends a chosen path from exit commands without mutating prior visits', () => {
+    const source = program([], [], [], []);
+    const [choice, loop, other, nextBook] = source.steps;
+    choice.entryCommands = [command('Param', ['count=0'])];
+    choice.incoming = { [loop.id]: [] };
+    choice.exit = [
+      command('Param', ['count=count+1']),
+      command('Bg', ['room']),
+    ];
+    loop.incoming = { [choice.id]: [command('Se', ['impact'])] };
+    loop.exit = [command('Bg', ['flash'])];
+    other.incoming = { [choice.id]: [command('Bg', ['cover'])] };
+    nextBook.script = 'next';
+    nextBook.incoming = {};
+    nextBook.entryCommands = [command('Bgm', ['music'])];
+
+    const path = [choice.id];
+    const first = buildBranchTimeline(source, path);
+    const snapshot = structuredClone(first);
+    path.push(loop.id);
+    const second = buildBranchTimeline(source, path, first);
+    expect(second.timeline[0]).toBe(first.timeline[0]);
+    expect(second.timeline[1].params.count).toBe(1);
+    expect(second.timeline[1].layers[0].id).toBe('room');
+    const revisit = buildBranchTimeline(source, [...path, choice.id], second);
+    expect(revisit.timeline[0].layers[0].id).toBe('flash');
+    expect(revisit.timeline[0].shots).toEqual([]);
+    expect(revisit.timeline[1]).toBe(second.timeline[1]);
+    expect(second.timeline[0].params.count).toBe(0);
+    expect(first).toStrictEqual(snapshot);
+
+    // Two possible renders can independently resume the same committed visit.
+    for (const next of [loop, other]) {
+      const fork = buildBranchTimeline(
+        source,
+        [...revisit.path, next.id],
+        revisit,
+      );
+      expect(fork.timeline[next === loop ? 1 : 2].params.count).toBe(2);
+      expect(fork.timeline).toStrictEqual(
+        buildPathTimeline(source, [...fork.path]),
+      );
+      const reset = buildBranchTimeline(
+        source,
+        [...fork.path, nextBook.id],
+        fork,
+      );
+      expect(reset.timeline[3].params).toEqual({});
+      expect(reset.timeline[3].music?.label).toBe('music');
+    }
+  });
+
+  it('replays seeks, changed prefixes and replacement programs and still rejects invalid edges', () => {
+    const source = program([], [], [], []);
+    const [start, left, right, join] = source.steps;
+    start.entryCommands = [];
+    start.incoming = {};
+    left.incoming = { [start.id]: [command('Bg', ['room'])] };
+    right.incoming = { [start.id]: [command('Bg', ['flash'])] };
+    join.incoming = { [left.id]: [], [right.id]: [] };
+    const prior = buildBranchTimeline(source, [start.id, left.id]);
+    for (const path of [
+      [start.id],
+      [start.id, right.id],
+      [start.id, right.id, join.id],
+    ]) {
+      const result = buildBranchTimeline(source, path, prior);
+      expect(result.timeline).toStrictEqual(buildPathTimeline(source, path));
+      expect(result.timeline[0]).not.toBe(prior.timeline[0]);
+    }
+    const replacement = structuredClone(source);
+    replacement.steps[0].entryCommands = [command('Bgm', ['music'])];
+    const path = [...prior.path, join.id];
+    expect(
+      buildBranchTimeline(replacement, path, prior).timeline[3].music?.label,
+    ).toBe('music');
+    const first = buildBranchTimeline(source, [start.id]);
+    const seek = buildBranchTimeline(source, path, first);
+    expect(seek.timeline[0]).not.toBe(first.timeline[0]);
+    expect(() =>
+      buildBranchTimeline(source, [...prior.path, right.id], prior),
+    ).toThrow('Missing scene edge');
+    expect(() =>
+      buildBranchTimeline(source, [...prior.path, 'unknown'], prior),
+    ).toThrow('Unknown scene passage');
+    expect(buildBranchTimeline(source, path, prior).timeline).toStrictEqual(
+      seek.timeline,
+    );
+  });
+
   it('keeps separately addressed background pieces when later commands shade their composite', () => {
     const source = program([
       command('Bg', ['room', '', 'BgDefault']),

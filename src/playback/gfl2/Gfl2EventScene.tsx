@@ -1,10 +1,14 @@
 import { playbackMessage } from '../messages';
 import { useI18n } from '../../i18n';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Volume2 } from 'lucide-react';
 import { usePlaybackPreferences } from '../../store';
 import { IconButton } from '../../components/Primitives';
-import { buildPathTimeline, buildTimeline } from './event-state';
+import {
+  buildBranchTimeline,
+  buildTimeline,
+  type BranchTimeline,
+} from './event-state';
 import { EventStage } from './event-stage';
 import { EventAudio } from './event-audio';
 import type { EventProgram } from './event-types';
@@ -34,19 +38,24 @@ export default function Gfl2EventScene({
         : buildTimeline(program),
     [program],
   );
-  const timeline = useMemo(
-    () =>
-      linearTimeline ??
-      buildPathTimeline(
-        program,
-        pathKey
-          ? pathKey.split('|')
-          : program.steps.slice(0, index + 1).map((s) => s.id),
-      ),
-    [program, linearTimeline, pathKey, index],
-  );
-  const timelineRef = useRef(timeline);
-  timelineRef.current = timeline;
+  const committed = useRef<BranchTimeline | undefined>(undefined);
+  const { timeline, branch } = useMemo(() => {
+    if (linearTimeline) return { timeline: linearTimeline };
+    const branch = buildBranchTimeline(
+      program,
+      pathKey
+        ? pathKey.split('|')
+        : program.steps.slice(0, index + 1).map((s) => s.id),
+      committed.current,
+    );
+    return { timeline: branch.timeline, branch };
+  }, [program, linearTimeline, pathKey, index]);
+  const current = useRef({ index, warnings: timeline[index]?.warnings });
+  // A suspended or abandoned render must not publish its path or diagnostics.
+  useLayoutEffect(() => {
+    committed.current = branch;
+    current.current = { index, warnings: timeline[index]?.warnings };
+  }, [branch, index, timeline]);
   const host = useRef<HTMLDivElement>(null);
   const players = useRef<{
     stage: EventStage;
@@ -71,8 +80,6 @@ export default function Gfl2EventScene({
   const p = usePlaybackPreferences();
   const reduced =
     p.reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const current = useRef({ index, fastForward, p, reduced });
-  current.current = { index, fastForward, p, reduced };
 
   useEffect(() => {
     if (!host.current) return;
@@ -105,7 +112,7 @@ export default function Gfl2EventScene({
         ...stage.diagnostics,
         audio: audio?.diagnostics,
         index: current.current.index,
-        warnings: timelineRef.current[current.current.index]?.warnings ?? [],
+        warnings: current.current.warnings ?? [],
       }),
     });
     previous.current = -1;
