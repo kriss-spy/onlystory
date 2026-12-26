@@ -8,6 +8,7 @@ import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
   resetUserCatalogForTests,
+  upsertUserCatalog,
 } from './user-catalog';
 import { compilePjskEpisode } from '../../scripts/pjsk-program.mjs';
 import { decodeScenario } from '../../scripts/pjsk-scenario-core.mjs';
@@ -37,6 +38,39 @@ function createCacheMock() {
       delete: async (key: string) => store.delete(key),
     } as unknown as Cache,
   };
+}
+
+async function liveFixture() {
+  const diff = diffPjskCatalog({
+    region: 'cn',
+    existingIds: new Set(),
+    eventsRows: [{ id: 1, name: 'Test', assetbundleName: 'test', startAt: 0 }],
+    eventStoriesRows: [
+      {
+        eventId: 1,
+        assetbundleName: 'test',
+        eventStoryEpisodes: [
+          { id: 1, episodeNo: 1, title: 'Intro', scenarioId: 'intro' },
+        ],
+      },
+    ],
+  });
+  await upsertUserCatalog(diff);
+  const [episode] = diff.episodes;
+  const recipe = diff.recipes[episode.id];
+  const scenario = {
+    ScenarioId: recipe.scenarioId,
+    FirstLayout: [],
+    AppearCharacters: [],
+    LayoutData: [],
+    SoundData: [],
+    SpecialEffectData: [],
+    Snippets: [{ Action: 1, ReferenceIndex: 0, Delay: 0, ProgressBehavior: 1 }],
+    TalkData: [
+      { Body: '你好！', WindowDisplayName: 'Test', Voices: [], Motions: [] },
+    ],
+  };
+  return { episode, recipe, scenario, ...createCacheMock() };
 }
 
 describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
@@ -236,6 +270,141 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
         program.diagnostics.some((d: any) => d.code === 'missing-voice'),
       ).toBe(true);
     }
+  });
+
+  it('deduplicates shared model assets while rewriting each costume independently', async () => {
+    const { episode, recipe, scenario, cache, store } = await liveFixture();
+    const costumes = ['first', 'second'];
+    const layout = costumes.map((CostumeType, i) => ({
+      Character2dId: i + 1,
+      CostumeType,
+      MotionName: 'pose' + i,
+    }));
+    const model = {
+      FileReferences: { Moc: 'body.moc3', Textures: ['skin.png', 'skin.png'] },
+    };
+    const requests: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url === recipe.scenarioUrl)
+        return new Response(
+          '\uFEFF' + JSON.stringify({ ...scenario, FirstLayout: layout }),
+        );
+      if (url.endsWith('character2ds.json')) return Response.json([]);
+      if (url.endsWith('model_list.json'))
+        return Response.json(
+          costumes.map((modelBase) => ({
+            modelBase,
+            modelPath: 'shared/model',
+            modelFile: 'shared.model3.json',
+          })),
+        );
+      if (url.endsWith('shared.model3.json')) return Response.json(model);
+      if (url.endsWith('skin.png'))
+        return new Response(new Uint8Array([0, 255, 127]));
+      return new Response(url);
+    };
+    const progress = vi.fn();
+    const files = await downloadDynamicPjskChapter(
+      episode,
+      cache,
+      new AbortController().signal,
+      progress,
+      { fetchImpl, maxConcurrentFiles: 1 },
+    );
+    expect(files).toHaveLength(store.size);
+    expect(new Set(files)).toEqual(new Set(store.keys()));
+    const program = await store.get(recipe.programUrl)!.json();
+    const text = await store.get(recipe.textUrl)!.json();
+    expect(text.nodes[0].text.en).toBe('你好！');
+    const { models, files: records } = program.media;
+    expect(models.first.url).not.toBe(models.second.url);
+    for (const [i, costume] of costumes.entries()) {
+      const { FileReferences: refs } = await store
+        .get(models[costume].url)!
+        .json();
+      expect(refs.Moc).toMatch(/^\/private\/pjsk\/assets\/[0-9a-f]{64}\.moc3$/);
+      expect(refs.Textures).toHaveLength(2);
+      expect(refs.Textures[1]).toBe(refs.Textures[0]);
+      expect(refs.Motions.Motion).toHaveLength(1);
+      expect(await store.get(refs.Motions.Motion[0].File)!.text()).toContain(
+        '/pose' + i + '.motion3.json',
+      );
+      const texture = store.get(refs.Textures[0])!;
+      expect(texture.headers.get('Content-Type')).toBe('image/png');
+      expect(new Uint8Array(await texture.clone().arrayBuffer())).toEqual(
+        new Uint8Array([0, 255, 127]),
+      );
+    }
+    expect(new Set(requests).size).toBe(requests.length);
+    expect(records[0]).toEqual({
+      url: '/private/pjsk/assets/' + program.sourceHash + '.asset',
+      sourceUrl: recipe.scenarioUrl,
+      sha256: program.sourceHash,
+      bytes: Number(store.get(files[0])!.headers.get('Content-Length')),
+    });
+    const downloaded = records.filter(
+      (file: { sourceUrl?: string }) => file.sourceUrl,
+    );
+    const bytes = downloaded.reduce(
+      (sum: number, file: { bytes: number }) => sum + file.bytes,
+      0,
+    );
+    expect(progress).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filesDone: downloaded.length,
+        bytes,
+        total: bytes,
+      }),
+    );
+  });
+
+  it('retries a dropped shared movie request and counts only its successful write', async () => {
+    const { episode, recipe, scenario, cache, store } = await liveFixture();
+    const source = {
+      ...scenario,
+      SpecialEffectData: Array(3).fill({ EffectType: 19, StringVal: 'intro' }),
+    };
+    let attempts = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      if (String(input) === recipe.scenarioUrl) return Response.json(source);
+      if (String(input).endsWith('.mp4')) {
+        if (++attempts === 1) throw new TypeError('Connection lost');
+        return new Response('movie');
+      }
+      return Response.json([]);
+    };
+    const progress = vi.fn();
+    await downloadDynamicPjskChapter(
+      episode,
+      cache,
+      new AbortController().signal,
+      progress,
+      { fetchImpl },
+    );
+    const program = await store.get(recipe.programUrl)!.json();
+    expect(attempts).toBe(2);
+    expect(await store.get(program.media.movies.intro)!.text()).toBe('movie');
+    expect(progress).toHaveBeenLastCalledWith(
+      expect.objectContaining({ filesDone: 2 }),
+    );
+  });
+
+  it('propagates scenario cancellation without writing a partial file', async () => {
+    const { episode, cache, store } = await liveFixture();
+    const controller = new AbortController();
+    const fetchImpl: typeof fetch = async (_, init) => {
+      controller.abort();
+      init?.signal?.throwIfAborted();
+      throw new Error('Missing abort signal');
+    };
+    await expect(
+      downloadDynamicPjskChapter(episode, cache, controller.signal, () => {}, {
+        fetchImpl,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(store.size).toBe(0);
   });
 
   it('enforces strict mode by default in compilePjskEpisode while allowing tolerant degradation when opted in', () => {
