@@ -17,6 +17,8 @@ const shellFiles = new Set([
 function shellRequest(url) {
   return new Request(url, {
     cache: 'reload',
+    // Ask intermediaries to preserve the build bytes. Never relax integrity.
+    headers: { 'Cache-Control': 'no-cache, no-transform' },
     integrity: fingerprints[url].map((hash) => 'sha256-' + hash).join(' '),
   });
 }
@@ -128,6 +130,31 @@ async function previousShells(cacheName = SHELL_CACHE) {
   }
 }
 
+function isPreviousChunk(pathname) {
+  return (
+    !shellFiles.has(pathname) && /^\/assets\/.+\.(?:js|css)$/.test(pathname)
+  );
+}
+
+// Once clients have switched, only previousChunk can read these caches.
+// Preserve its completion markers and lazy chunks, even if several builds
+// could have been active. Never trim a working shell during installation.
+async function trimPrevious(cacheName) {
+  const cache = await caches.open(cacheName);
+  const requests = await cache.keys();
+  await Promise.all(
+    requests.map((request) => {
+      const { pathname } = new URL(request.url);
+      if (
+        pathname !== PREVIOUS &&
+        pathname !== '/index.html' &&
+        !isPreviousChunk(pathname)
+      )
+        return cache.delete(request);
+    }),
+  );
+}
+
 // Retention does not authorize serving an older page. Only lazy JS and CSS
 // absent from the current build can fall back to a completed predecessor.
 async function previousChunk(pathname) {
@@ -161,10 +188,13 @@ self.addEventListener('activate', (event) => {
       const previous = desktop ? [] : await previousShells();
       if (!previous) return;
       const shells = await shellNames();
-      await Promise.all(
+      // Reclaiming space is best effort. The new shell is already complete.
+      await Promise.allSettled(
         shells
-          .filter((key) => key !== SHELL_CACHE && !previous.includes(key))
-          .map((key) => caches.delete(key)),
+          .filter((key) => key !== SHELL_CACHE)
+          .map((key) =>
+            previous.includes(key) ? trimPrevious(key) : caches.delete(key),
+          ),
       );
     })(),
   );
@@ -268,11 +298,7 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(SHELL_CACHE);
         const current = await cache.match(url.pathname);
         if (current) return current;
-        if (
-          request.mode !== 'navigate' &&
-          !shellFiles.has(url.pathname) &&
-          /^\/assets\/.+\.(?:js|css)$/.test(url.pathname)
-        ) {
+        if (request.mode !== 'navigate' && isPreviousChunk(url.pathname)) {
           const previous = await previousChunk(url.pathname);
           if (previous) return previous;
         }

@@ -17,7 +17,7 @@ function publish(root: string, version: string) {
   writeFileSync(join(root, 'vendor/runtime.js'), version);
   writeFileSync(join(root, 'vendor/stable.js'), 'stable');
   writeFileSync(join(root, 'catalog-art/cover.webp'), 'cover');
-  if (version === 'large')
+  if (version.startsWith('large'))
     writeFileSync(join(root, 'assets/large.bin'), Buffer.alloc(2 ** 20));
   const plugin = pwaPlugin();
   plugin.configResolved({ root, build: { outDir: '.' } });
@@ -59,13 +59,25 @@ async function activate(page: Page) {
   });
 }
 
-const test = base.extend<{ host: { root: string; requests: string[] } }>({
+const test = base.extend<{
+  host: { root: string; requests: string[]; rewriteHtml: boolean };
+}>({
   host: async ({ page }, use) => {
     const root = mkdtempSync(join(tmpdir(), 'onlystory-update-'));
     const serve = libraryMiddleware(root, root);
-    const requests: string[] = [];
+    const host = { root, requests: [] as string[], rewriteHtml: false };
     const server = createServer((req, res) => {
-      requests.push(req.url!);
+      host.requests.push(req.url!);
+      if (
+        host.rewriteHtml &&
+        req.url === '/index.html' &&
+        !req.headers['cache-control']?.includes('no-transform')
+      ) {
+        res
+          .writeHead(200, { 'Content-Type': 'text/html' })
+          .end('<body>transformed</body>');
+        return;
+      }
       serve(req, res);
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -79,7 +91,7 @@ const test = base.extend<{ host: { root: string; requests: string[] } }>({
       });
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);
 
-      await use({ root, requests });
+      await use(host);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
@@ -184,11 +196,44 @@ test('quota exhaustion rejects the candidate and leaves a retryable offline app'
   await expect(page.locator('body')).toHaveText('large');
 });
 
+test('repeated updates fit a two-shell quota and keep the previous lazy chunk', async ({
+  page,
+  context,
+  host: { root },
+}) => {
+  const origin = new URL(page.url()).origin;
+  const cdp = await context.newCDPSession(page);
+  const { usage } = await cdp.send('Storage.getUsageAndQuota', { origin });
+  // Each build includes a 1 MiB file. A third full copy would exceed quota.
+  await cdp.send('Storage.overrideQuotaForOrigin', {
+    origin,
+    quotaSize: usage + 2.5 * 2 ** 20,
+  });
+  for (const version of ['large-one', 'large-two', 'large-three']) {
+    publish(root, version);
+    expect(await update(page)).toBe('installed');
+    await activate(page);
+    await page.waitForFunction(
+      () => navigator.serviceWorker.controller?.state === 'activated',
+    );
+  }
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('large-three');
+  expect(
+    await page.evaluate(async () =>
+      (await fetch('/assets/lazy-large-two.js')).text(),
+    ),
+  ).toBe('large-two');
+});
+
 test('a failed rollback preserves old chunks and retry tolerates host line endings', async ({
   page,
   context,
-  host: { root, requests },
+  host,
 }) => {
+  const { root, requests } = host;
+  host.rewriteHtml = true;
   publish(root, 'second');
   expect(await update(page)).toBe('installed');
   await activate(page);
@@ -246,6 +291,7 @@ test('a mixed-profile timeout keeps live chunks for one activation without servi
   const stale = await page.evaluate(async () => {
     const legacy = await caches.open('onlystory.shell.legacy');
     await legacy.put('/index.html', new Response('<body>legacy</body>'));
+    await legacy.put('/vendor/runtime.js', new Response('legacy runtime'));
     await legacy.put(
       '/assets/legacy.js',
       new Response('legacy', {
@@ -293,6 +339,22 @@ test('a mixed-profile timeout keeps live chunks for one activation without servi
       ),
     ),
   ).toEqual(['first', 'legacy', null, null, null]);
+
+  // The possible predecessors remain usable without duplicating runtimes.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (names) =>
+          Promise.all(
+            names.map(
+              async (cacheName) =>
+                !!(await caches.match('/vendor/runtime.js', { cacheName })),
+            ),
+          ),
+        stale,
+      ),
+    )
+    .toEqual(stale.map(() => false));
 
   await context.setOffline(false);
   publish(root, 'third');
