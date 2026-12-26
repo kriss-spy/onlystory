@@ -224,6 +224,153 @@ test('cached media support aliases and ranges without caching undownloaded files
   });
 });
 
+test('offline aliases share a parse until the index changes and retry failed reads', async ({
+  page,
+  context,
+  host,
+}) => {
+  await ready(page, host.url);
+  await context.setOffline(true);
+  const readCount = await context.serviceWorkers()[0].evaluateHandle(() => {
+    const json = Response.prototype.json;
+    let reads = 0;
+    Response.prototype.json = function () {
+      if (this.headers.has('X-Onlystory-Index-Revision')) reads++;
+      return json.call(this);
+    };
+    return () => reads;
+  });
+  const result = await page.evaluate(async () => {
+    const cache = await caches.open('onlystory.media.v1');
+    const index = '/private/shared/index.json';
+    const old = '/private/old.mp4';
+    const a = '/private/shared/a.mp4';
+    const b = '/private/shared/b.mp4';
+    await cache.put(a, new Response('first'));
+    await cache.put(b, new Response('other'));
+    const write = (target: string, revision?: string) =>
+      cache.put(
+        index,
+        new Response(
+          target ? JSON.stringify({ aliases: { [old]: target } }) : '{',
+          {
+            headers: revision ? { 'X-Onlystory-Index-Revision': revision } : {},
+          },
+        ),
+      );
+    const read = () =>
+      fetch(old, { headers: { Range: 'bytes=0-2' } }).then(
+        (response) => response.text(),
+        () => null,
+      );
+    await write(a, 'one');
+    const initial = await Promise.all([read(), read()]);
+    const cached = await read();
+    await write(b, 'two');
+    const replaced = await read();
+    await cache.delete(index);
+    const cleared = await read();
+    await write('', 'three');
+    const malformed = await read();
+    await write(a, 'three');
+    const retried = await read();
+    await write(b);
+    const legacy = await read();
+    await write(a);
+    const updatedLegacy = await read();
+    return {
+      initial,
+      cached,
+      replaced,
+      cleared,
+      malformed,
+      retried,
+      legacy,
+      updatedLegacy,
+    };
+  });
+  expect(result).toEqual({
+    initial: ['fir', 'fir'],
+    cached: 'fir',
+    replaced: 'oth',
+    cleared: null,
+    malformed: null,
+    retried: 'fir',
+    legacy: 'oth',
+    updatedLegacy: 'fir',
+  });
+  // One parse each for revisions one and two, then a failure and a retry.
+  expect(await readCount.evaluate((count) => count())).toBe(4);
+});
+
+test('a late parse failure cannot evict a replacement and warm reads release the unused index body', async ({
+  page,
+  context,
+  host,
+}) => {
+  await ready(page, host.url);
+  await context.setOffline(true);
+  const gate = await context.serviceWorkers()[0].evaluateHandle(() => {
+    const header = 'X-Onlystory-Index-Revision';
+    let started!: () => void, resume!: () => void;
+    const parsing = new Promise<void>((resolve) => (started = resolve));
+    const paused = new Promise<void>((resolve) => (resume = resolve));
+    const json = Response.prototype.json;
+    let parses = 0;
+    Response.prototype.json = async function () {
+      if (this.headers.get(header) === 'slow') {
+        started();
+        await paused;
+      }
+      if (this.headers.get(header) === 'new') parses++;
+      return json.call(this);
+    };
+    const match = Cache.prototype.match;
+    let lastIndex: Response | undefined;
+    Cache.prototype.match = async function (...args) {
+      const response = await match.apply(this, args);
+      if (response?.headers.get(header) === 'new') lastIndex = response;
+      return response;
+    };
+    return {
+      parsing,
+      resume: () => resume(),
+      stats: () => ({ parses, released: lastIndex?.bodyUsed }),
+    };
+  });
+  await page.evaluate(async () => {
+    const cache = await caches.open('onlystory.media.v1');
+    await cache.put(
+      '/private/shared/index.json',
+      new Response('{', { headers: { 'X-Onlystory-Index-Revision': 'slow' } }),
+    );
+  });
+  const slow = page.evaluate(() => fetch('/private/slow').catch(() => null));
+  await gate.evaluate((g) => g.parsing);
+  const current = await page.evaluate(async () => {
+    const cache = await caches.open('onlystory.media.v1');
+    await cache.put('/private/shared/a', new Response('current'));
+    await cache.put(
+      '/private/shared/index.json',
+      Response.json(
+        { aliases: { '/private/old': '/private/shared/a' } },
+        { headers: { 'X-Onlystory-Index-Revision': 'new' } },
+      ),
+    );
+    return (await fetch('/private/old')).text();
+  });
+  await gate.evaluate((g) => g.resume());
+  expect(await slow).toBeNull();
+  expect(current).toBe('current');
+  expect(
+    await page.evaluate(async () => (await fetch('/private/old')).text()),
+  ).toBe('current');
+  expect(await gate.evaluate((g) => g.stats())).toEqual({
+    parses: 1,
+    released: true,
+  });
+});
+
 test('updates wait for restart and preserve progress, downloads and another open window', async ({
   page,
   context,
