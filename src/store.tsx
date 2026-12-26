@@ -74,7 +74,9 @@ import {
 } from './media-storage';
 import { acquireLibraryLock, withMediaLock } from './media-lock';
 import {
+  cancelRemoval,
   reclaimRemovedMedia,
+  requestRemovalScan,
   retainRemovedMedia,
   REMOVAL_RETENTION_MS,
   restoreRemovedInstallations,
@@ -382,7 +384,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const sync = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       try {
-        setData(parseData(JSON.parse(event.newValue)));
+        const next = parseData(JSON.parse(event.newValue));
+        // A removal from an older tab may have no cache marker.
+        for (const id in next.installed) {
+          if (
+            !next.installed[id] &&
+            latestData.current.installed[id] !== false
+          ) {
+            requestRemovalScan();
+            break;
+          }
+        }
+        setData(next);
       } catch {
         notify(
           'Another tab wrote unreadable progress. This tab has kept its current state.',
@@ -949,13 +962,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
               'onlystory:media-library',
               undefined,
               async () => {
-                if (!(await cache.match(removal))) {
+                if (!(await cancelRemoval(cache, removal))) {
                   notify(
                     'Undo has expired. Download the story again to restore it.',
                   );
                   return;
                 }
-                await cache.delete(removal);
                 await new Promise<void>((resolve) =>
                   setData((old) => {
                     const next = restoreRemovedInstallations(
