@@ -17,6 +17,7 @@ import {
   setReadStatus,
   startSave,
   type Episode,
+  type ReadingSave,
   type StoryNode,
 } from './model';
 
@@ -89,6 +90,34 @@ function gfl1Variants(): Episode {
 }
 
 describe('GFL1 source aliases', () => {
+  it('recognizes canonical frames even when only compiled variants exist', () => {
+    const current = gfl1Variants();
+    current.entryNodeId = 'story:4:state-1';
+    current.nodes = current.nodes.filter((node) =>
+      node.id.endsWith(':state-1'),
+    );
+    const saved: ReadingSave = {
+      ...startSave(current),
+      frames: [
+        { node: 'story:4', answers: {} },
+        { node: 'story:end', answers: { 'story:4': 'done' } },
+      ],
+      seen: ['story:4', 'story:4:state-1', 'removed'],
+    };
+    const restored = restorePassage(current, 'story:end', '{"story:4":"done"}');
+    expect(resumeSave(current, saved)).toEqual({
+      ...restored,
+      updatedAt: saved.updatedAt,
+    });
+    expect(restored.seen).toEqual(['story:4:state-1']);
+    expect(() =>
+      resumeSave(current, {
+        ...saved,
+        frames: [{ node: 'story:4:state-2', answers: {} }],
+      }),
+    ).toThrow('unavailable');
+  });
+
   it('restores canonical source rows and end cards on the selected variant while exact clone links remain exact', () => {
     const current = gfl1Variants();
     expect(
@@ -289,6 +318,76 @@ describe('GFL1 source aliases', () => {
 });
 
 describe('branch-aware reading', () => {
+  it('indexes a long story once per replay, including seen history', () => {
+    // Count ID reads instead of relying on a wall-clock threshold in CI.
+    let reads = 0;
+    const count = 300;
+    const nodes = Array.from({ length: count }, (_, i): StoryNode => ({
+      ...episode.nodes[0],
+      get id() {
+        reads++;
+        return String(i);
+      },
+      kind: i === count - 1 ? 'end' : 'text',
+      next: String(i + 1),
+    }));
+    const story = { ...episode, nodes, entryNodeId: '0' };
+    const save = restorePassage(story, String(count - 1), null);
+    expect(save.frames).toHaveLength(count);
+    expect(save.seen).toHaveLength(count - 1);
+    expect(save.completed).toBe(true);
+    expect(reads).toBeLessThan(20 * count);
+    reads = 0;
+    expect(resumeSave(story, save)).toEqual(save);
+    expect(reads).toBeLessThan(20 * count);
+    nodes[1] = { ...nodes[1], next: 'missing' };
+    expect(() => restorePassage(story, '2', null)).toThrow('unavailable');
+    expect(() => resumeSave(story, save)).toThrow('no longer matches');
+  });
+
+  it('requires every retry in a link and rejects cycles with no new answers', () => {
+    const looping = structuredClone(episode);
+    looping.nodes.find((n) => n.id === 'follow')!.next = 'decision';
+    const save = restorePassage(
+      looping,
+      'decision',
+      '{"decision":["follow","follow"]}',
+    );
+    expect(save.frames.filter((f) => f.node === 'decision')).toHaveLength(3);
+    expect(save.seen).toEqual(['arrival', 'signal', 'decision', 'follow']);
+    expect(() =>
+      restorePassage(looping, 'listen', '{"decision":"follow"}'),
+    ).toThrow('unavailable');
+    expect(() =>
+      restorePassage(
+        looping,
+        'decision',
+        '{"decision":["follow"],"unused":["a"]}',
+      ),
+    ).toThrow('unavailable');
+  });
+
+  it('checks intermediate answer snapshots and keeps the input save untouched', () => {
+    const save = {
+      ...restorePassage(episode, 'morning', '{"decision":"follow"}'),
+      seen: ['arrival', 'removed', 'listen'],
+      route: 'chronology' as const,
+      completed: false,
+      videoTime: 12,
+    };
+    const before = structuredClone(save);
+    expect(resumeSave(episode, save)).toEqual({
+      ...before,
+      seen: ['arrival', 'listen'],
+      completed: true,
+    });
+    expect(save).toEqual(before);
+    const changed = structuredClone(save);
+    changed.frames.find((frame) => frame.node === 'system')!.answers.decision =
+      'listen';
+    expect(() => resumeSave(episode, changed)).toThrow('no longer matches');
+  });
+
   it('resumes a repeated choice using the saved answers at each visit', () => {
     const looping = structuredClone(episode);
     looping.nodes.find((n) => n.id === 'follow')!.next = 'decision';
