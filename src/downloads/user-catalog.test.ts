@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Episode } from '../model';
 import {
   getDynamicRecipe,
+  getUserCatalogRevision,
   getUserCatalogSnapshot,
   hydrateUserCatalog,
   mergeEpisodesWithUserCatalog,
@@ -220,6 +221,70 @@ describe('Dynamic User Catalog', () => {
     const hydrated = await hydrateUserCatalog();
     expect(hydrated.syncState.pjsk?.version).toBe('cn-events-999-1');
   });
+
+  it('skips catalog revisions and writes for equivalent diagnostics', async () => {
+    const episode = makeDynamicEpisode();
+    const { snapshot } = await upsertUserCatalog({ episodes: [episode] });
+    const revision = getUserCatalogRevision();
+    const write = vi.spyOn(localStorage, 'setItem');
+
+    await updateEpisodeDiagnostics(episode.id, []);
+    expect(getUserCatalogSnapshot()).toBe(snapshot);
+    expect(getUserCatalogRevision()).toBe(revision);
+    expect(write).not.toHaveBeenCalled();
+
+    await updateEpisodeDiagnostics(episode.id, [
+      { code: 'missing-voice', row: 0, detail: 'Optional voice missing' },
+    ]);
+    const warned = getUserCatalogSnapshot();
+    await updateEpisodeDiagnostics(episode.id, [
+      { detail: 'Optional voice missing', code: 'missing-voice', row: 0 },
+    ]);
+    expect(getUserCatalogSnapshot()).toBe(warned);
+    expect(getUserCatalogRevision()).toBe(revision + 1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists warning changes and removal without changing discovery metadata', async () => {
+    const episode = makeDynamicEpisode();
+    await upsertUserCatalog({ episodes: [episode] });
+    const warning = { code: 'missing-voice', detail: 'Missing audio' };
+    const other = { ...warning, code: 'missing-bgm' };
+    for (const diagnostics of [
+      [warning],
+      [{ ...warning, row: 0 }],
+      [{ ...warning, row: 0, detail: 'Missing voice' }],
+      [{ ...warning, row: 0, detail: 'Missing voice', code: 'missing-file' }],
+      [warning, other],
+      [other, warning],
+      [],
+    ]) {
+      const revision = getUserCatalogRevision();
+      await updateEpisodeDiagnostics(episode.id, diagnostics);
+      expect(getUserCatalogRevision()).toBe(revision + 1);
+      const stored = JSON.parse(
+        localStorage.getItem(USER_CATALOG_STORAGE_KEY)!,
+      );
+      expect(stored.episodes[0].dynamicSource).toEqual({
+        ...episode.dynamicSource,
+        diagnostics: diagnostics.length ? diagnostics : undefined,
+      });
+    }
+  });
+
+  it.each(['ba', 'pjsk'] as const)(
+    'initializes missing %s metadata even without warnings',
+    async (game) => {
+      const episode = makeDynamicEpisode({ game, dynamicSource: undefined });
+      await upsertUserCatalog({ episodes: [episode] });
+      await updateEpisodeDiagnostics(episode.id, []);
+      const source = getUserCatalogSnapshot().episodes[0].dynamicSource!;
+      expect(source.kind).toBe(`${game}-live`);
+      expect(new Date(source.discoveredAt).toISOString()).toBe(
+        source.discoveredAt,
+      );
+    },
+  );
 
   it('removes discovered episodes/collections and cleans up unshared cached media while preserving kept assets', async () => {
     const cacheMap = new Map<string, Response>();
