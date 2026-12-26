@@ -6,7 +6,7 @@ export const sha256 = async (bytes) =>
     .map((v) => v.toString(16).padStart(2, '0'))
     .join('');
 
-async function receiptKey(recipe, output) {
+function receiptDescriptor(recipe, output) {
   const ids = new Set([
     output.input,
     output.soundInput,
@@ -19,19 +19,27 @@ async function receiptKey(recipe, output) {
         ? { id: i.id, sha256: i.sha256 }
         : { id: i.id, url: i.url, bytes: i.bytes, crc: i.crc },
     );
+  return JSON.stringify({ output, inputs });
+}
+
+async function receiptKey(descriptor) {
   return (
     '/__onlystory/ba-output-v1/' +
-    (await sha256(utf8Encoder.encode(JSON.stringify({ output, inputs }))))
+    (await sha256(utf8Encoder.encode(descriptor)))
   );
 }
 
-export async function reusableOutput(
-  recipe,
+export async function reusableOutput(recipe, output, options) {
+  return verifyOutput(receiptDescriptor(recipe, output), output, options);
+}
+
+async function verifyOutput(
+  descriptor,
   output,
   { receipts, media, verifyOnly = false } = {},
 ) {
   const receiptsCache = receipts ?? (await caches.open(receiptsName));
-  const receipt = await receiptsCache.match(await receiptKey(recipe, output));
+  const receipt = await receiptsCache.match(await receiptKey(descriptor));
   if (!receipt) return null;
   const expected = await receipt.json();
   const mediaCache = media ?? (await caches.open('onlystory.media.v1'));
@@ -54,7 +62,7 @@ export async function reusableOutput(
 export async function recordOutput(recipe, output, file, receipts) {
   const cache = receipts ?? (await caches.open(receiptsName));
   await cache.put(
-    await receiptKey(recipe, output),
+    await receiptKey(receiptDescriptor(recipe, output)),
     new Response(JSON.stringify({ sha256: file.sha256, bytes: file.bytes }), {
       headers: { 'Content-Type': 'application/json' },
     }),
@@ -75,7 +83,7 @@ async function mapBounded(items, limit, fn) {
   return results;
 }
 
-export async function inspectBaOutputs(recipe, alreadyReused = []) {
+export async function inspectBaOutputs(recipe, alreadyReused = [], estimate) {
   const [receipts, media] = await Promise.all([
     caches.open(receiptsName),
     caches.open('onlystory.media.v1'),
@@ -102,20 +110,25 @@ export async function inspectBaOutputs(recipe, alreadyReused = []) {
         ),
       );
   }
-  const reusableList = await mapBounded(recipe.outputs, 16, async (output) => {
+  const checks = mapBounded(recipe.outputs, 16, (output) => {
+    estimate?.signal.throwIfAborted();
     const known = knownByUrl.get(output.url);
     if (known) return known;
-    return (
-      (
-        await reusableOutput(recipe, output, {
-          receipts,
-          media,
-          verifyOnly: true,
-        })
-      )?.file ?? null
-    );
+    const descriptor = receiptDescriptor(recipe, output);
+    const previous = estimate?.checks.get(descriptor);
+    if (previous) return previous;
+    const check = verifyOutput(descriptor, output, {
+      receipts,
+      media,
+      verifyOnly: true,
+    }).then((result) => result?.file ?? null);
+    // Keep only verification metadata. Oversized or excess descriptors still
+    // get the same receipt and media checks, without retaining them.
+    if (estimate && estimate.checks.size < 2048 && descriptor.length <= 1024)
+      estimate.checks.set(descriptor, check);
+    return check;
   });
-  await Promise.all(dbChecks);
+  const [reusableList] = await Promise.all([checks, ...dbChecks]);
   const reusedFiles = [];
   for (let i = 0; i < recipe.outputs.length; i++) {
     const file = reusableList[i];
@@ -134,6 +147,6 @@ export async function inspectBaOutputs(recipe, alreadyReused = []) {
   };
 }
 
-export async function requiredBaInputs(recipe) {
-  return (await inspectBaOutputs(recipe)).requiredInputs;
+export async function requiredBaInputs(recipe, estimate) {
+  return (await inspectBaOutputs(recipe, [], estimate)).requiredInputs;
 }

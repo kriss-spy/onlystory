@@ -1,4 +1,5 @@
 import { gamePreferences, type Episode, type Preferences } from '../model';
+import type { BaEstimate } from './ba/output-cache.mjs';
 import {
   canonicalMediaPath,
   matchMedia,
@@ -22,6 +23,7 @@ export async function estimateDownloads(
   signal: AbortSignal,
   preferences?: Preferences,
 ): Promise<DownloadEstimate> {
+  const baEstimate: BaEstimate = { signal, checks: new Map() };
   const cache = await caches.open(MEDIA_CACHE);
   const unique = new Map<string, { bytes?: number; reused: boolean }>();
   let originals = false;
@@ -50,8 +52,11 @@ export async function estimateDownloads(
       const { loadBaRecipe } = await import('./ba-catalog');
       const { requiredBaInputs } = await import('./ba/output-cache.mjs');
       const recipe = await loadBaRecipe(episode, signal);
+      signal.throwIfAborted();
       const missing = new Set(
-        (await requiredBaInputs(recipe)).map((input) => input.sha256),
+        (await requiredBaInputs(recipe, baEstimate)).map(
+          (input) => input.sha256,
+        ),
       );
       for (const input of recipe.inputs) {
         const key = `ba-original:${input.sha256}`;
