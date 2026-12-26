@@ -383,6 +383,10 @@ else {
         trusted(event);
         return converter.read(id, inputs);
       });
+      ipcMain.handle('onlystory:convert-ba-visual', (event, bytes) => {
+        trusted(event);
+        return converter.convertBaVisual(bytes, downloader.dynamicVerified);
+      });
       ipcMain.handle('onlystory:convert-audio', (event, format, bytes) => {
         trusted(event);
         return converter.convertAudio(format, bytes);

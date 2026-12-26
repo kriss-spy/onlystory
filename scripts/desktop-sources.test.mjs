@@ -835,3 +835,110 @@ test('desktop preload strips Electron IPC error wrapper while preserving AbortEr
       error.message === 'The operation was aborted.',
   );
 });
+
+test('MediaConverter converts verified BA movies natively, remuxes VP9, and bounds concurrency', async (t) => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-bavisual-'),
+  );
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const logFile = path.join(directory, 'ffmpeg-invocations.jsonl');
+  const activeFile = path.join(directory, 'active.txt');
+  const peakFile = path.join(directory, 'peak.txt');
+  const fakeFfmpeg = path.join(directory, 'fake-ffmpeg.cjs');
+  await fs.writeFile(
+    fakeFfmpeg,
+    `#!${process.execPath}
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const out = args[args.length - 1];
+const activePath = ${JSON.stringify(activeFile)};
+const peakPath = ${JSON.stringify(peakFile)};
+const logPath = ${JSON.stringify(logFile)};
+const current = (fs.existsSync(activePath) ? Number(fs.readFileSync(activePath, 'utf8')) : 0) + 1;
+fs.writeFileSync(activePath, String(current));
+const prevPeak = fs.existsSync(peakPath) ? Number(fs.readFileSync(peakPath, 'utf8')) : 0;
+if (current > prevPeak) fs.writeFileSync(peakPath, String(current));
+fs.appendFileSync(logPath, JSON.stringify(args) + '\\n');
+setTimeout(() => {
+  fs.writeFileSync(path.join(process.cwd(), out), Buffer.from('00000018667479706d703432', 'hex'));
+  const remaining = Math.max(0, Number(fs.readFileSync(activePath, 'utf8')) - 1);
+  fs.writeFileSync(activePath, String(remaining));
+}, 60);
+`,
+  );
+  await fs.chmod(fakeFfmpeg, 0o755);
+
+  const vp9Header = Buffer.concat([
+    Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+    Buffer.from('webm-V_VP9-payload-bytes'),
+  ]);
+  const hevcHeader = Buffer.concat([
+    Buffer.from([0x00, 0x00, 0x00, 0x18]),
+    Buffer.from('ftypisom-hevc-payload-bytes'),
+  ]);
+  const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+  const verified = new Map([
+    [
+      'k1',
+      { sha256: sha(vp9Header), size: vp9Header.length, filename: 'pv01.mp4' },
+    ],
+    [
+      'k2',
+      {
+        sha256: sha(hevcHeader),
+        size: hevcHeader.length,
+        filename: 'pv02.mp4',
+      },
+    ],
+    [
+      'k3',
+      {
+        sha256: sha(vp9Header),
+        size: vp9Header.length,
+        filename: 'notvid.bin',
+      },
+    ],
+  ]);
+
+  const convertedDir = path.join(directory, 'converted');
+  const converter = new MediaConverter(convertedDir, [], fakeFfmpeg, {
+    maxConcurrent: 1,
+    threads: 2,
+  });
+
+  await assert.rejects(
+    converter.convertBaVisual(new Uint8Array(32), verified),
+    /Unverified BA movie/,
+  );
+  await assert.rejects(
+    converter.convertBaVisual(
+      new Uint8Array(vp9Header),
+      new Map([['k3', verified.get('k3')]]),
+    ),
+    /Unverified BA movie/,
+  );
+
+  const [outVp9, outHevc] = await Promise.all([
+    converter.convertBaVisual(new Uint8Array(vp9Header), verified),
+    converter.convertBaVisual(new Uint8Array(hevcHeader), verified),
+  ]);
+  assert.ok(outVp9.byteLength > 0);
+  assert.ok(outHevc.byteLength > 0);
+  // Bounded concurrency: maxConcurrent=1 must never overlap two spawns.
+  assert.equal(Number(await fs.readFile(peakFile, 'utf8')), 1);
+  // Live movies should not retain a duplicate disk copy in convertedDir.
+  assert.deepEqual(await fs.readdir(convertedDir), []);
+
+  const calls = (await fs.readFile(logFile, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.equal(calls.length, 2);
+  const vp9Call = calls.find((a) => a.includes('matroska'));
+  const hevcCall = calls.find((a) => a.includes('mov'));
+  assert.ok(vp9Call && vp9Call[vp9Call.indexOf('-c:v') + 1] === 'copy');
+  assert.ok(hevcCall && hevcCall[hevcCall.indexOf('-c:v') + 1] === 'libx264');
+  assert.equal(hevcCall[hevcCall.indexOf('-threads') + 1], '2');
+  assert.equal(hevcCall[hevcCall.indexOf('-preset') + 1], 'veryfast');
+});
