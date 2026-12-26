@@ -53,6 +53,7 @@ import {
   persistTransfer,
 } from './download-status';
 import { useLocalLibrary } from './hooks';
+import { missingPjskInstallations } from './downloads/pjsk-startup';
 import {
   savePjskInventory,
   installationFiles,
@@ -307,6 +308,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const cache = await caches.open(CACHE_NAME);
       const missing = new Map<string, boolean>();
       const checked = new Map<string, boolean>();
+      const pjskFiles = new Map<string, string[]>();
       const scanned = latestData.current;
       for (const id of Object.keys(scanned.installed)) {
         const installation = scanned.installations?.[id];
@@ -326,11 +328,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             await verifyBaInstallation(cache, ba, installation.files);
             continue;
           }
-          for (const url of await installationFiles(
-            cache,
-            id,
-            installation.files,
-          )) {
+          const files = await installationFiles(cache, id, installation.files);
+          if (episode?.content?.format === 'pjsk-text-v1') {
+            pjskFiles.set(id, files);
+            continue;
+          }
+          for (const url of files) {
             if (!active) return;
             if (!checked.has(url))
               checked.set(url, !!(await matchMedia(cache, url)));
@@ -343,6 +346,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           missing.set(id, !!ba && canRepairBa(ba));
         }
       }
+      for (const id of await missingPjskInstallations(
+        cache,
+        pjskFiles,
+        () => active,
+      ))
+        missing.set(id, false);
       if (active && missing.size)
         setData((old) => {
           const installed = { ...old.installed };
