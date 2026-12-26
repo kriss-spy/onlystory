@@ -641,13 +641,19 @@ function matchesPassage(episode: Episode, node: StoryNode, requested: string) {
   return node.id === requested || gfl1SourceId(episode, node) === requested;
 }
 
-// Scope the index to one replay so newly compiled episodes cannot reuse stale
-// nodes. Like nodeOf and advance, resolve the first occurrence of an ID.
-function indexNodes(episode: Episode) {
-  const nodes = new Map<string, StoryNode>();
-  for (const node of episode.nodes)
-    if (!nodes.has(node.id)) nodes.set(node.id, node);
-  return (id: string) => nodes.get(id);
+// Opening at the first passage needs no index. Build one per replay on the
+// first other lookup, keeping the first match just like nodeOf and advance.
+function replayLookup(episode: Episode) {
+  let nodes: Map<string, StoryNode> | undefined;
+  return (id: string) => {
+    if (!nodes) {
+      if (episode.nodes[0]?.id === id) return episode.nodes[0];
+      nodes = new Map();
+      for (const node of episode.nodes)
+        if (!nodes.has(node.id)) nodes.set(node.id, node);
+    }
+    return nodes.get(id);
+  };
 }
 
 export function restorePassage(
@@ -681,7 +687,7 @@ export function restorePassage(
     answers = value as Record<string, string | string[]>;
   }
   const save = startSave(episode);
-  const lookup = indexNodes(episode);
+  const lookup = replayLookup(episode);
   const seen = new Set<string>();
   const consumed = new Map<string, number>();
   const visited = new Set<string>();
@@ -722,7 +728,7 @@ export function restorePassage(
 export function resumeSave(episode: Episode, save: ReadingSave): ReadingSave {
   if (episode.game === 'gfl1' && episode.renderer?.id === 'gfl1')
     return resumeGfl1Save(episode, save);
-  const lookup = indexNodes(episode);
+  const lookup = replayLookup(episode);
   if (save.frames.some((frame) => !lookup(frame.node)))
     throw new Error('This passage is unavailable in the current story.');
   let frame = startSave(episode).frames[0];
@@ -752,15 +758,19 @@ export function resumeSave(episode: Episode, save: ReadingSave): ReadingSave {
 function resumeGfl1Save(episode: Episode, save: ReadingSave): ReadingSave {
   if (!save.frames.length)
     throw new Error('This passage is unavailable in the current story.');
-  const lookup = indexNodes(episode);
-  const aliases = new Set<string>();
-  for (const node of episode.nodes) {
-    const source = gfl1SourceId(episode, node);
-    if (source) aliases.add(source);
-  }
+  const lookup = replayLookup(episode);
+  const missing = new Set<string>();
   for (const frame of save.frames)
-    if (!lookup(frame.node) && !aliases.has(frame.node))
+    if (!lookup(frame.node)) missing.add(frame.node);
+  // Legacy saves may name source rows that now exist only as variants.
+  if (missing.size) {
+    for (const node of episode.nodes) {
+      const source = gfl1SourceId(episode, node);
+      if (source) missing.delete(source);
+    }
+    if (missing.size)
       throw new Error('This passage is unavailable in the current story.');
+  }
   const { frames } = startSave(episode);
   const reached = new Map<string, string>();
   const origins = new Map<string, string>();

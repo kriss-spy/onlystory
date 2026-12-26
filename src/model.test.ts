@@ -90,6 +90,54 @@ function gfl1Variants(): Episode {
 }
 
 describe('GFL1 source aliases', () => {
+  it('matches interactive visits across retries with separate canonical and variant answers', () => {
+    const story = gfl1Variants();
+    story.nodes[3].choices!.push({
+      id: 'retry',
+      label: { en: 'Retry', 'zh-CN': 'Retry' },
+      next: 'story:1',
+    });
+    let save = startSave(story);
+    for (const route of ['left', 'left', 'right']) {
+      for (const answer of [
+        route,
+        undefined,
+        route === 'left' ? 'retry' : 'done',
+      ]) {
+        save = advance(story, save, answer);
+        const { searchParams } = new URL(
+          passageUrl(story, save),
+          'http://localhost',
+        );
+        const restored = restorePassage(
+          story,
+          searchParams.get('line')!,
+          searchParams.get('choices'),
+        );
+        expect(restored).toEqual({ ...save, updatedAt: restored.updatedAt });
+        expect(resumeSave(story, structuredClone(save))).toEqual(save);
+      }
+    }
+    expect(save.completed).toBe(true);
+    expect(save.frames.at(-1)?.answers).toEqual({
+      'story:1': 'right',
+      'story:4': 'retry',
+      'story:4:state-1': 'done',
+    });
+    // A scalar answer may repeat while other choices consume queued visits.
+    expect(
+      restorePassage(
+        story,
+        'story:end',
+        JSON.stringify({
+          'story:1': ['left', 'left', 'right'],
+          'story:4': 'retry',
+          'story:4:state-1': ['done'],
+        }),
+      ).frames,
+    ).toEqual(save.frames);
+  });
+
   it('recognizes canonical frames even when only compiled variants exist', () => {
     const current = gfl1Variants();
     current.entryNodeId = 'story:4:state-1';
@@ -332,6 +380,9 @@ describe('branch-aware reading', () => {
       next: String(i + 1),
     }));
     const story = { ...episode, nodes, entryNodeId: '0' };
+    const first = restorePassage(story, '0', null);
+    expect(resumeSave(story, first)).toEqual(first);
+    expect(reads).toBeLessThan(count);
     const save = restorePassage(story, String(count - 1), null);
     expect(save.frames).toHaveLength(count);
     expect(save.seen).toHaveLength(count - 1);
@@ -343,6 +394,34 @@ describe('branch-aware reading', () => {
     nodes[1] = { ...nodes[1], next: 'missing' };
     expect(() => restorePassage(story, '2', null)).toThrow('unavailable');
     expect(() => resumeSave(story, save)).toThrow('no longer matches');
+  });
+
+  it('keeps interactive saves unchanged when a choice is invalid or its target is missing', () => {
+    const story = structuredClone(episode);
+    const save: ReadingSave = {
+      ...decision(),
+      videoTime: 4,
+      route: 'chronology',
+    };
+    const before = structuredClone(save);
+    story.nodes = story.nodes.filter((node) => node.id !== 'follow');
+    expect(advance(story, save, 'unknown')).toBe(save);
+    expect(advance(story, save, 'follow')).toBe(save);
+    expect(() =>
+      restorePassage(story, 'follow', '{"decision":"follow"}'),
+    ).toThrow('unavailable');
+    const next = advance(story, save, 'listen');
+    expect(next).toEqual({
+      ...before,
+      frames: [
+        ...before.frames,
+        { node: 'listen', answers: { decision: 'listen' } },
+      ],
+      seen: [...before.seen, 'decision'],
+      videoTime: 0,
+      updatedAt: next.updatedAt,
+    });
+    expect(save).toEqual(before);
   });
 
   it('requires every retry in a link and rejects cycles with no new answers', () => {
