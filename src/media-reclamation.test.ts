@@ -163,3 +163,92 @@ test('an interrupted cleanup retains its journal and safely resumes after restar
   expect(await cache.match('/private/b')).toBeUndefined();
   expect(await cache.match(key)).toBeUndefined();
 });
+
+async function freshWindow() {
+  // Node 22 has no Web Locks. Browser tests exercise actual lock contention.
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: (_name: string, _options: LockOptions, run: () => unknown) =>
+        run(),
+    },
+  });
+  vi.resetModules();
+  return import('./media-reclamation');
+}
+
+test('idle cleanup scans once, then notices another window’s removal and returns to idle after Undo', async () => {
+  const cache = memoryCache();
+  const scans = vi.spyOn(cache, 'keys');
+  const reader = await freshWindow();
+  const state = installed({ story: ['/private/a'] });
+  const cleanup = () =>
+    reader.reclaimRemovedMedia(() => state, { dryRun: false });
+  await cleanup();
+  await cleanup();
+  expect(scans).toHaveBeenCalledTimes(1);
+
+  const key = await retainRemovedMedia(cache, state, ['story']);
+  await cache.delete(key);
+  await cleanup();
+  await cleanup();
+  expect(scans).toHaveBeenCalledTimes(2);
+
+  await retainRemovedMedia(cache, state, ['story'], 0);
+  state.installed.story = false;
+  await cache.put('/private/a', new Response('a'));
+  expect((await cleanup()).files).toEqual(['/private/a']);
+  await cleanup();
+  expect(scans).toHaveBeenCalledTimes(3);
+});
+
+test('startup finds unmarked journals and keeps retrying through Undo and blocked passes', async () => {
+  const cache = memoryCache();
+  const reader = await freshWindow();
+  const state = emptyData();
+  const key = '/__onlystory/removals/legacy.json';
+  await cache.put('/private/a', new Response('a'));
+  await cache.put(
+    key,
+    Response.json({ version: 1, expires: 100, files: ['/private/a'] }),
+  );
+  const cleanup = (now: number) =>
+    reader.reclaimRemovedMedia(() => state, { now, dryRun: false });
+  expect((await cleanup(1)).nextExpiry).toBe(100);
+  state.installed.unknown = true;
+  expect((await cleanup(100)).blocked).toBe(true);
+  expect(await cache.match(key)).toBeDefined();
+  state.installed.unknown = false;
+  expect((await cleanup(101)).files).toEqual(['/private/a']);
+  expect(await cache.match(key)).toBeUndefined();
+});
+
+test('an interrupted journal write leaves a harmless marker that clears on the next scan', async () => {
+  const cache = memoryCache();
+  const reader = await freshWindow();
+  const state = installed({ story: ['/private/a'] });
+  await cache.put('/private/a', new Response('a'));
+  const cleanup = () =>
+    reader.reclaimRemovedMedia(() => state, { dryRun: false });
+  await cleanup();
+  const scans = vi.spyOn(cache, 'keys');
+  const put = cache.put.bind(cache);
+  vi.spyOn(cache, 'put')
+    .mockImplementationOnce(put)
+    .mockRejectedValueOnce(Error('disk interrupted'));
+  await expect(retainRemovedMedia(cache, state, ['story'], 0)).rejects.toThrow(
+    'disk interrupted',
+  );
+  await cleanup();
+  await cleanup();
+  expect(scans).toHaveBeenCalledTimes(1);
+  expect(await cache.match('/private/a')).toBeDefined();
+});
+
+test('without Web Locks every cleanup checks for unmarked journals', async () => {
+  const cache = memoryCache();
+  vi.stubGlobal('navigator', {});
+  const scans = vi.spyOn(cache, 'keys');
+  await reclaimRemovedMedia(emptyData, { dryRun: false });
+  await reclaimRemovedMedia(emptyData, { dryRun: false });
+  expect(scans).toHaveBeenCalledTimes(2);
+});

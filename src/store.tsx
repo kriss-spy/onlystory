@@ -75,6 +75,7 @@ import {
 import { acquireLibraryLock, withMediaLock } from './media-lock';
 import {
   reclaimRemovedMedia,
+  requestRemovalScan,
   retainRemovedMedia,
   REMOVAL_RETENTION_MS,
   restoreRemovedInstallations,
@@ -382,7 +383,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const sync = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       try {
-        setData(parseData(JSON.parse(event.newValue)));
+        const next = parseData(JSON.parse(event.newValue));
+        // A removal from an older tab may have no cache marker.
+        for (const id in next.installed) {
+          if (
+            !next.installed[id] &&
+            latestData.current.installed[id] !== false
+          ) {
+            requestRemovalScan();
+            break;
+          }
+        }
+        setData(next);
       } catch {
         notify(
           'Another tab wrote unreadable progress. This tab has kept its current state.',

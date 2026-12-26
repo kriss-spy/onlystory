@@ -9,6 +9,15 @@ import { withMediaLock } from './media-lock';
 
 export const REMOVAL_RETENTION_MS = 30_000;
 const prefix = '/__onlystory/removals/';
+// Outside the journal prefix so older tabs can still read all real journals.
+const pendingKey = '/__onlystory/removals-pending';
+let needsScan = true; // Discover pre-marker journals once per window.
+
+/** Older windows persist the removal but don't write a pending marker. */
+export function requestRemovalScan() {
+  needsScan = true;
+}
+
 interface Removal {
   version: 1;
   expires: number;
@@ -67,6 +76,9 @@ export async function retainRemovedMedia(
       files.add(url);
   }
   const key = `${prefix}${crypto.randomUUID()}.json`;
+  // The caller holds the shared library lock through both writes. A crash
+  // between them leaves only a harmless extra scan, never a hidden journal.
+  await cache.put(pendingKey, new Response(null));
   await cache.put(
     key,
     new Response(
@@ -90,10 +102,25 @@ export async function reclaimRemovedMedia(
 ): Promise<ReclamationReport> {
   return withMediaLock('onlystory:media-library', undefined, async () => {
     const cache = await caches.open(MEDIA_CACHE);
+    const empty = { files: [], bytes: 0, blocked: false };
+    // Without Web Locks a writer could race clearing the marker. Always
+    // enumerate in that case, and for explicit dry-run audits.
+    const useMarker = !dryRun && !!globalThis.navigator?.locks;
+    const marked = useMarker && (await cache.match(pendingKey));
+    if (useMarker && !needsScan && !marked) return empty;
+    const markClean = async () => {
+      if (!useMarker) return;
+      if (marked) await cache.delete(pendingKey);
+      needsScan = false;
+    };
     const journals = (await cache.keys()).filter((key) =>
       new URL(key.url).pathname.startsWith(prefix),
     );
-    if (!journals.length) return { files: [], bytes: 0, blocked: false };
+    if (!journals.length) {
+      await markClean();
+      return empty;
+    }
+    needsScan = true;
     const data = readData();
     const retained = new Set<string>();
     let blocked = false;
@@ -175,6 +202,7 @@ export async function reclaimRemovedMedia(
       // Delete the journal last. An interrupted pass repeats safely on startup.
       for (const url of report.files) await cache.delete(url);
       for (const { key } of expired) await cache.delete(key);
+      if (nextExpiry === undefined) await markClean();
     }
     return report;
   });
