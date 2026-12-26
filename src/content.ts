@@ -12,7 +12,7 @@ import { decodeTextSection } from './playback/gfl2/text';
 import { decodePjskText } from './playback/pjsk/text';
 import type { FullEvent } from './playback/gfl2/text';
 import { episodes as examples } from './fixtures';
-import type { Episode } from './model';
+import type { AppData, Episode, ReadingSave } from './model';
 import type { Opening } from './playback/gfl2/types';
 import { eventIdFor, groupStoryEvents } from './catalog';
 import { gameArtwork } from './covers';
@@ -234,6 +234,29 @@ export const episodeById = (id: string | undefined) => {
   syncMergedCatalog();
   return cachedMergedById.get(id);
 };
+
+export function recentLibrarySaves(
+  saves: AppData['saves'],
+  available: Episode[],
+) {
+  if (!available.length) return [];
+  const sorted = Object.values(saves).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  if (!sorted.length) return [];
+
+  const availableIds = new Set(available.map((episode) => episode.id));
+  const recent: { save: ReadingSave; episode: Episode }[] = [];
+  for (const save of sorted) {
+    if (!availableIds.has(save.episodeId)) continue;
+    const episode = episodeById(save.episodeId);
+    if (episode?.origin !== 'game' || episode.preview) continue;
+    recent.push({ save, episode });
+    if (recent.length === 3) break;
+  }
+  return recent;
+}
+
 export const storyEvents = groupStoryEvents(episodes);
 export const allStoryEvents = () => {
   syncMergedCatalog();

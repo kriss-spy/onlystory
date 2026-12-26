@@ -3,13 +3,13 @@ import { ArrowUpRight, ArrowRight, Play } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   allEpisodes,
-  episodeById,
+  recentLibrarySaves,
   games,
   realEpisodes as importedEpisodes,
   fullEvent,
   eventForEpisode,
 } from '../content';
-import { gamePreferences, passageUrl, startSave } from '../model';
+import { gamePreferences, passageUrl } from '../model';
 import { collectionTitle, episodeTitle } from '../localized-titles';
 import { eventUrl, groupStoryEvents } from '../catalog';
 import { useStore } from '../store';
@@ -37,15 +37,7 @@ export function LibraryPage() {
   const featuredCover = realEpisodes[0]
     ? eventArtwork(eventForEpisode(realEpisodes[0]))
     : undefined;
-  const recent = Object.values(data.saves)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .filter(
-      (s) =>
-        episodeById(s.episodeId)?.origin === 'game' &&
-        !episodeById(s.episodeId)?.preview &&
-        realEpisodes.some((episode) => episode.id === s.episodeId),
-    )
-    .slice(0, 3);
+  const recent = recentLibrarySaves(data.saves, realEpisodes);
   return (
     <main className="page library-page">
       {recent.length ? (
@@ -55,8 +47,7 @@ export function LibraryPage() {
             <span className="muted">{t('Saved on this device')}</span>
           </div>
           <div className="continue-list">
-            {recent.map((save) => {
-              const episode = episodeById(save.episodeId)!;
+            {recent.map(({ save, episode }) => {
               const game = games.find((g) => g.id === episode.game)!;
               const locale = gamePreferences(
                 data.preferences,
