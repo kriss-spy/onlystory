@@ -368,8 +368,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
+  // React can batch several storage events with a local edit. Only the exact
+  // snapshots received from other tabs are already persisted.
+  const remoteSnapshots = useRef(new WeakSet<AppData>());
   useEffect(() => {
-    if (preserveUnreadableStorage) return;
+    if (preserveUnreadableStorage || remoteSnapshots.current.has(data)) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
@@ -382,7 +385,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const sync = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       try {
-        setData(parseData(JSON.parse(event.newValue)));
+        // A newer write may have superseded this queued event.
+        if (
+          event.storageArea !== localStorage ||
+          localStorage.getItem(STORAGE_KEY) !== event.newValue
+        )
+          return;
+        const incoming = parseData(JSON.parse(event.newValue));
+        remoteSnapshots.current.add(incoming);
+        setData(incoming);
       } catch {
         notify(
           'Another tab wrote unreadable progress. This tab has kept its current state.',
