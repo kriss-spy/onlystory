@@ -46,6 +46,11 @@ import type {
   DesktopPreparedOriginal,
 } from './providers';
 import type { ImportProgress } from './ba';
+import {
+  catalogIndex,
+  joinBaCatalogBatch,
+  type BaCatalogBatch,
+} from './ba/catalog-batch';
 import { withBaPipelineSlot } from './ba/pipeline';
 
 export interface BaCatalogVersionCheck {
@@ -475,11 +480,55 @@ export function parseBaBundleCatalog(
   return entries;
 }
 
+type CatalogOptions = DynamicBaImportOptions & {
+  sharing?: { batch: BaCatalogBatch; recipe: BaLiveRecipe };
+};
+
+function fetchAssetCatalog(
+  kind: 'media' | 'bundle',
+  url: string,
+  root: string,
+  signal: AbortSignal,
+  options: CatalogOptions,
+) {
+  const { fetchImpl, sharing } = options;
+  const desktopFetch =
+    options.desktopFetch ??
+    (typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.fetchAllowlisted
+      : undefined);
+  const load = async (requestSignal: AbortSignal) => {
+    const json = await fetchAllowlistedJson(
+      url,
+      fetchImpl,
+      desktopFetch,
+      requestSignal,
+    );
+    if (kind === 'bundle') return parseBaBundleCatalog(json, root, url);
+    const entries = parseBaMediaCatalog(json, root);
+    if (!entries.length)
+      throw new Error(
+        'The Blue Archive media catalog is empty or unsupported.',
+      );
+    return entries;
+  };
+  return sharing
+    ? sharing.batch.read(
+        kind,
+        url,
+        sharing.recipe,
+        { fetchImpl, desktopFetch },
+        signal,
+        load,
+      )
+    : load(signal);
+}
+
 export async function fetchBaBundleCatalog(
   resourceBaseUrl: string,
   catalogUrl: string,
   signal: AbortSignal,
-  options: DynamicBaImportOptions,
+  options: CatalogOptions,
 ): Promise<BaCatalogEntry[]> {
   // Existing recipes store the individual-bundle index. Prefer the matching
   // patch index for those recipes while respecting custom catalog URLs.
@@ -493,14 +542,13 @@ export async function fetchBaBundleCatalog(
   );
   const candidates = catalogUrl === legacy ? [packing, legacy] : [catalogUrl];
   for (const url of candidates) {
-    const entries = await fetchAllowlistedJson(
+    const entries = await fetchAssetCatalog(
+      'bundle',
       url,
-      options.fetchImpl,
-      options.desktopFetch,
+      resourceBaseUrl,
       signal,
-    )
-      .then((json) => parseBaBundleCatalog(json, resourceBaseUrl, url))
-      .catch(() => []);
+      options,
+    ).catch(() => []);
     signal.throwIfAborted();
     if (entries.length) return entries;
   }
@@ -1377,6 +1425,17 @@ function findMediaEntry(
   return undefined;
 }
 
+const indexMedia = catalogIndex((mediaCatalog) => {
+  const mediaByPath = new Map<string, BaCatalogEntry>();
+  const mediaByName = new Map<string, BaCatalogEntry>();
+  for (const entry of mediaCatalog) {
+    mediaByPath.set(normalizeAssetKey(entry.path), entry);
+    mediaByName.set(entry.name.toLowerCase(), entry);
+  }
+
+  return { mediaByPath, mediaByName };
+});
+
 /**
  * Pure on-demand BA asset planner. Resolves a discovered chapter's referenced
  * backgrounds, Spine character bundles, BGM, SE, and voice packs dynamically
@@ -1399,12 +1458,7 @@ export function planBaChapterAssets(params: {
 }): BaAssetPlan {
   const { group, rows, characters, mediaCatalog, bundleCatalog } = params;
   const region = params.region ?? 'jp';
-  const mediaByPath = new Map<string, BaCatalogEntry>();
-  const mediaByName = new Map<string, BaCatalogEntry>();
-  for (const entry of mediaCatalog) {
-    mediaByPath.set(normalizeAssetKey(entry.path), entry);
-    mediaByName.set(entry.name.toLowerCase(), entry);
-  }
+  const { mediaByPath, mediaByName } = indexMedia(mediaCatalog);
 
   const bgTable = new Map<number, Record<string, any>>();
   for (const row of params.tables?.backgrounds ?? []) {
@@ -1664,8 +1718,16 @@ export async function importDynamicBaChapter(
   report: (value: ImportProgress) => void,
   options: DynamicBaImportOptions = {},
 ): Promise<string[]> {
+  const batch = joinBaCatalogBatch();
   return withBaPipelineSlot(signal, () =>
-    installDynamicBaChapter(episode, localFiles, signal, report, options),
+    installDynamicBaChapter(
+      episode,
+      localFiles,
+      signal,
+      report,
+      options,
+      batch,
+    ),
   );
 }
 
@@ -1675,6 +1737,7 @@ async function installDynamicBaChapter(
   signal: AbortSignal,
   report: (value: ImportProgress) => void,
   options: DynamicBaImportOptions,
+  batch: BaCatalogBatch,
 ): Promise<string[]> {
   const recipe = getDynamicRecipe(episode.id);
   if (!recipe || (recipe.kind !== 'ba-live' && recipe.kind !== 'ba-local')) {
@@ -1743,30 +1806,34 @@ async function installDynamicBaChapter(
     (recipe.mediaCatalogUrl || recipe.bundleCatalogUrl) &&
     (desktopPrepare || options.fetchImpl)
   ) {
-    const [media, bundles] = await Promise.all([
-      recipe.mediaCatalogUrl
-        ? fetchAllowlistedJson(
-            recipe.mediaCatalogUrl,
-            options.fetchImpl,
-            options.desktopFetch,
-            signal,
-          ).then((json) => parseBaMediaCatalog(json, recipe.resourceBaseUrl!))
-        : [],
-      recipe.bundleCatalogUrl
-        ? fetchBaBundleCatalog(
-            recipe.resourceBaseUrl,
-            recipe.bundleCatalogUrl,
-            signal,
-            options,
-          )
-        : [],
-    ]);
-    if (recipe.mediaCatalogUrl && !media.length)
-      throw new Error(
-        'The Blue Archive media catalog is empty or unsupported.',
-      );
-    mediaCatalog = media;
-    bundleCatalog = bundles;
+    const catalogs = { ...options, sharing: { batch, recipe } };
+    // Release this chapter's other subscription if either catalog fails.
+    const stop = new AbortController();
+    const reading = AbortSignal.any([signal, stop.signal]);
+    try {
+      [mediaCatalog, bundleCatalog] = await Promise.all([
+        recipe.mediaCatalogUrl
+          ? fetchAssetCatalog(
+              'media',
+              recipe.mediaCatalogUrl,
+              recipe.resourceBaseUrl,
+              reading,
+              catalogs,
+            )
+          : [],
+        recipe.bundleCatalogUrl
+          ? fetchBaBundleCatalog(
+              recipe.resourceBaseUrl,
+              recipe.bundleCatalogUrl,
+              reading,
+              catalogs,
+            )
+          : [],
+      ]);
+    } finally {
+      stop.abort();
+    }
+    signal.throwIfAborted();
   }
 
   const plan = planBaChapterAssets({

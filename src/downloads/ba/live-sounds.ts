@@ -1,4 +1,5 @@
 import outputs from './outputs.json' with { type: 'json' };
+import { catalogIndex } from './catalog-batch';
 import type { BaCatalogEntry } from '../ba-live';
 
 // JP stores scenario effects as Unity AudioClips. The dated bundle name
@@ -9,7 +10,7 @@ const bundleKey = (member: string) =>
     .at(-1)!
     .replace(/_assets_all_[a-f0-9]+\.bundle$/i, '');
 
-export function liveSoundPacks(catalog: BaCatalogEntry[]) {
+export const liveSoundPacks = catalogIndex((catalog) => {
   const members = new Map<string, { entry: BaCatalogEntry; member: string }>();
   for (const entry of catalog)
     for (const member of entry.memberPaths ?? [])
@@ -22,4 +23,4 @@ export function liveSoundPacks(catalog: BaCatalogEntry[]) {
     if (pack) sounds.set(output.name, pack);
   }
   return sounds;
-}
+});
