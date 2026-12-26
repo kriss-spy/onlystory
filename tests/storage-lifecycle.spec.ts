@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test('two windows coordinate one shared transfer and retain its cache entry', async ({
   page,
@@ -163,13 +163,16 @@ for (const legacy of [false, true]) {
   });
 }
 
-test('removing a download supports Undo, then frees its unique media after retention while shared media survive', async ({
-  page,
-}) => {
-  await page.goto('/library', { waitUntil: 'domcontentloaded' });
+async function openInstalledStories(page: Page) {
+  // Seed storage before the app can schedule sync and replace the Undo notice.
+  await page.route('/seed', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<html></html>' }),
+  );
+  await page.goto('/seed');
   await page.evaluate(async () => {
     const state = {
       version: 1,
+      preferences: { autoSyncOnStartup: false },
       installed: { 'gfl2-1': true, 'gfl2-2': true },
       installations: {
         'gfl2-1': {
@@ -198,6 +201,46 @@ test('removing a download supports Undo, then frees its unique media after reten
     has: page.getByRole('link', { name: 'The last train', exact: true }),
   });
   await expect(row).toContainText('On this device');
+  return row;
+}
+
+test('failed marker write leaves the story installed and creates no journal', async ({
+  page,
+}) => {
+  const row = await openInstalledStories(page);
+  await page.evaluate(() => {
+    const put = Cache.prototype.put;
+    Cache.prototype.put = async function (key, response) {
+      if (key === '/__onlystory/removals-pending')
+        throw new DOMException('Storage full', 'QuotaExceededError');
+      return put.call(this, key, response);
+    };
+  });
+  await row.getByRole('button', { name: /^Remove download/ }).click();
+  await expect(
+    page.getByText(/The download could not be removed/),
+  ).toBeVisible();
+  await expect(row).toContainText('On this device');
+  expect(
+    await page.evaluate(async () => {
+      const cache = await caches.open('onlystory.media.v1');
+      return {
+        installed: JSON.parse(localStorage.getItem('onlystory.v1')!).installed[
+          'gfl2-1'
+        ],
+        cached: !!(await cache.match('/private/storage-unique')),
+        journal: (await cache.keys()).some((key) =>
+          new URL(key.url).pathname.startsWith('/__onlystory/removals/'),
+        ),
+      };
+    }),
+  ).toEqual({ installed: true, cached: true, journal: false });
+});
+
+test('removing a download supports Undo, then frees its unique media after retention while shared media survive', async ({
+  page,
+}) => {
+  const row = await openInstalledStories(page);
   await row.getByRole('button', { name: /^Remove download/ }).click();
   await expect(row).not.toContainText('On this device');
   await page.getByRole('button', { name: 'Undo', exact: true }).click();

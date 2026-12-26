@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { emptyData, type AppData } from './model';
 import {
+  cancelRemoval,
   reclaimRemovedMedia,
   retainRemovedMedia,
   REMOVAL_RETENTION_MS,
@@ -100,9 +101,13 @@ test('Undo and a later installation preserve removed media across a new cleanup 
   const cache = memoryCache();
   const state = installed({ story: ['/private/a'] });
   await cache.put('/private/a', new Response('a'));
-  const key = await retainRemovedMedia(cache, state, ['story'], 0);
+  const key = await retainRemovedMedia(cache, state, ['story']);
   state.installed.story = false;
-  await cache.delete(key); // Undo cancels the durable journal before restoring the install.
+  vi.spyOn(cache, 'delete').mockRejectedValueOnce(Error('write failed'));
+  expect(await cancelRemoval(cache, key)).toBe(false);
+  expect(await cache.match(key)).toBeDefined();
+  expect(await cancelRemoval(cache, key)).toBe(true);
+  expect(await cancelRemoval(cache, key)).toBe(false);
   state.installed.story = true;
   expect(
     (await reclaimRemovedMedia(() => state, { now: 100_000, dryRun: false }))
@@ -157,9 +162,15 @@ test('an interrupted cleanup retains its journal and safely resumes after restar
   await expect(
     reclaimRemovedMedia(() => state, { now: 100_000, dryRun: false }),
   ).rejects.toThrow('disk interrupted');
+  expect(await cache.match('/private/a')).toBeUndefined();
+  expect(await cancelRemoval(cache, key)).toBe(false);
   expect(await cache.match(key)).toBeDefined();
   cache.delete = original;
-  await reclaimRemovedMedia(() => state, { now: 100_000, dryRun: false });
+  const restarted = await freshWindow();
+  await restarted.reclaimRemovedMedia(() => state, {
+    now: 100_000,
+    dryRun: false,
+  });
   expect(await cache.match('/private/b')).toBeUndefined();
   expect(await cache.match(key)).toBeUndefined();
 });
@@ -179,16 +190,19 @@ async function freshWindow() {
 test('idle cleanup scans once, then notices another window’s removal and returns to idle after Undo', async () => {
   const cache = memoryCache();
   const scans = vi.spyOn(cache, 'keys');
+  const lookups = vi.spyOn(cache, 'match');
   const reader = await freshWindow();
   const state = installed({ story: ['/private/a'] });
   const cleanup = () =>
     reader.reclaimRemovedMedia(() => state, { dryRun: false });
   await cleanup();
+  expect(lookups).not.toHaveBeenCalled();
   await cleanup();
+  expect(lookups).toHaveBeenCalledTimes(1);
   expect(scans).toHaveBeenCalledTimes(1);
 
   const key = await retainRemovedMedia(cache, state, ['story']);
-  await cache.delete(key);
+  expect(await cancelRemoval(cache, key)).toBe(true);
   await cleanup();
   await cleanup();
   expect(scans).toHaveBeenCalledTimes(2);
@@ -199,6 +213,33 @@ test('idle cleanup scans once, then notices another window’s removal and retur
   expect((await cleanup()).files).toEqual(['/private/a']);
   await cleanup();
   expect(scans).toHaveBeenCalledTimes(3);
+});
+
+test('marker read failure falls back to a scan and a failed marker delete preserves the completed report', async () => {
+  const cache = memoryCache();
+  const reader = await freshWindow();
+  const state = installed({ story: ['/private/a'] });
+  const cleanup = () =>
+    reader.reclaimRemovedMedia(() => state, { dryRun: false });
+  await cleanup();
+  await cache.put('/private/a', new Response('a'));
+  const key = await retainRemovedMedia(cache, state, ['story'], 0);
+  state.installed.story = false;
+  vi.spyOn(cache, 'match').mockRejectedValueOnce(Error('lookup failed'));
+  const remove = cache.delete.bind(cache);
+  vi.spyOn(cache, 'delete').mockImplementation(async (request) => {
+    if (request === '/__onlystory/removals-pending')
+      throw Error('marker retained');
+    return remove(request);
+  });
+  expect((await cleanup()).files).toEqual(['/private/a']);
+  cache.delete = remove;
+  expect(await cache.match(key)).toBeUndefined();
+  expect(await cache.match('/private/a')).toBeUndefined();
+  const scans = vi.spyOn(cache, 'keys');
+  await cleanup();
+  await cleanup();
+  expect(scans).toHaveBeenCalledTimes(1);
 });
 
 test('startup finds unmarked journals and keeps retrying through Undo and blocked passes', async () => {

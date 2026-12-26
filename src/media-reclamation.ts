@@ -66,7 +66,7 @@ export async function retainRemovedMedia(
   cache: Cache,
   data: AppData,
   ids: string[],
-  now = Date.now(),
+  now?: number,
 ) {
   const files = new Set<string>();
   for (const id of ids) {
@@ -78,13 +78,14 @@ export async function retainRemovedMedia(
   const key = `${prefix}${crypto.randomUUID()}.json`;
   // The caller holds the shared library lock through both writes. A crash
   // between them leaves only a harmless extra scan, never a hidden journal.
-  await cache.put(pendingKey, new Response(null));
+  if (globalThis.navigator?.locks)
+    await cache.put(pendingKey, new Response(null));
   await cache.put(
     key,
     new Response(
       JSON.stringify({
         version: 1,
-        expires: now + REMOVAL_RETENTION_MS,
+        expires: (now ?? Date.now()) + REMOVAL_RETENTION_MS,
         files: [...files],
       } satisfies Removal),
       {
@@ -93,6 +94,27 @@ export async function retainRemovedMedia(
     ),
   );
   return key;
+}
+
+async function readRemoval(
+  cache: Cache,
+  key: RequestInfo,
+): Promise<Removal | undefined> {
+  const response = await cache.match(key);
+  const removal = await response?.json();
+  if (
+    removal?.version === 1 &&
+    Array.isArray(removal.files) &&
+    Number.isFinite(removal.expires)
+  )
+    return removal;
+}
+
+/** Call under the exclusive lock. An expired journal may already be partially reclaimed. */
+export async function cancelRemoval(cache: Cache, key: string) {
+  const removal = await readRemoval(cache, key).catch(() => undefined);
+  if (!removal || removal.expires <= Date.now()) return false;
+  return cache.delete(key).catch(() => false);
 }
 
 /** Only a removal journal authorizes reclamation. Unlisted cached files survive. */
@@ -106,16 +128,27 @@ export async function reclaimRemovedMedia(
     // Without Web Locks a writer could race clearing the marker. Always
     // enumerate in that case, and for explicit dry-run audits.
     const useMarker = !dryRun && !!globalThis.navigator?.locks;
-    const marked = useMarker && (await cache.match(pendingKey));
-    if (useMarker && !needsScan && !marked) return empty;
+    if (useMarker && !needsScan) {
+      try {
+        if (!(await cache.match(pendingKey))) return empty;
+      } catch {
+        // A failed lookup cannot prove the library is clean. Scan below.
+      }
+    }
+    // Startup already needs the full list. Find the marker in that pass
+    // and only parse URLs that could actually be journals.
+    const markerUrl = new URL(pendingKey, location.href).href;
+    let marked = false;
+    const journals = (await cache.keys()).filter(({ url }) => {
+      if (url === markerUrl) marked = true;
+      return url.includes(prefix) && new URL(url).pathname.startsWith(prefix);
+    });
     const markClean = async () => {
       if (!useMarker) return;
-      if (marked) await cache.delete(pendingKey);
+      // A stale marker costs another scan. Don't lose a completed report.
+      if (marked) await cache.delete(pendingKey).catch(() => {});
       needsScan = false;
     };
-    const journals = (await cache.keys()).filter((key) =>
-      new URL(key.url).pathname.startsWith(prefix),
-    );
     if (!journals.length) {
       await markClean();
       return empty;
@@ -152,12 +185,8 @@ export async function reclaimRemovedMedia(
     let nextExpiry: number | undefined;
     for (const key of journals) {
       try {
-        const removal = (await (await cache.match(key))?.json()) as Removal;
-        if (
-          removal?.version !== 1 ||
-          !Array.isArray(removal.files) ||
-          !Number.isFinite(removal.expires)
-        ) {
+        const removal = await readRemoval(cache, key);
+        if (!removal) {
           blocked = true;
           continue;
         }

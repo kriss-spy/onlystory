@@ -74,6 +74,7 @@ import {
 } from './media-storage';
 import { acquireLibraryLock, withMediaLock } from './media-lock';
 import {
+  cancelRemoval,
   reclaimRemovedMedia,
   requestRemovalScan,
   retainRemovedMedia,
@@ -961,13 +962,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
               'onlystory:media-library',
               undefined,
               async () => {
-                if (!(await cache.match(removal))) {
+                if (!(await cancelRemoval(cache, removal))) {
                   notify(
                     'Undo has expired. Download the story again to restore it.',
                   );
                   return;
                 }
-                await cache.delete(removal);
                 await new Promise<void>((resolve) =>
                   setData((old) => {
                     const next = restoreRemovedInstallations(
