@@ -14,8 +14,8 @@ import {
 import { EmptyState, formatBytes, IconButton } from '../components/Primitives';
 import { useDownloadSelection } from '../components/DownloadSelection';
 import { transferFraction } from '../download-status';
-import { episodeTitle, titleSearchValues } from '../localized-titles';
-import { matchesSearch } from '../search';
+import { episodeTitle } from '../localized-titles';
+import { downloadMatcher } from '../downloads/episode-search';
 import { hasOnlineSource, isBaImport } from '../downloads/providers';
 import { useI18n } from '../i18n';
 
@@ -45,6 +45,7 @@ export function ManagePage() {
         : e.origin === 'game' &&
           (params.get('previews') === '1' ? e.preview : !e.preview),
   );
+  const matches = query && downloadMatcher(query);
   const visible = collection.filter(
     (e) =>
       (installedOnly ||
@@ -55,12 +56,7 @@ export function ManagePage() {
         params.get('all') === '1' ||
         hasOnlineSource(e)) &&
       (!game || e.game === game) &&
-      (!query ||
-        matchesSearch(query, [
-          ...titleSearchValues(e),
-          gameById(e.game)?.name ?? '',
-          gameById(e.game)?.shortName,
-        ])),
+      (!matches || matches(e)),
   );
   const pageCount = Math.max(1, Math.ceil(visible.length / 60));
   const currentPage = Math.min(page, pageCount);
