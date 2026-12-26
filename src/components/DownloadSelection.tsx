@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -62,10 +63,13 @@ export function DownloadSelectionProvider({
   const originalFolder = useRef<HTMLInputElement>(null);
   const pendingImports = useRef<Episode[]>([]);
   const localLibrary = useLocalLibrary();
-  const supported = (episode: Episode) =>
-    episode.origin !== 'game' ||
-    hasOnlineSource(episode) ||
-    localLibrary === true;
+  const supported = useCallback(
+    (episode: Episode) =>
+      episode.origin !== 'game' ||
+      hasOnlineSource(episode) ||
+      localLibrary === true,
+    [localLibrary],
+  );
   const eligible = (episode: Episode) =>
     supported(episode) &&
     !isInstalled(data, episode) &&
