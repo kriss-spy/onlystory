@@ -76,6 +76,7 @@ import {
   readingTimeline,
 } from '../model';
 import type {
+  StoryNode,
   Bookmark as SavedPoint,
   Fixture,
   Frame,
@@ -1199,40 +1200,49 @@ function Reader({
     node.kind !== 'choice' &&
     (node.kind !== 'end' || !!following?.id) &&
     (node.kind !== 'video' || videoDone);
-  const activeHistory = save.frames
-    .map((frame, index) => ({
-      frame,
-      index,
-      node: episode.nodes.find((n) => n.id === frame.node)!,
-    }))
-    .filter(
-      (item) =>
-        `${passageText(item.node, p).speaker} ${passageText(item.node, p).text}`
-          .toLowerCase()
-          .includes(query.toLowerCase()) &&
-        (!onlyBookmarks ||
-          store.data.bookmarks.some(
-            (b) =>
-              b.episodeId === episode.id &&
-              b.snapshot.frames.at(-1)?.node === item.node.id,
-          )),
-    );
-  const historyPath = new Set(save.frames.map((frame) => frame.node));
-  const extraHistory = includeUnread
-    ? episode.nodes.filter(
-        (line) =>
-          !historyPath.has(line.id) &&
-          `${passageText(line, p).speaker} ${passageText(line, p).text}`
-            .toLowerCase()
-            .includes(query.toLowerCase()) &&
-          (!onlyBookmarks ||
-            store.data.bookmarks.some(
-              (point) =>
-                point.episodeId === episode.id &&
-                point.snapshot.frames.at(-1)?.node === line.id,
-            )),
-      )
-    : [];
+  const history = useMemo(() => {
+    if (panel !== 'history') return null;
+    const nodes = new Map<string, StoryNode>();
+    for (const line of episode.nodes)
+      if (!nodes.has(line.id)) nodes.set(line.id, line);
+    const search = query.toLowerCase();
+    const bookmarks = onlyBookmarks
+      ? new Set(
+          store.data.bookmarks
+            .filter((point) => point.episodeId === episode.id)
+            .map((point) => point.snapshot.frames.at(-1)?.node),
+        )
+      : null;
+    const row = (line: StoryNode) => ({
+      id: line.id,
+      ...passageText(line, p),
+    });
+    const matches = ({ id, speaker, text }: ReturnType<typeof row>) =>
+      (!bookmarks || bookmarks.has(id)) &&
+      (!search || `${speaker} ${text}`.toLowerCase().includes(search));
+
+    // Keep each visit's original frame index for rewinding through choices.
+    const active = save.frames
+      .map((frame, index) => ({ ...row(nodes.get(frame.node)!), index }))
+      .filter(matches);
+    if (!includeUnread) return { active, extra: [] };
+    const path = new Set(save.frames.map((frame) => frame.node));
+    const seen = new Set(save.seen);
+    const extra = episode.nodes
+      .filter((line) => !path.has(line.id))
+      .map((line) => ({ ...row(line), seen: seen.has(line.id) }))
+      .filter(matches);
+    return { active, extra };
+  }, [
+    panel,
+    episode,
+    query,
+    onlyBookmarks,
+    store.data.bookmarks,
+    p,
+    save,
+    includeUnread,
+  ]);
   const checkpoints = store.data.checkpoints.filter(
     (point) => point.episodeId === episode.id,
   );
@@ -1877,7 +1887,7 @@ function Reader({
       >
         {panel === 'chapters' ? (
           chapterList
-        ) : panel === 'history' ? (
+        ) : history ? (
           <>
             <label className="search-field">
               <Search size={17} />
@@ -1907,33 +1917,30 @@ function Reader({
               {t('Include unread passages and alternate branches')}
             </label>
             <div className="history-list">
-              {activeHistory.map(({ index, node: line }) => (
+              {history.active.map(({ index, id, speaker, text }) => (
                 <button
-                  key={`${line.id}-${index}`}
+                  key={`${id}-${index}`}
                   onClick={() => {
                     commit(rewind(save, index));
                     setPanel(null);
                   }}
                 >
                   <small>
-                    {passageText(line, p).speaker}
+                    {speaker}
                     <span>{String(index + 1).padStart(2, '0')}</span>
                   </small>
-                  <p>{passageText(line, p).text}</p>
+                  <p>{text}</p>
                 </button>
               ))}
-              {extraHistory.map((line) => (
-                <section className="history-unread" key={line.id}>
+              {history.extra.map(({ id, speaker, text, seen }) => (
+                <section className="history-unread" key={id}>
                   <small>
-                    {passageText(line, p).speaker} ·{' '}
-                    {save.seen.includes(line.id)
-                      ? t('Alternate branch')
-                      : t('Unread')}
+                    {speaker} · {seen ? t('Alternate branch') : t('Unread')}
                   </small>
-                  <p>{passageText(line, p).text}</p>
+                  <p>{text}</p>
                 </section>
               ))}
-              {!activeHistory.length && !extraHistory.length ? (
+              {!history.active.length && !history.extra.length ? (
                 <p className="field-note">{t('No matching passages.')}</p>
               ) : null}
             </div>
