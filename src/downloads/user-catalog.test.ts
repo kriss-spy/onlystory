@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Episode } from '../model';
+import { startSave, type Episode } from '../model';
 import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
@@ -19,6 +19,7 @@ import {
   episodeById,
   eventById,
   episodes as builtInEpisodes,
+  recentLibrarySaves,
 } from '../content';
 import { eventArtwork } from '../covers';
 
@@ -219,6 +220,49 @@ describe('Dynamic User Catalog', () => {
     });
     const hydrated = await hydrateUserCatalog();
     expect(hydrated.syncState.pjsk?.version).toBe('cn-events-999-1');
+  });
+
+  it('keeps the three newest available saves in stable order after many unavailable stories', async () => {
+    const timestamps: Record<string, number> = {
+      oldest: 1,
+      first: 2,
+      second: 2,
+      third: 2,
+      newest: 3,
+    };
+    const available = Object.keys(timestamps).map((id) =>
+      makeDynamicEpisode({ id }),
+    );
+    const unavailable = Array.from({ length: 1000 }, (_, i) =>
+      makeDynamicEpisode({ id: `offline-${i}` }),
+    );
+    await upsertUserCatalog({ episodes: [...available, ...unavailable] });
+    const saves = Object.fromEntries(
+      [...available, ...unavailable].map((episode) => [
+        episode.id,
+        {
+          ...startSave(episode),
+          updatedAt: new Date(timestamps[episode.id] ?? 4).toISOString(),
+          completed: episode.id === 'first',
+        },
+      ]),
+    );
+    expect(
+      recentLibrarySaves(saves, available).map(({ save }) => save),
+    ).toEqual([saves.newest, saves.first, saves.second]);
+  });
+
+  it('checks listed saves against the current catalog after discovery and updates', async () => {
+    const episode = makeDynamicEpisode();
+    const saves = { [episode.id]: startSave(episode) };
+    const recent = () => recentLibrarySaves(saves, [episode]);
+    expect(recent()).toEqual([]);
+    await upsertUserCatalog({ episodes: [{ ...episode, title: 'Revised' }] });
+    expect(recent()).toMatchObject([{ episode: { title: 'Revised' } }]);
+    await upsertUserCatalog({ episodes: [{ ...episode, preview: true }] });
+    expect(recent()).toEqual([]);
+    await upsertUserCatalog({ episodes: [{ ...episode, origin: undefined }] });
+    expect(recent()).toEqual([]);
   });
 
   it('removes discovered episodes/collections and cleans up unshared cached media while preserving kept assets', async () => {
