@@ -835,3 +835,40 @@ test('desktop preload strips Electron IPC error wrapper while preserving AbortEr
       error.message === 'The operation was aborted.',
   );
 });
+
+test('computeCrc32 matches IEEE 802.3 standard vector and multi-chunk streaming downloads', async (t) => {
+  assert.equal(computeCrc32(Buffer.from('123456789')), 0xcbf43926);
+  assert.equal(computeCrc32(Buffer.alloc(0)), 0);
+
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onlystory-crc-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const downloader = new SourceDownloader(directory, []);
+  const chunks = [
+    Buffer.from('chunk-one-payload-'),
+    Buffer.from('chunk-two-payload-'),
+    Buffer.from('chunk-three-final'),
+  ];
+  const combined = Buffer.concat(chunks);
+  const expectedCrc = computeCrc32(combined);
+  const expectedSha256 = createHash('sha256').update(combined).digest('hex');
+
+  t.mock.method(globalThis, 'fetch', async () => {
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200 });
+  });
+
+  const ensured = await downloader.ensureCatalogAsset({
+    url: 'https://prod-clientpatch.bluearchiveyostar.com/test/chunked.bin',
+    bytes: combined.length,
+    crc: String(expectedCrc),
+    filename: 'chunked.bin',
+  });
+  assert.equal(ensured.sha256, expectedSha256);
+  assert.equal(ensured.crc, String(expectedCrc));
+  assert.deepEqual(await fs.readFile(ensured.file), combined);
+});
