@@ -19,10 +19,15 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
   webServer: {
-    command:
-      'npm run build -- --mode browser-test && node scripts/browser-test-server.mjs',
+    // With an explicit candidate, the server snapshots that directory. A
+    // second build in dist would be unused and could overwrite another run.
+    command: process.env.ONLYSTORY_BROWSER_DIST
+      ? 'node scripts/browser-test-server.mjs'
+      : 'npm run build -- --mode browser-test && node scripts/browser-test-server.mjs',
     timeout: 120000,
     url: baseURL,
     reuseExistingServer: false,
+    // Let the server remove its own temporary snapshot before Playwright exits.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
   },
 });
