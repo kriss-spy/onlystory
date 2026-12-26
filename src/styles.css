@@ -2910,9 +2910,6 @@ input.reader-progress {
   background: #0b0d12;
   pointer-events: none;
 }
-/* Move each tiled gradient independently so drift doesn't repaint the stage.
-   The first background is frontmost, so it belongs on ::after. Extend each
-   layer only on the edges that would otherwise be exposed by its travel. */
 .gfl1-sparks,
 .gfl1-snow {
   position: absolute;
@@ -2938,54 +2935,74 @@ input.reader-progress {
   inset: 0;
   animation: var(--gfl1-weather);
 }
+/* The first background is frontmost, so it belongs on ::after. */
 .gfl1-sparks::before {
-  right: -23px;
-  bottom: -281px;
-  background: radial-gradient(
-      ellipse at 75% 40%,
-      #ff9d3377 0 1px,
-      transparent 3px
-    )
-    0 0 / 223px 281px;
-  --gfl1-drift: -23px, -281px;
+  --gfl1-dx: -23px;
+  --gfl1-dy: -281px;
+  background-image: radial-gradient(
+    ellipse at 75% 40%,
+    #ff9d3377 0 1px,
+    transparent 3px
+  );
+  background-size: 223px 281px;
 }
 .gfl1-sparks::after {
-  left: -31px;
-  bottom: -173px;
-  /* Offset the partial tile on the left to keep the origin at (0, 0). */
-  background: radial-gradient(
-      ellipse at 20% 65%,
-      #ffd36baa 0 1px,
-      transparent 3px
-    )
-    31px 0 / 139px 173px;
-  --gfl1-drift: 31px, -173px;
+  --gfl1-dx: 31px;
+  --gfl1-dy: -173px;
+  background-image: radial-gradient(
+    ellipse at 20% 65%,
+    #ffd36baa 0 1px,
+    transparent 3px
+  );
+  background-size: 139px 173px;
 }
 .gfl1-snow::before {
-  top: -251px;
-  right: -197px;
-  background: radial-gradient(
-      circle at 70% 65%,
-      #ffffff66 0 1px,
-      transparent 3px
-    )
-    0 0 / 197px 251px;
-  --gfl1-drift: -197px, 251px;
+  --gfl1-dx: -197px;
+  --gfl1-dy: 251px;
+  background-image: radial-gradient(
+    circle at 70% 65%,
+    #ffffff66 0 1px,
+    transparent 3px
+  );
+  background-size: 197px 251px;
 }
 .gfl1-snow::after {
-  top: -173px;
-  right: -109px;
-  background: radial-gradient(
-      circle at 20% 30%,
-      #ffffffaa 0 1px,
-      transparent 2px
-    )
-    0 0 / 109px 173px;
-  --gfl1-drift: -109px, 173px;
+  --gfl1-dx: -109px;
+  --gfl1-dy: 173px;
+  background-image: radial-gradient(
+    circle at 20% 30%,
+    #ffffffaa 0 1px,
+    transparent 2px
+  );
+  background-size: 109px 173px;
 }
 @keyframes gfl1-drift {
   to {
-    transform: translate(var(--gfl1-drift));
+    background-position: var(--gfl1-dx) var(--gfl1-dy);
+  }
+}
+/* Bound the extra compositor layers to 1080p at 1x. Keep the same animation
+   name so crossing the boundary during a resize preserves the current phase. */
+@media (max-width: 1920px) and (max-height: 1080px) and (max-resolution: 1dppx) {
+  .gfl1-sparks::before {
+    right: var(--gfl1-dx);
+    bottom: var(--gfl1-dy);
+  }
+  .gfl1-sparks::after {
+    left: calc(-1 * var(--gfl1-dx));
+    bottom: var(--gfl1-dy);
+    /* Offset the partial tile on the left to keep the origin at (0, 0). */
+    background-position: var(--gfl1-dx) 0;
+  }
+  .gfl1-snow::before,
+  .gfl1-snow::after {
+    top: calc(-1 * var(--gfl1-dy));
+    right: var(--gfl1-dx);
+  }
+  @keyframes gfl1-drift {
+    to {
+      transform: translate(var(--gfl1-dx), var(--gfl1-dy));
+    }
   }
 }
 .gfl1-static .gfl1-actor-shake {

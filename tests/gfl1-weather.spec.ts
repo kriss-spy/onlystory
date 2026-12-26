@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-for (const { effect, duration, layers } of [
+const effects = [
   {
     effect: 'snow',
     duration: 8000,
@@ -17,7 +17,9 @@ for (const { effect, duration, layers } of [
       { tile: '139px 173px', dx: 31, dy: -173 },
     ],
   },
-]) {
+];
+
+for (const { effect, duration, layers } of effects) {
   test(`GFL1 ${effect} keeps both patterns aligned through drift, wrap and reduced motion`, async ({
     page,
   }) => {
@@ -93,3 +95,56 @@ for (const { effect, duration, layers } of [
     await expectStill();
   });
 }
+
+test('GFL1 keeps both effects in phase when the viewport crosses the layer limits', async ({
+  page,
+  context,
+}) => {
+  await page.setContent(`<div class="stage gfl1-stage" style="height:459px">
+    <div class="gfl1-sparks"></div><div class="gfl1-snow"></div></div>`);
+  await page.addStyleTag({ path: 'src/styles.css' });
+  await page.evaluate(async () => {
+    const animations = document.getAnimations();
+    for (const animation of animations) {
+      animation.pause();
+      animation.currentTime = 2000;
+    }
+    await Promise.all(animations.map((animation) => animation.ready));
+  });
+
+  const cdp = await context.newCDPSession(page);
+  const layers = effects.flatMap((effect) => effect.layers);
+  for (const [width, height, deviceScaleFactor, composite] of [
+    [1920, 1080, 1, true],
+    [1921, 1080, 1, false],
+    [1280, 1081, 1, false],
+    [390, 844, 3, false],
+    [1280, 720, 1, true],
+  ] as const) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor,
+      mobile: false,
+    });
+    const positions = await page.evaluate(() =>
+      document.getAnimations().map((animation) => {
+        const end = (animation.effect as KeyframeEffect).getKeyframes().at(-1)!;
+        return {
+          time: animation.currentTime,
+          travel:
+            end.transform ??
+            `${end.backgroundPositionX} ${end.backgroundPositionY}`,
+        };
+      }),
+    );
+    expect(positions).toEqual(
+      expect.arrayContaining(
+        layers.map(({ dx, dy }) => ({
+          time: 2000,
+          travel: composite ? `translate(${dx}px, ${dy}px)` : `${dx}px ${dy}px`,
+        })),
+      ),
+    );
+  }
+});
