@@ -35,6 +35,34 @@ function OriginalImage({
     />
   ) : null;
 }
+
+function TransmissionOverlay({
+  communication,
+}: {
+  communication: Gfl1Program['communication'];
+}) {
+  const frameUrl = useMediaUrl(communication?.frameUrl);
+  const markerUrl = useMediaUrl(communication?.markerUrl);
+  return (
+    <>
+      <span
+        className="gfl1-transmission-border"
+        aria-hidden="true"
+        style={
+          frameUrl ? { borderImageSource: `url("${frameUrl}")` } : undefined
+        }
+      />
+      <span
+        className="gfl1-transmission-marker"
+        aria-hidden="true"
+        style={
+          markerUrl ? { backgroundImage: `url("${markerUrl}")` } : undefined
+        }
+      />
+    </>
+  );
+}
+
 function Portrait({
   actor,
   communication,
@@ -44,8 +72,6 @@ function Portrait({
   communication: Gfl1Program['communication'];
   still?: boolean;
 }) {
-  const frameUrl = useMediaUrl(communication?.frameUrl);
-  const markerUrl = useMediaUrl(communication?.markerUrl);
   const fadeClass =
     actor.fade && !still ? ` gfl1-actor-fade-${actor.fade.kind}` : '';
   const actorStyle = {
@@ -73,20 +99,7 @@ function Portrait({
             />
             <span className="gfl1-transmission-scan" aria-hidden="true" />
           </div>
-          <span
-            className="gfl1-transmission-border"
-            aria-hidden="true"
-            style={
-              frameUrl ? { borderImageSource: `url("${frameUrl}")` } : undefined
-            }
-          />
-          <span
-            className="gfl1-transmission-marker"
-            aria-hidden="true"
-            style={
-              markerUrl ? { backgroundImage: `url("${markerUrl}")` } : undefined
-            }
-          />
+          <TransmissionOverlay communication={communication} />
         </div>
       </div>
     );
