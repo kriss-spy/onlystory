@@ -111,13 +111,12 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
     if (reachable.has(id)) return;
     reachable.add(id);
     const node = byId.get(id)!;
-    const next = new Set(active).add(id);
-    for (const target of node.kind === 'choice'
-      ? node.choices!.map((c) => c.next)
-      : node.next
-        ? [node.next]
-        : [])
-      visit(target, next);
+    // Track only the current path so sibling branches can rejoin.
+    active.add(id);
+    if (node.kind === 'choice') {
+      for (const choice of node.choices!) visit(choice.next, active);
+    } else if (node.next) visit(node.next, active);
+    active.delete(id);
   };
   visit(value.nodes[0].id, new Set());
   if (

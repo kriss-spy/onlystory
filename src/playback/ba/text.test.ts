@@ -12,6 +12,59 @@ import {
 } from '../../model';
 import { decodeBaChapter } from './text';
 
+describe('BA chapter traversal', () => {
+  function decode(...targets: (number | 'end' | number[])[]) {
+    const text = { en: '', ja: '', 'zh-CN': '' };
+    const base = {
+      speaker: '',
+      text,
+      scene: { background: 'platform', actors: [] },
+    };
+    const nodes = targets.map((target, row) => ({
+      ...base,
+      id: `11000:${row}`,
+      source: { script: '11000', row, contentId: 11000 },
+      ...(Array.isArray(target)
+        ? {
+            kind: 'choice',
+            choices: target.map((next, i) => ({
+              id: String(i),
+              label: text,
+              next: `11000:${next}`,
+            })),
+          }
+        : { kind: 'text', next: `11000:${target}` }),
+    }));
+    const chapter = {
+      id: 'ba-jp-11000',
+      version: 1,
+      format: 'ba-text-v1',
+      entryNodeId: '11000:0',
+      nodes: [...nodes, { ...base, id: '11000:end', kind: 'end' }],
+    };
+    return decodeBaChapter(chapter, {
+      id: chapter.id,
+      entryNodeId: chapter.entryNodeId,
+      content: { count: chapter.nodes.length },
+    } as Episode);
+  }
+
+  it('allows sibling branches to rejoin at a shared passage', () => {
+    expect(decode([1, 2], 3, 3, 'end').nodes).toHaveLength(5);
+  });
+
+  it('rejects a back edge on a later branch even after reaching the end', () => {
+    expect(() => decode([1, 2], 'end', 0)).toThrow('control-flow cycle');
+    expect(() => decode(0)).toThrow('control-flow cycle');
+  });
+
+  it('validates targets before reporting unreachable passages', () => {
+    expect(() => decode('end', 9)).toThrow('Invalid BA passage target');
+    expect(() => decode([1, 9], 'end')).toThrow('Invalid BA choice targets');
+    expect(() => decode('end', 'end')).toThrow('unreachable passages');
+  });
+});
+
 const fixture = <T>(path: string): T | undefined =>
   existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined;
 const chapter = fixture<{ id: string; nodes: StoryNode[] }>(
