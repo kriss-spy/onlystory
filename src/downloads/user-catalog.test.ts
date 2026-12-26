@@ -299,4 +299,139 @@ describe('Dynamic User Catalog', () => {
     ).toBeUndefined();
     expect(getUserCatalogSnapshot().episodes).toHaveLength(0);
   });
+
+  it('skips unchanged diagnostics writes and avoids rewriting BA source partitions on metadata updates', async () => {
+    const storeRecords = new Map<string, unknown>();
+    let baSourcePuts = 0;
+    let snapshotPuts = 0;
+    const keyStr = (k: unknown) => JSON.stringify(k);
+
+    vi.stubGlobal('IDBKeyRange', {
+      bound: (lower: unknown, upper: unknown) => ({ lower, upper }),
+    });
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        const req: Record<string, any> = {};
+        queueMicrotask(() => {
+          req.result = {
+            objectStoreNames: { contains: () => true },
+            close: () => {},
+            transaction: () => {
+              const tx: Record<string, any> = {};
+              const store = {
+                get: (key: unknown) => {
+                  const getReq: Record<string, any> = {};
+                  queueMicrotask(() => {
+                    getReq.result = storeRecords.get(keyStr(key));
+                    getReq.onsuccess?.();
+                  });
+                  return getReq;
+                },
+                put: (value: unknown, key: unknown) => {
+                  if (Array.isArray(key) && key[0] === 'ba-source')
+                    baSourcePuts++;
+                  else snapshotPuts++;
+                  storeRecords.set(keyStr(key), structuredClone(value));
+                },
+                delete: () => {
+                  for (const k of [...storeRecords.keys()]) {
+                    if (k.startsWith('["ba-source"')) storeRecords.delete(k);
+                  }
+                },
+              };
+              queueMicrotask(() => {
+                queueMicrotask(() => tx.oncomplete?.());
+              });
+              return {
+                objectStore: () => store,
+                abort: () => {},
+                set oncomplete(fn: () => void) {
+                  tx.oncomplete = fn;
+                },
+                set onerror(fn: () => void) {
+                  tx.onerror = fn;
+                },
+                set onabort(fn: () => void) {
+                  tx.onabort = fn;
+                },
+              };
+            },
+          };
+          req.onsuccess?.();
+        });
+        return req;
+      },
+      deleteDatabase: () => {
+        storeRecords.clear();
+        const req: Record<string, any> = {};
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    });
+
+    const baEpisode = makeDynamicEpisode({
+      id: 'ba-jp-11010',
+      game: 'ba',
+      acquisition: 'ba-live-v1',
+      dynamicSource: {
+        kind: 'ba-live',
+        discoveredAt: '2026-12-01T00:00:00.000Z',
+        version: '1.76',
+      },
+    });
+
+    await upsertUserCatalog({
+      episodes: [baEpisode],
+      recipes: {
+        [baEpisode.id]: {
+          kind: 'ba-live',
+          episodeId: baEpisode.id,
+          group: 11010,
+          region: 'jp',
+          contentUrl: '/private/ba-live/11010/chapter.json',
+          sceneUrl: '/private/ba-live/11010/scene.json',
+          cachedSource: { GroupId: 11010, content: [{ TextJp: 'Hello' }] },
+        },
+      },
+    });
+    expect(baSourcePuts).toBe(1);
+    expect(snapshotPuts).toBe(1);
+
+    // No-op diagnostics update (already empty) performs zero writes.
+    await updateEpisodeDiagnostics(baEpisode.id, []);
+    expect(baSourcePuts).toBe(1);
+    expect(snapshotPuts).toBe(1);
+
+    // Actual diagnostics update writes snapshot metadata only, leaving ba-source untouched.
+    await updateEpisodeDiagnostics(baEpisode.id, [
+      { code: 'missing-sound', detail: 'SE missing' },
+    ]);
+    expect(baSourcePuts).toBe(1);
+    expect(snapshotPuts).toBe(2);
+
+    // Repeating identical diagnostics is also a no-op.
+    await updateEpisodeDiagnostics(baEpisode.id, [
+      { code: 'missing-sound', detail: 'SE missing' },
+    ]);
+    expect(baSourcePuts).toBe(1);
+    expect(snapshotPuts).toBe(2);
+
+    // Sync state update leaves ba-source partitions untouched.
+    await setGameSyncState('ba', {
+      lastSyncedAt: '2026-12-02T00:00:00.000Z',
+      version: '1.76',
+      discoveredCount: 1,
+    });
+    expect(baSourcePuts).toBe(1);
+    expect(snapshotPuts).toBe(3);
+
+    // Verify ba-source rows are still intact in IndexedDB on fresh hydration.
+    const saved = storeRecords.get(keyStr(['ba-source', 0])) as [
+      string,
+      { GroupId: number; content: unknown[] },
+    ][];
+    expect(saved).toHaveLength(1);
+    expect(saved[0][0]).toBe(baEpisode.id);
+    expect(saved[0][1].GroupId).toBe(11010);
+  });
 });
