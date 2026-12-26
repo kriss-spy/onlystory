@@ -1,5 +1,5 @@
 import { createServer as createHttpServer } from 'node:http';
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { libraryMiddleware } from './library-server.mjs';
@@ -13,6 +13,16 @@ import {
 // UI navigation exercises an immutable production build. Renderer/audio probes
 // also import source modules directly, so retain Vite transforms for those URLs.
 // A separate snapshot prevents another build from removing files mid-test.
+const buildRoot = resolve(process.env.ONLYSTORY_BROWSER_DIST || 'dist');
+if (
+  !statSync(resolve(buildRoot, 'index.html'), {
+    throwIfNoEntry: false,
+  })?.isFile()
+)
+  throw new Error(
+    `Missing browser build at ${buildRoot}. Build it with --mode browser-test first.`,
+  );
+
 mkdirSync('.cache', { recursive: true });
 const frontendRoot = mkdtempSync(resolve('.cache/browser-build-'));
 // Remove only this process's snapshot, including when startup fails.
@@ -29,9 +39,7 @@ process.once('exit', () => {
     console.warn(`Could not remove browser snapshot ${frontendRoot}:`, error);
   }
 });
-cpSync(resolve(process.env.ONLYSTORY_BROWSER_DIST || 'dist'), frontendRoot, {
-  recursive: true,
-});
+cpSync(buildRoot, frontendRoot, { recursive: true });
 const vite = await createViteServer({
   // Loading vite.config.ts would merge its watch object over watch:null and
   // start watching the private media library during a long verification run.
