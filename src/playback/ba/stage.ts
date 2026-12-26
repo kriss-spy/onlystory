@@ -17,6 +17,7 @@ import { resolveBaExpression } from './expressions';
 import { BaSpineBackground } from './background-spine';
 import { faceBounds, type FaceBounds } from './emotion-layout';
 import { canonicalBaScript } from './script';
+import { observeBaResize } from './resize';
 
 interface Model {
   skeleton: Skeleton;
@@ -53,7 +54,8 @@ export class BaStage {
   private state?: BaState;
   private exits = new Map<string, { actor: BaActor; time: number }>();
   private disposed = false;
-  private frame = 0;
+  private frame?: number;
+  private stopResize?: () => void;
   private clock = 0;
   private changedAt = 0;
   private lastTime = 0;
@@ -81,17 +83,17 @@ export class BaStage {
       this.emotions,
       this.overlay,
     );
-    this.presentation = new BaOverlays(
-      this.host,
-      this.assets,
-      this.requests.signal,
-    );
     this.context = new ManagedWebGLRenderingContext(this.canvas, {
       alpha: true,
       premultipliedAlpha: true,
       antialias: true,
     });
     this.renderer = new SceneRenderer(this.canvas, this.context);
+    this.presentation = new BaOverlays(
+      this.host,
+      this.assets,
+      this.requests.signal,
+    );
   }
   async prepare() {
     await Promise.all([
@@ -119,6 +121,7 @@ export class BaStage {
           const image = new Image();
           image.src = url;
           await image.decode();
+          if (this.disposed) return;
           this.images.set(Number(id), url);
           this.imageSizes.set(Number(id), {
             width: image.naturalWidth,
@@ -137,6 +140,7 @@ export class BaStage {
             r.arrayBuffer(),
           ),
         ]);
+        if (this.disposed) return;
         const atlas = new TextureAtlas(atlasText);
         try {
           for (const page of atlas.pages) {
@@ -145,7 +149,9 @@ export class BaStage {
             );
             if (!url) throw new Error(`Missing original texture: ${page.name}`);
             const response = await baResource(url, this.requests.signal);
-            const objectUrl = URL.createObjectURL(await response.blob());
+            const blob = await response.blob();
+            this.requests.signal.throwIfAborted();
+            const objectUrl = URL.createObjectURL(blob);
             this.urls.push(objectUrl);
             const image = new Image();
             image.src = objectUrl;
@@ -188,20 +194,35 @@ export class BaStage {
       }),
     ]);
     if (this.disposed) return;
+    this.stopResize = observeBaResize(this.host, () => this.wake());
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (!document.hidden) this.wake();
+      },
+      { signal: this.requests.signal },
+    );
+    this.wake();
+  }
+  private wake() {
+    if (this.disposed || this.frame !== undefined) return;
+    // Time spent reading a still frame isn't part of the next animation.
     this.lastTime = performance.now();
-    this.draw(this.lastTime);
+    this.frame = requestAnimationFrame(this.draw);
   }
   configure(reduced: boolean, textSpeed = 45) {
     this.reduced = reduced;
     this.textSpeed = textSpeed;
   }
   show(state: BaState, instant = false) {
+    if (this.disposed) return;
     if (instant) this.exits.clear();
     if (!instant && this.state)
       for (const actor of Object.values(this.state.actors)) {
         const next = state.actors[actor.name];
         if (
           actor.visible &&
+          !this.assets.characters[actor.name]?.invisible &&
           next &&
           !next.visible &&
           ['d', 'dl', 'dr', 'falldownL', 'falldownR'].includes(next.action)
@@ -279,6 +300,7 @@ export class BaStage {
       .filter((a) => a.visible)
       .map((a) => `${this.assets.characters[a.name].model}:${a.face}`)
       .join(',');
+    this.wake();
   }
   transition(row: BaRow, instant: boolean) {
     if (instant || this.reduced || !row.Transition) return 0;
@@ -420,11 +442,12 @@ export class BaStage {
     }
   }
   private draw = (time: number) => {
+    this.frame = undefined;
     if (this.disposed) return;
     const delta = Math.min(0.05, Math.max(0, (time - this.lastTime) / 1000));
     this.lastTime = time;
     this.clock += delta;
-    this.spineBackground?.draw(delta, this.reduced);
+    const drewBackground = this.spineBackground?.draw(delta, this.reduced);
     const ratio = Math.min(2, devicePixelRatio || 1);
     const cw = Math.max(1, this.host.clientWidth);
     const ch = Math.max(1, this.host.clientHeight);
@@ -570,12 +593,16 @@ export class BaStage {
         )
           drawActor(actor);
       this.renderer.end();
-      this.canvas.style.transform =
-        !this.reduced && this.state.shake && this.clock - this.changedAt < 0.6
-          ? `translateX(${Math.sin(this.clock * 80) * 5}px)`
-          : '';
+      const shaking =
+        !this.reduced && this.state.shake && this.clock - this.changedAt < 0.6;
+      this.canvas.style.transform = shaking
+        ? `translateX(${Math.sin(this.clock * 80) * 5}px)`
+        : '';
+      // Decide after clearing the last exit and resetting shake. Camera pans,
+      // transitions and overlays run independently via Web Animations.
+      if (actors.length || shaking || drewBackground)
+        this.frame = requestAnimationFrame(this.draw);
     }
-    this.frame = requestAnimationFrame(this.draw);
   };
   finish() {
     this.exits.clear();
@@ -601,9 +628,11 @@ export class BaStage {
     };
   }
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     this.requests.abort();
-    cancelAnimationFrame(this.frame);
+    this.stopResize?.();
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.finish();
     for (const model of this.models.values()) model.atlas.dispose();
     this.models.clear();
