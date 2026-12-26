@@ -17,6 +17,7 @@ import { resolveBaExpression } from './expressions';
 import { BaSpineBackground } from './background-spine';
 import { faceBounds, type FaceBounds } from './emotion-layout';
 import { canonicalBaScript } from './script';
+import { observeBaResize } from './resize';
 
 interface Model {
   skeleton: Skeleton;
@@ -54,7 +55,7 @@ export class BaStage {
   private exits = new Map<string, { actor: BaActor; time: number }>();
   private disposed = false;
   private frame?: number;
-  private resize = new ResizeObserver(() => this.wake());
+  private stopResize?: () => void;
   private clock = 0;
   private changedAt = 0;
   private lastTime = 0;
@@ -82,17 +83,17 @@ export class BaStage {
       this.emotions,
       this.overlay,
     );
-    this.presentation = new BaOverlays(
-      this.host,
-      this.assets,
-      this.requests.signal,
-    );
     this.context = new ManagedWebGLRenderingContext(this.canvas, {
       alpha: true,
       premultipliedAlpha: true,
       antialias: true,
     });
     this.renderer = new SceneRenderer(this.canvas, this.context);
+    this.presentation = new BaOverlays(
+      this.host,
+      this.assets,
+      this.requests.signal,
+    );
   }
   async prepare() {
     await Promise.all([
@@ -120,6 +121,7 @@ export class BaStage {
           const image = new Image();
           image.src = url;
           await image.decode();
+          if (this.disposed) return;
           this.images.set(Number(id), url);
           this.imageSizes.set(Number(id), {
             width: image.naturalWidth,
@@ -138,6 +140,7 @@ export class BaStage {
             r.arrayBuffer(),
           ),
         ]);
+        if (this.disposed) return;
         const atlas = new TextureAtlas(atlasText);
         try {
           for (const page of atlas.pages) {
@@ -146,7 +149,9 @@ export class BaStage {
             );
             if (!url) throw new Error(`Missing original texture: ${page.name}`);
             const response = await baResource(url, this.requests.signal);
-            const objectUrl = URL.createObjectURL(await response.blob());
+            const blob = await response.blob();
+            this.requests.signal.throwIfAborted();
+            const objectUrl = URL.createObjectURL(blob);
             this.urls.push(objectUrl);
             const image = new Image();
             image.src = objectUrl;
@@ -189,9 +194,15 @@ export class BaStage {
       }),
     ]);
     if (this.disposed) return;
-    this.resize.observe(this.host);
-    this.lastTime = performance.now();
-    this.draw(this.lastTime);
+    this.stopResize = observeBaResize(this.host, () => this.wake());
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (!document.hidden) this.wake();
+      },
+      { signal: this.requests.signal },
+    );
+    this.wake();
   }
   private wake() {
     if (this.disposed || this.frame !== undefined) return;
@@ -204,6 +215,7 @@ export class BaStage {
     this.textSpeed = textSpeed;
   }
   show(state: BaState, instant = false) {
+    if (this.disposed) return;
     if (instant) this.exits.clear();
     if (!instant && this.state)
       for (const actor of Object.values(this.state.actors)) {
@@ -435,7 +447,7 @@ export class BaStage {
     const delta = Math.min(0.05, Math.max(0, (time - this.lastTime) / 1000));
     this.lastTime = time;
     this.clock += delta;
-    this.spineBackground?.draw(delta, this.reduced);
+    const drewBackground = this.spineBackground?.draw(delta, this.reduced);
     const ratio = Math.min(2, devicePixelRatio || 1);
     const cw = Math.max(1, this.host.clientWidth);
     const ch = Math.max(1, this.host.clientHeight);
@@ -588,7 +600,7 @@ export class BaStage {
         : '';
       // Decide after clearing the last exit and resetting shake. Camera pans,
       // transitions and overlays run independently via Web Animations.
-      if (actors.length || shaking || this.spineBackground?.diagnostics.active)
+      if (actors.length || shaking || drewBackground)
         this.frame = requestAnimationFrame(this.draw);
     }
   };
@@ -616,9 +628,10 @@ export class BaStage {
     };
   }
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     this.requests.abort();
-    this.resize.disconnect();
+    this.stopResize?.();
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.finish();
     for (const model of this.models.values()) model.atlas.dispose();

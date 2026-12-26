@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Music, Volume2 } from 'lucide-react';
 import { useStore, usePlaybackPreferences } from '../../store';
 import { BaStage } from './stage';
+import { observeBaResize } from './resize';
 import { BaAudio } from './audio';
 import { baRecording } from './soundtrack';
 import { applyBaRow, initialBaState, rowDelay } from './state';
@@ -83,14 +84,11 @@ export default function BaScene({
 
   useEffect(() => {
     if (!host.current) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
+    return observeBaResize(host.current, ({ width, height }) => {
       if (width > 0 && height > 0) {
         setViewport({ width, height });
       }
     });
-    observer.observe(host.current);
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {

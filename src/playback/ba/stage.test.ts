@@ -70,10 +70,11 @@ async function setup() {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(private callback: () => void) {}
+      constructor(private callback: ResizeObserverCallback) {}
       observe() {
-        resize = this.callback;
+        resize = () => this.callback([{} as ResizeObserverEntry], this);
       }
+      unobserve() {}
       disconnect = disconnect;
     },
   );
@@ -92,7 +93,10 @@ async function setup() {
     getContext: () => ({ clearRect }),
     toDataURL: () => 'data:image/png,',
   });
-  vi.stubGlobal('document', { createElement: element });
+  vi.stubGlobal(
+    'document',
+    Object.assign(new EventTarget(), { createElement: element }),
+  );
 
   // Exercise real Spine animation state without requiring the private library.
   const data = new SkeletonData();
@@ -149,11 +153,26 @@ it.each([false, true])(
   },
 );
 
-it('keeps a Spine background and shake moving until the last transform reset', async () => {
+it.each([false, true])(
+  'restarts the Spine background from idle and stops on a still (reduced %s)',
+  async (reduced) => {
+    const { stage, frames, tick } = await setup();
+    stage.configure(reduced);
+    stage.show(initialBaState());
+    tick();
+    expect(frames.size).toBe(0);
+    stage.show({ ...initialBaState(), background: 1 });
+    tick(3);
+    expect(stage.diagnostics.spineBackground?.frames).toBe(3);
+    stage.show(initialBaState());
+    tick();
+    expect(frames.size).toBe(0);
+    stage.dispose();
+  },
+);
+
+it('keeps shaking until the last transform reset', async () => {
   const { stage, frames, tick, canvas } = await setup();
-  stage.show({ ...initialBaState(), background: 1 });
-  tick(2);
-  expect(stage.diagnostics.spineBackground?.frames).toBe(2);
   stage.show({ ...initialBaState(), shake: true });
   tick(14); // 574 ms into the 600 ms shake
   expect(canvas.style.transform).toContain('translateX');
