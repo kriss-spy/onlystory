@@ -13,6 +13,7 @@ import {
   upsertUserCatalog,
   USER_CATALOG_STORAGE_KEY,
 } from './user-catalog';
+import { downloadMatcher } from './episode-search';
 import { catalogMode, catalogSource } from '../catalog-source';
 import { groupStoryEvents, storyRows } from '../catalog';
 import {
@@ -219,6 +220,31 @@ describe('Dynamic User Catalog', () => {
     });
     const hydrated = await hydrateUserCatalog();
     expect(hydrated.syncState.pjsk?.version).toBe('cn-events-999-1');
+  });
+
+  it('refreshes download search when a sync replaces titles under the same ID', async () => {
+    const story = makeDynamicEpisode({
+      title: 'Café’s Opening',
+      titleLocales: { ja: '夜明け' },
+      titleAliases: ['First Light'],
+      collectionAliases: ['Overture'],
+    });
+    await upsertUserCatalog({ episodes: [story] });
+    const original = episodeById(story.id)!;
+    const matches = downloadMatcher('ＯＶＥＲＴＵＲＥ × cafes — PJSK / 夜明け');
+    expect(matches(original)).toBe(true);
+    expect(downloadMatcher('project light sekai')(original)).toBe(true);
+    expect(downloadMatcher('light missing')(original)).toBe(false);
+
+    await upsertUserCatalog({
+      episodes: [
+        makeDynamicEpisode({ title: 'Sunset', titleLocales: { ja: '夕暮れ' } }),
+      ],
+    });
+    const updated = episodeById(story.id)!;
+    expect(matches(updated)).toBe(false);
+    expect(downloadMatcher('夜明け')(updated)).toBe(false);
+    expect(downloadMatcher('sunset 夕暮れ')(updated)).toBe(true);
   });
 
   it('removes discovered episodes/collections and cleans up unshared cached media while preserving kept assets', async () => {
