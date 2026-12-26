@@ -143,20 +143,20 @@ export class EventStage {
   }
 
   show(state: SceneState, instant: boolean) {
+    this.state = state;
+    this.instant = instant || this.reduced;
     // resize() draws the complete scene. Only defer renders on this call stack,
     // including solid-color layers created without awaiting a texture.
     this.updatingLayers = true;
     try {
-      this.updateLayers(state, instant);
+      this.updateLayers(state);
     } finally {
       this.updatingLayers = false;
     }
     this.resize();
   }
 
-  private updateLayers(state: SceneState, instant: boolean) {
-    this.state = state;
-    this.instant = instant || this.reduced;
+  private updateLayers(state: SceneState) {
     this.wanted = new Set(
       state.layers
         .filter((layer) => layer.kind !== 'particle')
