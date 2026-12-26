@@ -176,9 +176,27 @@ function readLocalFallback(): UserCatalogSnapshot | null {
   }
 }
 
-function writeLocalFallback(value: UserCatalogSnapshot) {
+type SyncChanges = UserCatalogSnapshot['syncState'] | null;
+
+// Keep pending changes until the latest transaction commits. A failed or
+// overlapping full write requires retrying the entire in-memory snapshot.
+let pendingSync: SyncChanges = {};
+let needsLocalSnapshot = false;
+
+function writeLocalFallback(value: UserCatalogSnapshot, changes: SyncChanges) {
   try {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined') {
+      needsLocalSnapshot = true;
+      return;
+    }
+    // Another tab may have discovered stories since this tab hydrated.
+    if (changes && !needsLocalSnapshot) {
+      const current = readLocalFallback();
+      if (current) {
+        Object.assign(current.syncState, changes);
+        value = current;
+      }
+    }
     // Strip heavy cached tables from localStorage fallback to avoid 5 MB quota blowups;
     // full recipes live in IndexedDB when available.
     const slimRecipes: Record<string, DynamicRecipeRecord> = {};
@@ -198,15 +216,17 @@ function writeLocalFallback(value: UserCatalogSnapshot) {
       USER_CATALOG_STORAGE_KEY,
       JSON.stringify({ ...value, recipes: slimRecipes }),
     );
+    needsLocalSnapshot = false;
   } catch {
+    needsLocalSnapshot = true;
     // Ignore storage quota / disabled localStorage errors; IDB or memory stays active.
   }
 }
 
 function openIdb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
       const request = indexedDB.open(USER_CATALOG_DB, 1);
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -220,6 +240,20 @@ function openIdb(): Promise<IDBDatabase | null> {
       resolve(null);
     }
   });
+}
+
+// A quota failure can leave discoveries in just one of the two stores.
+function hasAdditions(value: UserCatalogSnapshot, stored: UserCatalogSnapshot) {
+  const ids = new Set(stored.episodes.map((episode) => episode.id));
+  return (
+    value.episodes.some((episode) => !ids.has(episode.id)) ||
+    Object.keys(value.recipes).some((id) => !stored.recipes[id]) ||
+    Object.keys(value.covers).some((id) => !stored.covers[id]) ||
+    Object.entries(value.syncState).some(
+      ([game, state]) =>
+        state?.lastSyncedAt !== stored.syncState[game as GameId]?.lastSyncedAt,
+    )
+  );
 }
 
 async function readIdb(): Promise<UserCatalogSnapshot | null> {
@@ -247,7 +281,13 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
             };
           }
         };
-        tx.oncomplete = () => resolve(loaded);
+        tx.oncomplete = () => {
+          if (loaded) {
+            if (hasAdditions(snapshot, loaded)) pendingSync = null;
+            if (hasAdditions(loaded, snapshot)) needsLocalSnapshot = true;
+          }
+          resolve(loaded);
+        };
         tx.onabort = () => resolve(null);
       } catch {
         resolve(null);
@@ -258,38 +298,123 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
   }
 }
 
-async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
+const sourceRange = () =>
+  IDBKeyRange.bound(['ba-source', 0], ['ba-source', Infinity]);
+
+function putSnapshot(store: IDBObjectStore, value: UserCatalogSnapshot) {
+  // A full Global catalog exceeds Chromium's per-record limit. Keep
+  // shared character tables together and partition only the story rows.
+  const recipes = { ...value.recipes };
+  const sources: [string, BaLiveRecipe['cachedSource']][] = [];
+  for (const [id, recipe] of Object.entries(recipes)) {
+    if (
+      (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+      recipe.cachedSource
+    ) {
+      sources.push([id, recipe.cachedSource]);
+      recipes[id] = { ...recipe, cachedSource: undefined };
+    }
+  }
+  store.delete(sourceRange());
+  let sourceParts = 0;
+  const batchSize = 128;
+  for (let start = 0; start < sources.length; start += batchSize)
+    store.put(sources.slice(start, start + batchSize), [
+      'ba-source',
+      sourceParts++,
+    ]);
+  store.put({ ...value, recipes, sourceParts }, USER_CATALOG_KEY);
+}
+
+// Recover missing batches from matching in-memory recipes when possible.
+// Surviving batches in the store take precedence.
+function repartitionSources(
+  store: IDBObjectStore,
+  current: UserCatalogSnapshot,
+  value: UserCatalogSnapshot,
+) {
+  for (const [id, recipe] of Object.entries(current.recipes)) {
+    const known = value.recipes[id];
+    if (
+      (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+      known?.kind === recipe.kind &&
+      known.gameVersion === recipe.gameVersion &&
+      known.group === recipe.group &&
+      known.region === recipe.region
+    )
+      recipe.cachedSource ??= known.cachedSource;
+  }
+  const rows = store.openCursor(sourceRange());
+  rows.onsuccess = () => {
+    const cursor = rows.result;
+    if (!cursor) {
+      try {
+        putSnapshot(store, current);
+      } catch {
+        store.transaction.abort();
+      }
+      return;
+    }
+    for (const [id, source] of cursor.value) {
+      const recipe = current.recipes[id];
+      if (recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local')
+        recipe.cachedSource = source;
+    }
+    cursor.continue();
+  };
+}
+
+function putSyncState(
+  store: IDBObjectStore,
+  value: UserCatalogSnapshot,
+  changes: UserCatalogSnapshot['syncState'],
+) {
+  // Read and patch in the same transaction. A stale tab must not pair its
+  // recipes with a newer tab's rows, or undo a sync for another game.
+  const parts = store.getAllKeys(sourceRange());
+  const header = store.get(USER_CATALOG_KEY);
+  header.onsuccess = () => {
+    try {
+      const raw = header.result;
+      if (raw?.version !== 1) return putSnapshot(store, value);
+      const current = normalizeSnapshot(raw);
+      Object.assign(current.syncState, changes);
+      const sourceParts = raw.sourceParts ?? 0;
+      if (
+        parts.result.length === sourceParts &&
+        parts.result.every((key, i) => Array.isArray(key) && key[1] === i) &&
+        !Object.values(current.recipes).some(
+          (recipe) =>
+            (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+            recipe.cachedSource,
+        )
+      ) {
+        store.put({ ...current, sourceParts }, USER_CATALOG_KEY);
+        return;
+      }
+
+      // Older catalogs store all sources inline.
+      if (!sourceParts) putSnapshot(store, current);
+      else repartitionSources(store, current, value);
+    } catch {
+      store.transaction.abort();
+    }
+  };
+}
+
+async function writeIdb(
+  value: UserCatalogSnapshot,
+  changes: SyncChanges,
+): Promise<boolean> {
   const db = await openIdb();
   if (!db) return false;
   try {
     return await new Promise<boolean>((resolve) => {
       const tx = db.transaction(USER_CATALOG_STORE, 'readwrite');
       try {
-        // A full Global catalog exceeds Chromium's per-record limit. Keep
-        // shared character tables together and partition only the story rows.
         const store = tx.objectStore(USER_CATALOG_STORE);
-        const recipes = { ...value.recipes };
-        const sources: [string, BaLiveRecipe['cachedSource']][] = [];
-        for (const [id, recipe] of Object.entries(recipes)) {
-          if (
-            (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
-            recipe.cachedSource
-          ) {
-            sources.push([id, recipe.cachedSource]);
-            recipes[id] = { ...recipe, cachedSource: undefined };
-          }
-        }
-        store.delete(
-          IDBKeyRange.bound(['ba-source', 0], ['ba-source', Infinity]),
-        );
-        let sourceParts = 0;
-        const batchSize = 128;
-        for (let start = 0; start < sources.length; start += batchSize)
-          store.put(sources.slice(start, start + batchSize), [
-            'ba-source',
-            sourceParts++,
-          ]);
-        store.put({ ...value, recipes, sourceParts }, USER_CATALOG_KEY);
+        if (changes) putSyncState(store, value, changes);
+        else putSnapshot(store, value);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
         tx.onabort = () => resolve(false);
@@ -298,16 +423,28 @@ async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
         resolve(false);
       }
     });
+  } catch {
+    return false;
   } finally {
     db.close();
   }
 }
 
-async function persistSnapshot(next: UserCatalogSnapshot): Promise<void> {
+async function persistSnapshot(
+  next: UserCatalogSnapshot,
+  game?: GameId,
+): Promise<void> {
+  pendingSync =
+    game && pendingSync
+      ? { ...pendingSync, [game]: next.syncState[game] }
+      : null;
   snapshot = next;
   notifyListeners();
-  writeLocalFallback(next);
-  await writeIdb(next);
+  // A listener may already have published a newer snapshot.
+  if (snapshot !== next) return;
+  writeLocalFallback(next, pendingSync);
+  const saved = await writeIdb(next, pendingSync);
+  if (saved && snapshot === next) pendingSync = {};
 }
 
 export function subscribeUserCatalog(listener: () => void): () => void {
@@ -425,7 +562,7 @@ export async function setGameSyncState(
       [game]: state,
     },
   };
-  await persistSnapshot(next);
+  await persistSnapshot(next, game);
   return next;
 }
 
@@ -598,6 +735,8 @@ export async function clearUserCatalog(
 export async function resetUserCatalogForTests(): Promise<void> {
   snapshot = emptySnapshot();
   hydrated = false;
+  pendingSync = {};
+  needsLocalSnapshot = false;
   hydratingPromise = null;
   notifyListeners();
   try {
