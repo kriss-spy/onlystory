@@ -8,6 +8,20 @@ import {
 } from '../media-storage';
 import { isBaImport } from './providers';
 
+const PJSK_LOOKUP_BATCH = 8;
+
+async function isSmallCacheEmpty(cache: Cache) {
+  try {
+    // Storage usage is only a hint to avoid enumerating a large library.
+    // Only the media cache's own keys can confirm it is empty.
+    const usage = (await navigator.storage?.estimate?.())?.usage;
+    if (usage == null || usage >= 1024 * 1024) return false;
+    return (await cache.keys()).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 export interface DownloadEstimate {
   bytes: number;
   reusedBytes: number;
@@ -24,6 +38,7 @@ export async function estimateDownloads(
 ): Promise<DownloadEstimate> {
   const cache = await caches.open(MEDIA_CACHE);
   const unique = new Map<string, { bytes?: number; reused: boolean }>();
+  let pjskCacheEmpty: boolean | undefined;
   let originals = false;
   for (const episode of episodes) {
     signal.throwIfAborted();
@@ -64,16 +79,26 @@ export async function estimateDownloads(
     } else if (episode.acquisition) {
       const { loadPjskRecipe } = await import('./pjsk');
       const recipe = await loadPjskRecipe(episode, signal);
-      for (const file of [
+      signal.throwIfAborted();
+      pjskCacheEmpty ??=
+        episodes.length > 1 && (await isSmallCacheEmpty(cache));
+      const files = [
         recipe.scenario,
         ...recipe.media.files.filter((file) => file.sourceUrl),
         ...(recipe.extraFiles ?? []),
-      ]) {
-        if (unique.has(file.url)) continue;
-        unique.set(file.url, {
-          bytes: file.bytes,
-          reused: !!(await matchMedia(cache, file.url)),
-        });
+      ];
+      for (let i = 0; i < files.length; i += PJSK_LOOKUP_BATCH) {
+        signal.throwIfAborted();
+        await Promise.all(
+          files.slice(i, i + PJSK_LOOKUP_BATCH).map(async (file) => {
+            if (unique.has(file.url)) return;
+            // Reserve the URL before awaiting so duplicates in this batch skip it.
+            const entry = { bytes: file.bytes, reused: false };
+            unique.set(file.url, entry);
+            if (!pjskCacheEmpty)
+              entry.reused = !!(await matchMedia(cache, file.url));
+          }),
+        );
       }
     } else {
       const program =
