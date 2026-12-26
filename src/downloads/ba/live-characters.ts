@@ -1,6 +1,7 @@
 import { BlobReader, ZipReader } from '@zip.js/zip.js';
 import { scriptNameHash } from '../../../scripts/ba-script-name.mjs';
 import type { BaActorAsset } from '../../playback/ba/types';
+import { catalogIndex } from './catalog-batch';
 import type { BaCatalogEntry } from '../ba-live';
 
 export interface LiveCharacterModel {
@@ -40,7 +41,7 @@ interface BundlePart {
   rank: string;
 }
 
-function indexBundles(catalog: BaCatalogEntry[]) {
+const indexBundles = catalogIndex((catalog) => {
   const index = new Map<
     string,
     { textassets?: BundlePart; textures?: BundlePart; combined: BundlePart[] }
@@ -72,7 +73,7 @@ function indexBundles(catalog: BaCatalogEntry[]) {
     }
   }
   return index;
-}
+});
 
 export function planCharacters(
   actors: Set<string>,
@@ -133,7 +134,7 @@ export function planCharacters(
       const selected =
         match.textassets && match.textures
           ? []
-          : match.combined.sort((a, b) => a.rank.localeCompare(b.rank));
+          : [...match.combined].sort((a, b) => a.rank.localeCompare(b.rank));
       if (match.textassets) selected.push(match.textassets);
       if (match.textures) selected.push(match.textures);
       plan = {
