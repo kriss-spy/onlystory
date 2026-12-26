@@ -436,15 +436,28 @@ export async function updateEpisodeDiagnostics(
   const idx = snapshot.episodes.findIndex((ep) => ep.id === episodeId);
   if (idx < 0) return;
   const current = snapshot.episodes[idx];
+  const source = current.dynamicSource;
+  const previous = source?.diagnostics ?? [];
+  // Even a clean chapter would otherwise rewrite every cached BA source batch.
+  if (
+    source?.kind &&
+    source.discoveredAt &&
+    previous.length === diagnostics.length &&
+    diagnostics.every(({ code, row, detail }, i) => {
+      const prior = previous[i];
+      return (
+        prior?.code === code && prior.row === row && prior.detail === detail
+      );
+    })
+  )
+    return;
+
   const updated: Episode = {
     ...current,
     dynamicSource: {
-      kind:
-        current.dynamicSource?.kind ??
-        (current.game === 'ba' ? 'ba-live' : 'pjsk-live'),
-      discoveredAt:
-        current.dynamicSource?.discoveredAt ?? new Date().toISOString(),
-      ...current.dynamicSource,
+      ...source,
+      kind: source?.kind ?? (current.game === 'ba' ? 'ba-live' : 'pjsk-live'),
+      discoveredAt: source?.discoveredAt ?? new Date().toISOString(),
       diagnostics: diagnostics.length ? diagnostics : undefined,
     },
   };
