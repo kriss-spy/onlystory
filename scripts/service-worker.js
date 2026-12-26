@@ -63,9 +63,9 @@ async function predecessors(shells) {
     // Don't evict the last working build if a newer worker fails to respond.
     if (!legacy.length) throw Error('Active shell did not respond');
   }
-  // Legacy workers cannot identify themselves. Keep all legacy candidates for
-  // one activation so open windows can still load lazy chunks.
-  return legacy.reverse();
+  // A timeout cannot distinguish a legacy worker from a slow verified one.
+  // Retain both for this activation. The next reply narrows the list again.
+  return shells.filter((key) => key !== SHELL_CACHE).reverse();
 }
 
 async function installShell() {
@@ -112,9 +112,9 @@ async function installShell() {
   }
 }
 
-async function previousShells() {
+async function previousShells(cacheName = SHELL_CACHE) {
   try {
-    const record = await caches.match(PREVIOUS, { cacheName: SHELL_CACHE });
+    const record = await caches.match(PREVIOUS, { cacheName });
     const names = await record?.json();
     if (
       Array.isArray(names) &&
@@ -125,6 +125,28 @@ async function previousShells() {
       return names;
   } catch {
     // Unreadable metadata must not authorize cache deletion.
+  }
+}
+
+// Retention does not authorize serving an older page. Only lazy JS and CSS
+// absent from the current build can fall back to a completed predecessor.
+async function previousChunk(pathname) {
+  const type = pathname.endsWith('.css')
+    ? /^text\/css(?:;|$)/i
+    : /^(?:text|application)\/(?:java|ecma)script(?:;|$)/i;
+  for (const cacheName of (await previousShells()) ?? []) {
+    const response = await caches.match(pathname, { cacheName });
+    if (
+      response?.status !== 200 ||
+      !type.test(response.headers.get('Content-Type'))
+    )
+      continue;
+    // Verified installs write their predecessor list last. Legacy installs
+    // added the entire shell including index.html in a single addAll.
+    const complete = cacheName.startsWith(VERSIONED_PREFIX)
+      ? await previousShells(cacheName)
+      : await caches.match('/index.html', { cacheName });
+    if (complete) return response;
   }
 }
 
@@ -246,14 +268,13 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(SHELL_CACHE);
         const current = await cache.match(url.pathname);
         if (current) return current;
-        // Other windows can still request the previous build's lazy chunks.
-        if (url.pathname.startsWith('/assets/')) {
-          for (const previous of (await previousShells()) ?? []) {
-            const response = await caches.match(url.pathname, {
-              cacheName: previous,
-            });
-            if (response) return response;
-          }
+        if (
+          request.mode !== 'navigate' &&
+          !shellFiles.has(url.pathname) &&
+          /^\/assets\/.+\.(?:js|css)$/.test(url.pathname)
+        ) {
+          const previous = await previousChunk(url.pathname);
+          if (previous) return previous;
         }
         return fetch(request);
       })(),

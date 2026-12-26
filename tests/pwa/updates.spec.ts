@@ -233,3 +233,78 @@ test('a failed rollback preserves old chunks and retry tolerates host line endin
     ),
   ).toEqual(['second', 'original notice', 'cover']);
 });
+
+test('a mixed-profile timeout keeps live chunks for one activation without serving abandoned pages', async ({
+  page,
+  context,
+  host: { root },
+}) => {
+  // A silent worker is indistinguishable from a legacy worker during migration.
+  await context.serviceWorkers()[0].evaluate(() => {
+    MessagePort.prototype.postMessage = () => {};
+  });
+  const stale = await page.evaluate(async () => {
+    const legacy = await caches.open('onlystory.shell.legacy');
+    await legacy.put('/index.html', new Response('<body>legacy</body>'));
+    await legacy.put(
+      '/assets/legacy.js',
+      new Response('legacy', {
+        headers: { 'Content-Type': 'text/javascript' },
+      }),
+    );
+    const abandoned = await caches.open('onlystory.shell.verified.abandoned');
+    await abandoned.put(
+      '/assets/abandoned.js',
+      new Response('incomplete', {
+        headers: { 'Content-Type': 'text/javascript' },
+      }),
+    );
+    await legacy.put(
+      '/assets/fallback.js',
+      new Response('<body>fallback</body>', {
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    await legacy.put('/assets/abandoned.html', new Response('abandoned'));
+    return caches.keys();
+  });
+
+  publish(root, 'second');
+  expect(await update(page)).toBe('installed');
+  await context.setOffline(true);
+  await activate(page);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('second');
+  expect(
+    await page.evaluate(async () =>
+      Promise.all(
+        [
+          '/assets/lazy-first.js',
+          '/assets/legacy.js',
+          '/assets/abandoned.js',
+          '/assets/fallback.js',
+          '/assets/abandoned.html',
+        ].map((url) =>
+          fetch(url).then(
+            (response) => response.text(),
+            () => null,
+          ),
+        ),
+      ),
+    ),
+  ).toEqual(['first', 'legacy', null, null, null]);
+
+  await context.setOffline(false);
+  publish(root, 'third');
+  expect(await update(page)).toBe('installed');
+  await context.setOffline(true);
+  await activate(page);
+  await expect.poll(() => page.evaluate(() => caches.keys())).toHaveLength(2);
+  const kept = await page.evaluate(() => caches.keys());
+  expect(kept.filter((key) => stale.includes(key))).toEqual([]);
+  expect(
+    await page.evaluate(async () =>
+      (await fetch('/assets/lazy-second.js')).text(),
+    ),
+  ).toBe('second');
+});
