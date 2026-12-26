@@ -2,6 +2,7 @@ import {
   Application,
   Container,
   Graphics,
+  ImageResource,
   Sprite,
   Texture,
   Ticker,
@@ -105,7 +106,13 @@ export class EventStage {
     this.observer.observe(host);
     this.resize();
     this.app.ticker.add(() => this.tick());
+    this.app.view.addEventListener('webglcontextrestored', this.wake);
   }
+
+  private wake = () => {
+    this.app.renderer.plugins.interaction.useSystemTicker = true;
+    this.app.start();
+  };
 
   private resize() {
     const width = Math.max(1, this.host.clientWidth),
@@ -142,6 +149,7 @@ export class EventStage {
   }
 
   show(state: SceneState, instant: boolean) {
+    this.wake();
     this.state = state;
     this.instant = instant || this.reduced;
     this.wanted = new Set(
@@ -645,6 +653,46 @@ export class EventStage {
         animation.done?.();
       }
     }
+    // Pixi still renders this tick at LOW priority, including the last
+    // frame of any fade or motion. stop() cancels only future ticks.
+    if (this.canIdle()) {
+      this.app.stop();
+      // Stop polling for pointer changes on this static canvas only.
+      this.app.renderer.plugins.interaction.useSystemTicker = false;
+    }
+  }
+
+  private canIdle() {
+    const layers = this.state?.layers;
+    if (
+      !layers?.length ||
+      this.pending.size ||
+      this.animations.size ||
+      this.views.size !== layers.length
+    )
+      return false;
+    return layers.every((layer) => {
+      if (
+        (layer.kind !== 'background' && layer.kind !== 'sprite') ||
+        layer.effect
+      )
+        return false;
+      const view = this.views.get(layer.id);
+      if (
+        view?.layer !== layer ||
+        view.motion ||
+        view.hologram ||
+        view.timers.length ||
+        !(view.visual instanceof Sprite) ||
+        view.visual.constructor !== Sprite
+      )
+        return false;
+      const { texture } = view.visual;
+      return (
+        texture === Texture.WHITE ||
+        (texture.valid && texture.baseTexture.resource instanceof ImageResource)
+      );
+    });
   }
   private remove(id: string) {
     const view = this.views.get(id);
@@ -703,6 +751,7 @@ export class EventStage {
   }
   dispose() {
     this.disposed = true;
+    this.app.view.removeEventListener('webglcontextrestored', this.wake);
     this.observer.disconnect();
     for (const controller of this.pending.values()) controller.abort();
     for (const id of this.views.keys()) this.remove(id);
