@@ -466,6 +466,34 @@ export function getUserCover(
   return snapshot.covers[`${game}:${collectionId}`];
 }
 
+// Cache matching ignores fragments but preserves the origin and query.
+function cacheKey(request: Request) {
+  return request.url.split('#', 1)[0];
+}
+
+async function skipUncachedUrls(media: Cache, urls: Set<string>) {
+  // A full cache scan isn't worth it for a few individual deletions.
+  if (urls.size < 256) return;
+  try {
+    const keys = await media.keys();
+    if (!keys.length) {
+      urls.clear();
+      return;
+    }
+    // keys() already materializes every Request. Index only the candidates
+    // and release the snapshot before awaiting any deletes.
+    const candidates = new Map<string, string>();
+    for (const url of urls) candidates.set(url, cacheKey(new Request(url)));
+    const missing = new Set(candidates.values());
+    for (const key of keys) missing.delete(cacheKey(key));
+    for (const [url, key] of candidates) {
+      if (missing.has(key)) urls.delete(url);
+    }
+  } catch {
+    // Enumeration or Request construction failed. Try the original deletes.
+  }
+}
+
 async function cleanupCachedAssets(
   removedEpisodes: Episode[],
   removedRecipes: DynamicRecipeRecord[],
@@ -495,7 +523,10 @@ async function cleanupCachedAssets(
   try {
     const media = await caches.open('onlystory.media.v1');
     for (const url of urls) {
-      if (keepUrls.has(url)) continue;
+      if (keepUrls.has(url)) urls.delete(url);
+    }
+    await skipUncachedUrls(media, urls);
+    for (const url of urls) {
       if (await media.delete(url)) deleted++;
     }
   } catch {

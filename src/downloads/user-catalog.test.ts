@@ -300,3 +300,98 @@ describe('Dynamic User Catalog', () => {
     expect(getUserCatalogSnapshot().episodes).toHaveLength(0);
   });
 });
+
+describe('Discovered catalog cache cleanup', () => {
+  beforeEach(async () => {
+    vi.stubGlobal('localStorage', createStorageMock());
+    await resetUserCatalogForTests();
+  });
+
+  afterEach(async () => {
+    await resetUserCatalogForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it('avoids enumeration for a small removal even if many assets are kept', async () => {
+    const keys = vi.fn(async () => []);
+    const remove = vi.fn(async () => true);
+    vi.stubGlobal('caches', { open: async () => ({ keys, delete: remove }) });
+    const kept = Array.from({ length: 300 }, (_, i) => '/kept/' + i);
+    const ep = makeDynamicEpisode({
+      assets: [...kept, '/delete'],
+      content: undefined,
+      renderer: undefined,
+    });
+    await upsertUserCatalog({ episodes: [ep] });
+    const result = await removeUserEpisodes([ep.id], {
+      keepUrls: new Set(kept),
+    });
+    expect(keys).not.toHaveBeenCalled();
+    expect(remove.mock.calls).toEqual([['/delete']]);
+    expect(result.deletedCacheEntries).toBe(1);
+  });
+
+  it('skips all deletion misses on an empty cache', async () => {
+    const keys = vi.fn(async () => []);
+    const remove = vi.fn();
+    vi.stubGlobal('caches', { open: async () => ({ keys, delete: remove }) });
+    const ep = makeDynamicEpisode({
+      assets: Array.from({ length: 300 }, (_, i) => '/missing/' + i),
+    });
+    await upsertUserCatalog({ episodes: [ep] });
+    expect(await removeUserEpisodes([ep.id])).toEqual({
+      removedIds: [ep.id],
+      deletedCacheEntries: 0,
+    });
+    expect(keys).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('removes the catalog entry even when cache storage is denied', async () => {
+    vi.stubGlobal('caches', {
+      open: async () => {
+        throw new DOMException('Storage disabled', 'SecurityError');
+      },
+    });
+    const ep = makeDynamicEpisode();
+    await upsertUserCatalog({ episodes: [ep] });
+    expect(await removeUserEpisodes([ep.id])).toEqual({
+      removedIds: [ep.id],
+      deletedCacheEntries: 0,
+    });
+    expect(getUserCatalogSnapshot().episodes).toEqual([]);
+  });
+
+  it.each(['enumeration', 'normalization'])(
+    'preserves best-effort deletes after %s fails',
+    async (failure) => {
+      const keys = vi.fn(async () => {
+        if (failure === 'enumeration') throw new Error('Storage unavailable');
+        // Node cannot construct a Request for the relative candidates.
+        return [new Request('https://example.org/unrelated')];
+      });
+      const remove = vi.fn(async (url: string) => {
+        if (url === '/error') throw new Error('Cache closed');
+        return url === '/hit';
+      });
+      vi.stubGlobal('caches', { open: async () => ({ keys, delete: remove }) });
+      const ep = makeDynamicEpisode({
+        assets: [
+          '/kept',
+          '/hit',
+          '/miss',
+          '/error',
+          ...Array.from({ length: 300 }, (_, i) => '/missing/' + i),
+        ],
+      });
+      await upsertUserCatalog({ episodes: [ep] });
+      const result = await removeUserEpisodes([ep.id], {
+        keepUrls: new Set(['/kept']),
+      });
+      expect(keys).toHaveBeenCalledTimes(1);
+      expect(remove.mock.calls).toEqual([['/hit'], ['/miss'], ['/error']]);
+      expect(result).toEqual({ removedIds: [ep.id], deletedCacheEntries: 1 });
+      expect(getUserCatalogSnapshot().episodes).toEqual([]);
+    },
+  );
+});
