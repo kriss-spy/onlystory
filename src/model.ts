@@ -382,29 +382,42 @@ export function markSeen(save: ReadingSave): ReadingSave {
     ? save
     : { ...save, seen: [...save.seen, node] };
 }
-export function advance(
-  episode: Episode,
-  save: ReadingSave,
-  answer?: string,
-): ReadingSave {
-  const node = nodeOf(episode, save);
-  if (node.kind === 'unsupported' || node.kind === 'end') return save;
+// A single step resolves the same branch and validates the destination for
+// interactive reading and replay, without copying the history during replay.
+function step(
+  node: StoryNode,
+  frame: Frame,
+  answer: string | undefined,
+  lookup: (id: string) => StoryNode | undefined,
+) {
+  if (node.kind === 'unsupported' || node.kind === 'end') return;
   const choice =
     node.kind === 'choice'
       ? node.choices?.find((c) => c.id === answer)
       : undefined;
   const next = node.kind === 'choice' ? choice?.next : node.next;
-  if (!next || !episode.nodes.some((n) => n.id === next)) return save;
-  const answers = {
-    ...save.frames.at(-1)!.answers,
-    ...(choice ? { [node.id]: choice.id } : {}),
-  };
+  const target = next && lookup(next);
+  if (!target) return;
+  const answers = choice
+    ? { ...frame.answers, [node.id]: choice.id }
+    : { ...frame.answers };
+  return { node: target, frame: { node: target.id, answers } };
+}
+export function advance(
+  episode: Episode,
+  save: ReadingSave,
+  answer?: string,
+): ReadingSave {
+  const next = step(nodeOf(episode, save), save.frames.at(-1)!, answer, (id) =>
+    episode.nodes.find((node) => node.id === id),
+  );
+  if (!next) return save;
   return {
     ...markSeen(save),
-    frames: [...save.frames, { node: next, answers }],
+    frames: [...save.frames, next.frame],
     videoTime: 0,
     updatedAt: new Date().toISOString(),
-    completed: episode.nodes.find((n) => n.id === next)?.kind === 'end',
+    completed: next.node.kind === 'end',
   };
 }
 export function rewind(save: ReadingSave, index: number): ReadingSave {
@@ -627,6 +640,22 @@ function gfl1SourceId(episode: Episode, node: StoryNode): string | undefined {
 function matchesPassage(episode: Episode, node: StoryNode, requested: string) {
   return node.id === requested || gfl1SourceId(episode, node) === requested;
 }
+
+// Opening at the first passage needs no index. Build one per replay on the
+// first other lookup, keeping the first match just like nodeOf and advance.
+function replayLookup(episode: Episode) {
+  let nodes: Map<string, StoryNode> | undefined;
+  return (id: string) => {
+    if (!nodes) {
+      if (episode.nodes[0]?.id === id) return episode.nodes[0];
+      nodes = new Map();
+      for (const node of episode.nodes)
+        if (!nodes.has(node.id)) nodes.set(node.id, node);
+    }
+    return nodes.get(id);
+  };
+}
+
 export function restorePassage(
   episode: Episode,
   line: string,
@@ -657,35 +686,41 @@ export function restorePassage(
       throw new Error('The branch information in this link is invalid.');
     answers = value as Record<string, string | string[]>;
   }
-  let save = startSave(episode);
-  const consumed: Record<string, number> = {},
-    visited = new Set<string>();
-  for (let i = 0; i < 10000; i++) {
-    const node = nodeOf(episode, save);
-    if (
-      matchesPassage(episode, node, line) &&
-      Object.entries(answers).every(
-        ([id, answer]) =>
-          !Array.isArray(answer) || (consumed[id] ?? 0) === answer.length,
-      )
-    )
+  const save = startSave(episode);
+  const lookup = replayLookup(episode);
+  const seen = new Set<string>();
+  const consumed = new Map<string, number>();
+  const visited = new Set<string>();
+  let remaining = 0;
+  for (const answer of Object.values(answers))
+    if (Array.isArray(answer)) remaining += answer.length;
+  let node = lookup(save.frames[0].node) ?? episode.nodes[0];
+  for (let i = 0; node && i < 10000; i++) {
+    if (!remaining && matchesPassage(episode, node, line)) {
+      save.seen = [...seen];
       return save;
-    const stateKey = `${node.id}|${JSON.stringify(consumed)}`;
-    if (visited.has(stateKey)) break;
-    visited.add(stateKey);
-    const canonical = gfl1SourceId(episode, node);
+    }
+    if (visited.has(node.id)) break;
+    visited.add(node.id);
     const answerKey = Object.hasOwn(answers, node.id)
       ? node.id
-      : (canonical ?? node.id);
+      : (gfl1SourceId(episode, node) ?? node.id);
     const answer = answers[answerKey];
-    const selected = Array.isArray(answer)
-      ? answer[consumed[answerKey] ?? 0]
-      : answer;
-    const next = advance(episode, save, selected);
-    if (next === save) break;
-    if (Array.isArray(answer) && node.kind === 'choice')
-      consumed[answerKey] = (consumed[answerKey] ?? 0) + 1;
-    save = next;
+    const offset = consumed.get(answerKey) ?? 0;
+    const selected = Array.isArray(answer) ? answer[offset] : answer;
+    const frame = save.frames.at(-1)!;
+    const next = step(node, frame, selected, lookup);
+    if (!next) break;
+    if (Array.isArray(answer) && node.kind === 'choice') {
+      consumed.set(answerKey, offset + 1);
+      remaining--;
+      // Revisiting a node can only change the path after consuming a retry.
+      visited.clear();
+    }
+    seen.add(frame.node);
+    save.frames.push(next.frame);
+    node = next.node;
+    save.completed = node.kind === 'end';
   }
   throw new Error('This passage is unavailable on the selected story branch.');
 }
@@ -693,26 +728,21 @@ export function restorePassage(
 export function resumeSave(episode: Episode, save: ReadingSave): ReadingSave {
   if (episode.game === 'gfl1' && episode.renderer?.id === 'gfl1')
     return resumeGfl1Save(episode, save);
-  if (
-    save.frames.some(
-      (frame) => !episode.nodes.some((node) => node.id === frame.node),
-    )
-  )
+  const lookup = replayLookup(episode);
+  if (save.frames.some((frame) => !lookup(frame.node)))
     throw new Error('This passage is unavailable in the current story.');
-  let restored = startSave(episode);
-  let valid =
-    JSON.stringify(restored.frames[0]) === JSON.stringify(save.frames[0]);
+  let frame = startSave(episode).frames[0];
+  let valid = JSON.stringify(frame) === JSON.stringify(save.frames[0]);
   for (let i = 1; valid && i < save.frames.length; i++) {
-    const previous = restored.frames.at(-1)!;
-    const next = advance(
-      episode,
-      restored,
-      save.frames[i].answers[previous.node],
+    const original = save.frames[i];
+    const next = step(
+      lookup(frame.node)!,
+      frame,
+      original.answers[frame.node],
+      lookup,
     );
-    valid =
-      next !== restored &&
-      JSON.stringify(next.frames.at(-1)) === JSON.stringify(save.frames[i]);
-    restored = next;
+    valid = !!next && JSON.stringify(next.frame) === JSON.stringify(original);
+    if (next) frame = next.frame;
   }
   if (!valid)
     throw new Error(
@@ -720,29 +750,34 @@ export function resumeSave(episode: Episode, save: ReadingSave): ReadingSave {
     );
   return {
     ...save,
-    seen: save.seen.filter((id) =>
-      episode.nodes.some((node) => node.id === id),
-    ),
-    completed: nodeOf(episode, restored).kind === 'end',
+    seen: save.seen.filter((id) => lookup(id)),
+    completed: lookup(frame.node)!.kind === 'end',
   };
 }
 
 function resumeGfl1Save(episode: Episode, save: ReadingSave): ReadingSave {
   if (!save.frames.length)
     throw new Error('This passage is unavailable in the current story.');
-  const nodes = new Map(episode.nodes.map((node) => [node.id, node]));
+  const lookup = replayLookup(episode);
+  const missing = new Set<string>();
   for (const frame of save.frames)
-    if (
-      !episode.nodes.some((node) => matchesPassage(episode, node, frame.node))
-    )
+    if (!lookup(frame.node)) missing.add(frame.node);
+  // Legacy saves may name source rows that now exist only as variants.
+  if (missing.size) {
+    for (const node of episode.nodes) {
+      const source = gfl1SourceId(episode, node);
+      if (source) missing.delete(source);
+    }
+    if (missing.size)
       throw new Error('This passage is unavailable in the current story.');
-  let restored = startSave(episode);
+  }
+  const { frames } = startSave(episode);
   const reached = new Map<string, string>();
   const origins = new Map<string, string>();
   const latestAnswers = new Map<string, string>();
   function validFrame(original: Frame, actual: Frame) {
-    if (!matchesPassage(episode, nodes.get(actual.node)!, original.node))
-      return false;
+    const node = lookup(actual.node);
+    if (!node || !matchesPassage(episode, node, original.node)) return false;
     reached.set(original.node, actual.node);
     const projected: Frame['answers'] = {};
     for (const [key, value] of Object.entries(actual.answers)) {
@@ -757,21 +792,22 @@ function resumeGfl1Save(episode: Episode, save: ReadingSave): ReadingSave {
       )
     );
   }
-  let valid = validFrame(save.frames[0], restored.frames[0]);
+  let valid = validFrame(save.frames[0], frames[0]);
   for (let index = 1; valid && index < save.frames.length; index++) {
-    const previous = nodes.get(restored.frames.at(-1)!.node)!;
+    const frame = frames.at(-1)!;
+    const previous = lookup(frame.node)!;
     const original = save.frames[index];
     const canonical = gfl1SourceId(episode, previous);
     const answerKey = Object.hasOwn(original.answers, previous.id)
       ? previous.id
       : (canonical ?? previous.id);
-    const next = advance(episode, restored, original.answers[answerKey]);
-    if (previous.kind === 'choice' && next !== restored) {
+    const next = step(previous, frame, original.answers[answerKey], lookup);
+    if (previous.kind === 'choice' && next) {
       origins.set(previous.id, answerKey);
       latestAnswers.set(answerKey, previous.id);
     }
-    valid = next !== restored && validFrame(original, next.frames.at(-1)!);
-    restored = next;
+    valid = !!next && validFrame(original, next.frame);
+    if (next) frames.push(next.frame);
   }
   if (!valid)
     throw new Error(
@@ -779,15 +815,13 @@ function resumeGfl1Save(episode: Episode, save: ReadingSave): ReadingSave {
     );
   return {
     ...save,
-    frames: restored.frames,
+    frames,
     seen: [
       ...new Set(
-        save.seen
-          .map((id) => reached.get(id) ?? id)
-          .filter((id) => nodes.has(id)),
+        save.seen.map((id) => reached.get(id) ?? id).filter((id) => lookup(id)),
       ),
     ],
-    completed: nodeOf(episode, restored).kind === 'end',
+    completed: lookup(frames.at(-1)!.node)!.kind === 'end',
   };
 }
 
