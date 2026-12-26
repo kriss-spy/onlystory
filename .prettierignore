@@ -16,6 +16,10 @@ private-review
 .cache
 .audit
 public/vendor
+public/catalog-art
+docs/screenshots
+src/downloads/ba/recipes
+src/downloads/pjsk-recipes
 # Pinned or generated data whose bytes feed provenance hashes.
 scripts/ba-jp-schema-1.73.json
 scripts/ba-jp-main-schema-1.73.json

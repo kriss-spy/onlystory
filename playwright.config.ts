@@ -20,7 +20,9 @@ export default defineConfig({
   },
   webServer: {
     command:
-      'npm run build -- --mode browser-test && node scripts/browser-test-server.mjs',
+      process.env.ONLYSTORY_SKIP_BROWSER_BUILD === '1'
+        ? 'node scripts/browser-test-server.mjs'
+        : 'node scripts/setup-live2d.mjs && npx vite build --mode browser-test && node scripts/browser-test-server.mjs',
     timeout: 120000,
     url: baseURL,
     reuseExistingServer: false,
