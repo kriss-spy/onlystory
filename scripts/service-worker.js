@@ -62,7 +62,11 @@ let aliasIndex;
 async function mediaAliases(cache) {
   const index = await cache.match('/private/shared/index.json');
   const revision = index?.headers.get('X-Onlystory-Index-Revision');
-  if (revision && aliasIndex?.revision === revision) return aliasIndex.aliases;
+  if (revision && aliasIndex?.revision === revision) {
+    // Only the headers were needed. Release the unused cache-backed stream.
+    void index.body?.cancel().catch(() => {});
+    return aliasIndex.aliases;
+  }
   aliasIndex = undefined;
   if (!index) return;
 

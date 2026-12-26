@@ -179,6 +179,45 @@ test('each migration stamps a fresh revision even when reusing the offline index
   expect(await stored!.json()).toEqual(index);
 });
 
+test('migration without randomUUID removes an inherited revision and keeps the index usable', async () => {
+  const index = { version: 1, aliases: { '/private/old': '/private/new' } };
+  const header = 'X-Onlystory-Index-Revision';
+  const put = vi.fn(async (_key: string, _response: Response) => {});
+  const cache = { put, keys: async () => [] };
+  vi.stubGlobal('crypto', {});
+  vi.stubGlobal('caches', { open: async () => cache });
+  vi.stubGlobal('fetch', async () =>
+    Response.json(index, { headers: { [header]: 'stale' } }),
+  );
+  await migrateMediaCache();
+  const [path, stored] = put.mock.calls[0];
+  expect(path).toBe('/private/shared/index.json');
+  expect(stored.headers.has(header)).toBe(false);
+  expect(await stored.json()).toEqual(index);
+});
+
+test('invalid replacements and failed writes keep the installed aliases and skip moving files', async () => {
+  vi.stubGlobal('location', { href: 'http://localhost/' });
+  const put = vi.fn(async () => {});
+  const keys = vi.fn(async () => []);
+  const cache = { put, keys } as unknown as Cache;
+  vi.stubGlobal('caches', { open: async () => cache });
+  const old = '/private/old';
+  let target: unknown = '/private/installed';
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ version: 1, aliases: { [old]: target } }),
+  );
+  await migrateMediaCache();
+  target = 42;
+  await migrateMediaCache();
+  expect(put).toHaveBeenCalledTimes(1);
+  target = '/private/replacement';
+  put.mockRejectedValueOnce(Error('quota'));
+  await expect(migrateMediaCache()).rejects.toThrow('quota');
+  expect(await canonicalMediaPath(cache, old)).toBe('/private/installed');
+  expect(keys).toHaveBeenCalledTimes(1);
+});
+
 test('legacy movies above 16 MiB migrate by streaming SHA-256 without whole-file buffers', async () => {
   vi.stubGlobal('location', { href: 'http://localhost/' });
   const bytes = new Uint8Array(17 * 1024 * 1024).fill(43);

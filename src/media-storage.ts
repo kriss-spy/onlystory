@@ -16,6 +16,7 @@ const jobs = new Map<string, Job>();
 let active = 0;
 const waiting: (() => void)[] = [];
 const INDEX = '/private/shared/index.json';
+const INDEX_REVISION = 'X-Onlystory-Index-Revision';
 let aliases: Promise<Record<string, string>> | undefined;
 async function cachedAliases(cache: Cache) {
   return (aliases ??= (async () =>
@@ -70,16 +71,30 @@ async function migrateMediaCacheLocked() {
   if (!response) return;
   if (!response.ok || !response.headers.get('content-type')?.includes('json'))
     return;
-  const index = await response.clone().json();
-  if (index.version !== 1 || !index.aliases) return;
+  const { version, aliases: nextAliases } =
+    (await response.clone().json()) ?? {};
+  // Reject a malformed replacement before publishing it or moving any files.
+  if (
+    version !== 1 ||
+    !nextAliases ||
+    typeof nextAliases !== 'object' ||
+    Array.isArray(nextAliases) ||
+    Object.values(nextAliases).some((target) => typeof target !== 'string')
+  )
+    return;
   // Publish the worker's revision and the corresponding bytes in one write.
   const stored = new Response(response.body, response);
-  stored.headers.set('X-Onlystory-Index-Revision', crypto.randomUUID());
+  try {
+    stored.headers.set(INDEX_REVISION, crypto.randomUUID());
+  } catch {
+    // Older browsers can still migrate. Never reuse an incoming revision.
+    stored.headers.delete(INDEX_REVISION);
+  }
   await cache.put(INDEX, stored);
-  aliases = Promise.resolve(index.aliases);
+  aliases = Promise.resolve(nextAliases);
   for (const request of await cache.keys()) {
     const key = new URL(request.url).pathname;
-    const target: string | undefined = index.aliases[key];
+    const target: string | undefined = nextAliases[key];
     const expected = target?.match(/^\/private\/shared\/([a-f0-9]{64})\./)?.[1];
     if (!target || !expected || key === target) continue;
     const old = await cache.match(request);
