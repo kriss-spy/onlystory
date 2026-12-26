@@ -87,6 +87,7 @@ test('Blue Musphere follows audible BA music through seeks, silence and missing 
           characters: {},
           backgrounds: {},
           sounds: {},
+          voices: {},
           effects: {},
           emotions: {},
           transitions: {},
