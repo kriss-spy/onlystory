@@ -91,6 +91,9 @@ declare global {
         id: string,
         inputs: Uint8Array<ArrayBuffer>[],
       ) => Promise<Uint8Array<ArrayBuffer>>;
+      convertBaVisual?: (
+        bytes: Uint8Array<ArrayBuffer>,
+      ) => Promise<Uint8Array<ArrayBuffer>>;
       convertAudio?: (
         format: 'hca' | 'adx',
         bytes: Uint8Array<ArrayBuffer>,
