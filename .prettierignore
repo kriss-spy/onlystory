@@ -16,6 +16,9 @@ private-review
 .cache
 .audit
 public/vendor
+# Skip compressed recipes and binary artwork before Prettier reads them.
+*.json.gz
+*.webp
 # Pinned or generated data whose bytes feed provenance hashes.
 scripts/ba-jp-schema-1.73.json
 scripts/ba-jp-main-schema-1.73.json

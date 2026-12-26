@@ -47,7 +47,7 @@
     "verify": "npm run check && npm run test:browser && playwright test --config playwright.pwa.config.ts",
     "check": "npm run format:check && node scripts/check-spec-literals.mjs && npm run test && npm run test:import && npm run build",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format:check": "prettier --check . --cache --cache-strategy content --cache-location node_modules/.cache/prettier/onlystory",
     "prefetch:pjsk-events": "node scripts/pjsk-prefetch.mjs --manifest .cache/pjsk/all-events-validation/available-corpus.json --skip-voices --workers 6 --max-rps 8",
     "prefetch:pjsk-voice-listings": "node scripts/pjsk-prefetch-voice-listings.mjs --manifest .cache/pjsk/all-events-validation/available-corpus.json --workers 8",
     "import:ba": "node scripts/import-ba.mjs",
