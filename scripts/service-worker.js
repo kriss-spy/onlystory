@@ -1,6 +1,6 @@
 /* Build placeholders are replaced by pwa-plugin.mjs. */
 const VERSION = __SHELL_VERSION__;
-const { fingerprints, licenses } = __SHELL_FILES__;
+const { fingerprints, licenses, entryHtml } = __SHELL_FILES__;
 const SHELL_PREFIX = 'onlystory.shell.';
 const VERSIONED_PREFIX = SHELL_PREFIX + 'verified.';
 const SHELL_CACHE = VERSIONED_PREFIX + VERSION;
@@ -10,17 +10,62 @@ const MEDIA_CACHE = 'onlystory.media.v1';
 // Its worker is needed only for downloaded media under /private/.
 const desktop = self.location.search === '?desktop';
 const shellFiles = new Set([
+  '/index.html',
   ...Object.keys(fingerprints),
   ...Object.keys(licenses),
 ]);
 
+const shellOptions = {
+  cache: 'reload',
+  headers: { 'Cache-Control': 'no-cache, no-transform' },
+};
+
 function shellRequest(url) {
   return new Request(url, {
-    cache: 'reload',
-    // Ask intermediaries to preserve the build bytes. Never relax integrity.
-    headers: { 'Cache-Control': 'no-cache, no-transform' },
+    ...shellOptions,
     integrity: fingerprints[url].map((hash) => 'sha256-' + hash).join(' '),
   });
+}
+
+// Compare the complete page, allowing inter-tag whitespace changes and one
+// extra script. Only the build's original HTML goes into Cache Storage.
+function matchesEntry(html) {
+  if (html === entryHtml) return true;
+  // Bound the comparison work on unrelated error pages.
+  if (html.length > entryHtml.length + 65536) return false;
+  const compact = (text) =>
+    text.replaceAll('\r\n', '\n').replace(/>\s+</g, '><').trim();
+  const expected = compact(entryHtml);
+  if (compact(html) === expected) return true;
+  for (const [script] of html.matchAll(/<script(?=[\s>]).*?<\/script>/gis)) {
+    if (compact(html.replace(script, '')) === expected) return true;
+  }
+  return false;
+}
+
+async function cacheEntry(cache) {
+  const response = await fetch('/index.html', {
+    ...shellOptions,
+    mode: 'same-origin',
+  });
+  if (
+    response.status !== 200 ||
+    !/^text\/html\s*(?:;|$)/i.test(response.headers.get('Content-Type')) ||
+    !matchesEntry(await response.text())
+  )
+    throw Error('Launch page does not match the build');
+  // Preserve host policy headers such as CSP, but not representation metadata
+  // for a potentially compressed or modified response.
+  const headers = new Headers(response.headers);
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  for (const name of [
+    'Content-Encoding',
+    'Content-Length',
+    'ETag',
+    'Content-Digest',
+  ])
+    headers.delete(name);
+  await cache.put('/index.html', new Response(entryHtml, { headers }));
 }
 
 async function verifiedResponse(source, url) {
@@ -75,6 +120,7 @@ async function installShell() {
   const previous = await predecessors(shells);
   const cache = await caches.open(SHELL_CACHE);
   try {
+    await cacheEntry(cache);
     const files = Object.keys(fingerprints);
     if (!previous.length) {
       await cache.addAll(files.map(shellRequest));

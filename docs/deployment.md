@@ -201,6 +201,15 @@ A missing-file check means a nonexistent asset returns HTTP 404, rather than
 to buy hosting before trying the app on Linux. The included loopback runner
 already supplies local routing and missing-file handling.
 
+Serve the built files unchanged and disable automatic script rewriting, image
+optimization and HTML minification for the app. HTTP compression is fine.
+The offline installer checks the deployed launch page against the copy in
+`sw.js`. It tolerates line endings, whitespace between tags and one added script
+such as an analytics beacon. Only the original build HTML is saved for offline
+launch, with the host's policy headers. A script added by the host will not run
+on launches served by the worker. If setup or an update fails, check for a
+stale deployment, a login page or a proxy modifying assets before retrying.
+
 No public HTTPS host has been selected or deployed by this work. The local archive and loopback verification cannot establish a future host's routing, headers, service-worker scope or browser storage policy. Use `release/artifacts-current.json` for current release identities.
 [standalone-verification.json](standalone-verification.json) records historical
 artifact tests and their boundaries; it does not verify a newly rebuilt Linux

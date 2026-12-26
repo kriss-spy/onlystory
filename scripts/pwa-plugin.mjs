@@ -38,9 +38,13 @@ export function pwaPlugin() {
         );
         const fingerprints = {};
         const licenses = {};
+        // Keep the exact launch page in the worker so a host's injected
+        // analytics script never has to become part of the offline app.
+        const entryHtml = readFileSync(resolve(output, 'index.html'), 'utf8');
         const digest = (bytes) =>
           createHash('sha256').update(bytes).digest('base64');
         for (const file of files) {
+          if (file === '/index.html') continue;
           const bytes = readFileSync(resolve(output, '.' + file));
           // SPA hosts often serve index.html for extensionless paths. Carry the
           // two small license notices verbatim in the worker for offline use.
@@ -49,14 +53,14 @@ export function pwaPlugin() {
             continue;
           }
           const hashes = [digest(bytes)];
-          if (file === '/index.html' || file === '/manifest.webmanifest') {
+          if (file === '/manifest.webmanifest') {
             // Allow only known line-ending changes, never arbitrary host edits.
             const lf = bytes.toString('utf8').replaceAll('\r\n', '\n');
             hashes.push(digest(lf), digest(lf.replaceAll('\n', '\r\n')));
           }
           fingerprints[file] = [...new Set(hashes)];
         }
-        const manifest = JSON.stringify({ fingerprints, licenses });
+        const manifest = JSON.stringify({ fingerprints, licenses, entryHtml });
         const version = createHash('sha256')
           .update(source)
           .update(manifest)

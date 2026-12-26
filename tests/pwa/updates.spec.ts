@@ -1,8 +1,15 @@
 import { expect, test as base, type Page } from '@playwright/test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { libraryMiddleware } from '../../scripts/library-server.mjs';
 import { pwaPlugin } from '../../scripts/pwa-plugin.mjs';
 
@@ -60,14 +67,34 @@ async function activate(page: Page) {
 }
 
 const test = base.extend<{
+  injectScript: boolean;
   host: { root: string; requests: string[]; rewriteHtml: boolean };
 }>({
-  host: async ({ page }, use) => {
+  injectScript: [false, { option: true }],
+  host: async ({ page, injectScript }, use) => {
     const root = mkdtempSync(join(tmpdir(), 'onlystory-update-'));
     const serve = libraryMiddleware(root, root);
     const host = { root, requests: [] as string[], rewriteHtml: false };
     const server = createServer((req, res) => {
       host.requests.push(req.url!);
+      if (injectScript && req.url === '/index.html') {
+        const html = readFileSync(join(root, 'index.html'), 'utf8');
+        const body = gzipSync(
+          html.replace(
+            '</body>',
+            '<script>window.injected = true</script></body>',
+          ),
+        );
+        res
+          .writeHead(200, {
+            'Content-Type': 'text/html',
+            'Content-Security-Policy': "object-src 'none'",
+            'Content-Encoding': 'gzip',
+            'Content-Length': body.length,
+          })
+          .end(body);
+        return;
+      }
       if (
         host.rewriteHtml &&
         req.url === '/index.html' &&
@@ -98,6 +125,39 @@ const test = base.extend<{
       rmSync(root, { recursive: true, force: true });
     }
   },
+});
+
+test.describe('a host that injects an analytics script despite no-transform', () => {
+  test.use({ injectScript: true });
+
+  test('first install and upgrade cache only the original page with host policy intact', async ({
+    page,
+    context,
+    host: { root },
+  }) => {
+    for (const version of ['first', 'second']) {
+      if (version === 'second') {
+        publish(root, version);
+        const original = readFileSync(join(root, 'index.html'), 'utf8');
+        writeFileSync(join(root, 'index.html'), '<body>stale</body>');
+        expect(await update(page)).toBe('redundant');
+        writeFileSync(join(root, 'index.html'), original);
+        expect(await update(page)).toBe('installed');
+        await activate(page);
+      }
+      await context.setOffline(true);
+      const response = (await page.reload())!;
+      expect(await response.text()).toBe(
+        readFileSync(join(root, 'index.html'), 'utf8'),
+      );
+      expect(response.headers()['content-security-policy']).toBe(
+        "object-src 'none'",
+      );
+      expect(response.headers()['content-encoding']).toBeUndefined();
+      await expect(page.locator('body')).toHaveText(version);
+      await context.setOffline(false);
+    }
+  });
 });
 
 test('only changed or damaged assets transfer and only activated builds serve chunks', async ({
