@@ -3,6 +3,7 @@ const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { crc32 } = require('node:zlib');
 
 const GFL1_CDN_HOSTS = new Set([
   'gfus-cdn.sunborngame.com',
@@ -62,26 +63,8 @@ function activeBaJpMaintenance(notice, now = Date.now()) {
   return { startMs, endMs, endLabel };
 }
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32Update(crc, chunk) {
-  let c = (crc ^ 0xffffffff) >>> 0;
-  for (let i = 0; i < chunk.length; i++) {
-    c = CRC_TABLE[(c ^ chunk[i]) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
 function computeCrc32(bytes) {
-  return crc32Update(0, bytes);
+  return crc32(bytes);
 }
 
 function isIpOrLocalHostname(hostname) {
@@ -231,8 +214,8 @@ async function fetchAllowlistedResponse(
   throw Error('Upstream redirect limit exceeded.');
 }
 
-async function hashAndCrcFile(file, signal, verifySha1 = false) {
-  const sha1 = verifySha1 ? createHash('sha1') : null;
+async function hashFile(file, signal, catalogSpec) {
+  const sha1 = catalogSpec?.sha1 ? createHash('sha1') : null;
   const hash = createHash('sha256');
   let crc = 0;
   let bytes = 0;
@@ -243,17 +226,14 @@ async function hashAndCrcFile(file, signal, verifySha1 = false) {
       bytes += chunk.byteLength;
       hash.update(chunk);
       sha1?.update(chunk);
-      crc = crc32Update(crc, chunk);
+      if (catalogSpec) crc = crc32(chunk, crc);
     }
   } finally {
     stream.destroy();
   }
-  return { bytes, sha256: hash.digest('hex'), sha1: sha1?.digest('hex'), crc };
-}
-
-async function hashFile(file, signal) {
-  const checked = await hashAndCrcFile(file, signal);
-  return { bytes: checked.bytes, sha256: checked.sha256 };
+  const sha256 = hash.digest('hex');
+  if (!catalogSpec) return { bytes, sha256 };
+  return { bytes, sha256, sha1: sha1?.digest('hex'), crc };
 }
 
 function parseExpectedCrc(value) {
@@ -575,7 +555,7 @@ class SourceDownloader {
             verified: true,
           };
         }
-        const checked = await hashAndCrcFile(file, signal, !!spec.sha1);
+        const checked = await hashFile(file, signal, spec);
         if (
           checked.bytes === spec.bytes &&
           matchesCatalogChecksums(spec, checked)
@@ -636,7 +616,7 @@ class SourceDownloader {
             if (bytes > spec.bytes) throw Error('Catalog checksum mismatch');
             hash.update(chunk);
             sha1?.update(chunk);
-            crc = crc32Update(crc, chunk);
+            crc = crc32(chunk, crc);
             await handle.writeFile(chunk);
           }
         } finally {

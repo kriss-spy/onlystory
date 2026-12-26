@@ -311,6 +311,42 @@ test('SourceDownloader.ensure caches verified disk state and re-verifies if disk
   }
 });
 
+test('CRC32 stays unsigned across empty input, streamed downloads and disk reads', async (t) => {
+  assert.equal(computeCrc32(new Uint8Array()), 0);
+  assert.equal(computeCrc32(Buffer.from('123456789')), 0xcbf43926);
+
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onlystory-crc-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  // Cross the default 64 KiB file read boundary at a different offset than fetch.
+  const payload = new Uint8Array(64 * 1024 + 1);
+  payload.set(Buffer.from('123456789'));
+  const spec = {
+    url: 'https://storage.sekai.best/asset.bin',
+    bytes: payload.length,
+    sha256: createHash('sha256').update(payload).digest('hex'),
+  };
+  const chunks = [
+    payload.subarray(0, 9),
+    new Uint8Array(),
+    payload.subarray(9),
+  ];
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(ReadableStream.from(chunks)),
+  );
+  const downloader = new SourceDownloader(directory, []);
+  const downloaded = await downloader.ensureCatalogAsset(spec);
+  const crc = computeCrc32(payload);
+  assert.equal(downloaded.crc, String(crc));
+  const cached = await new SourceDownloader(directory, []).ensureCatalogAsset({
+    ...spec,
+    crc,
+  });
+  assert.deepEqual(cached, downloaded);
+  assert.equal(request.mock.callCount(), 1);
+});
+
 test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CRC32/size security rules', async () => {
   const directory = await fs.mkdtemp(
     path.join(os.tmpdir(), 'onlystory-allowlist-test-'),
