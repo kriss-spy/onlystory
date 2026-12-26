@@ -122,8 +122,10 @@ test('continue reading follows save, language and read status changes in place',
         route: index ? 'main' : 'chronology',
       };
     }
+    const newValue = JSON.stringify(data);
+    localStorage.setItem(key, newValue);
     window.dispatchEvent(
-      new StorageEvent('storage', { key, newValue: JSON.stringify(data) }),
+      new StorageEvent('storage', { key, newValue, storageArea: localStorage }),
     );
   });
   const latest = '/read/ba/ba-jp-10003005?route=main&line=saved%3A2';
