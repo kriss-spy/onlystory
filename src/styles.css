@@ -2910,52 +2910,88 @@ input.reader-progress {
   background: #0b0d12;
   pointer-events: none;
 }
-.gfl1-sparks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    radial-gradient(ellipse at 20% 65%, #ffd36baa 0 1px, transparent 3px),
-    radial-gradient(ellipse at 75% 40%, #ff9d3377 0 1px, transparent 3px);
-  background-size:
-    139px 173px,
-    223px 281px;
-  animation: gfl1-sparks 4s linear infinite;
-}
-@keyframes gfl1-sparks {
-  to {
-    background-position:
-      31px -173px,
-      -23px -281px;
-  }
-}
+/* Move each tiled gradient independently so drift doesn't repaint the stage.
+   The first background is frontmost, so it belongs on ::after. Extend each
+   layer only on the edges that would otherwise be exposed by its travel. */
+.gfl1-sparks,
 .gfl1-snow {
   position: absolute;
   inset: 0;
+  overflow: clip;
   pointer-events: none;
-  background-image:
-    radial-gradient(circle at 20% 30%, #ffffffaa 0 1px, transparent 2px),
-    radial-gradient(circle at 70% 65%, #ffffff66 0 1px, transparent 3px);
-  background-size:
-    109px 173px,
-    197px 251px;
-  animation: gfl1-snow 8s linear infinite;
 }
-@keyframes gfl1-snow {
+.gfl1-sparks {
+  --gfl1-weather: gfl1-drift 4s linear infinite;
+}
+.gfl1-snow {
+  --gfl1-weather: gfl1-drift 8s linear infinite;
+}
+:is(.gfl1-static, :root[data-motion='reduced']) :is(.gfl1-sparks, .gfl1-snow) {
+  --gfl1-weather: none;
+}
+.gfl1-sparks::before,
+.gfl1-sparks::after,
+.gfl1-snow::before,
+.gfl1-snow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  animation: var(--gfl1-weather);
+}
+.gfl1-sparks::before {
+  right: -23px;
+  bottom: -281px;
+  background: radial-gradient(
+      ellipse at 75% 40%,
+      #ff9d3377 0 1px,
+      transparent 3px
+    )
+    0 0 / 223px 281px;
+  --gfl1-drift: -23px, -281px;
+}
+.gfl1-sparks::after {
+  left: -31px;
+  bottom: -173px;
+  /* Offset the partial tile on the left to keep the origin at (0, 0). */
+  background: radial-gradient(
+      ellipse at 20% 65%,
+      #ffd36baa 0 1px,
+      transparent 3px
+    )
+    31px 0 / 139px 173px;
+  --gfl1-drift: 31px, -173px;
+}
+.gfl1-snow::before {
+  top: -251px;
+  right: -197px;
+  background: radial-gradient(
+      circle at 70% 65%,
+      #ffffff66 0 1px,
+      transparent 3px
+    )
+    0 0 / 197px 251px;
+  --gfl1-drift: -197px, 251px;
+}
+.gfl1-snow::after {
+  top: -173px;
+  right: -109px;
+  background: radial-gradient(
+      circle at 20% 30%,
+      #ffffffaa 0 1px,
+      transparent 2px
+    )
+    0 0 / 109px 173px;
+  --gfl1-drift: -109px, 173px;
+}
+@keyframes gfl1-drift {
   to {
-    background-position:
-      -109px 173px,
-      -197px 251px;
+    transform: translate(var(--gfl1-drift));
   }
 }
-.gfl1-static .gfl1-snow,
-.gfl1-static .gfl1-sparks,
 .gfl1-static .gfl1-actor-shake {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .gfl1-snow,
-  .gfl1-sparks,
   .gfl1-actor-shake {
     animation: none;
   }
