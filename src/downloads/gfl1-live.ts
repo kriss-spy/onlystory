@@ -562,7 +562,10 @@ interface ResdataFile {
 
 interface ResdataBundleEntry extends ResdataFile {
   assetBundleName: string;
-  assetAllRes?: { pathKey?: string; resName?: string }[];
+}
+
+interface RawResdataBundleEntry extends ResdataBundleEntry {
+  assetAllRes?: { resName?: string }[];
 }
 
 interface ResdataBytesEntry extends ResdataFile {
@@ -572,7 +575,7 @@ interface ResdataBytesEntry extends ResdataFile {
 interface Gfl1ResourceIndex {
   version: string;
   cdnBase: string;
-  bundlesByName: Map<string, ResdataBundleEntry>;
+  assetTextes?: ResdataBundleEntry;
   backgroundToBundle: Map<string, ResdataBundleEntry>;
   prefabToBundle: Map<string, ResdataBundleEntry>;
   acbByLowerName: Map<string, ResdataBytesEntry>;
@@ -683,20 +686,13 @@ interface SerializedResourceIndex {
 function serializeResourceIndex(
   idx: Gfl1ResourceIndex,
 ): SerializedResourceIndex {
-  const slim = (e: ResdataBundleEntry): ResdataBundleEntry => ({
-    assetBundleName: e.assetBundleName,
-    resname: e.resname,
-    sizeCompress: e.sizeCompress,
-    fileHashs: e.fileHashs,
-  });
-  const assetTextes = idx.bundlesByName.get('asset_textes');
   return {
     v: 1,
     version: idx.version,
     cdnBase: idx.cdnBase,
-    ...(assetTextes ? { assetTextes: slim(assetTextes) } : {}),
-    bg: [...idx.backgroundToBundle.entries()].map(([k, v]) => [k, slim(v)]),
-    prefab: [...idx.prefabToBundle.entries()].map(([k, v]) => [k, slim(v)]),
+    assetTextes: idx.assetTextes,
+    bg: [...idx.backgroundToBundle.entries()],
+    prefab: [...idx.prefabToBundle.entries()],
     acb: [...idx.acbByLowerName.entries()],
   };
 }
@@ -705,14 +701,10 @@ function deserializeResourceIndex(
   data: SerializedResourceIndex,
 ): Gfl1ResourceIndex | null {
   if (!data || data.v !== 1 || !Array.isArray(data.bg)) return null;
-  const bundlesByName = new Map<string, ResdataBundleEntry>();
-  if (data.assetTextes) {
-    bundlesByName.set('asset_textes', data.assetTextes);
-  }
   return {
     version: data.version,
     cdnBase: data.cdnBase,
-    bundlesByName,
+    assetTextes: data.assetTextes,
     backgroundToBundle: new Map(data.bg),
     prefabToBundle: new Map(data.prefab),
     acbByLowerName: new Map(data.acb),
@@ -720,32 +712,38 @@ function deserializeResourceIndex(
 }
 
 function buildResourceIndex(raw: Record<string, unknown>): Gfl1ResourceIndex {
-  const baseBundles = (raw.BaseAssetBundles as ResdataBundleEntry[]) ?? [];
-  const addBundles = (raw.AddAssetBundles as ResdataBundleEntry[]) ?? [];
+  const baseBundles = (raw.BaseAssetBundles as RawResdataBundleEntry[]) ?? [];
+  const addBundles = (raw.AddAssetBundles as RawResdataBundleEntry[]) ?? [];
   const bytesData = (raw.bytesData as ResdataBytesEntry[]) ?? [];
 
-  const bundlesByName = new Map<string, ResdataBundleEntry>();
+  let assetTextes: ResdataBundleEntry | undefined;
   const backgroundToBundle = new Map<string, ResdataBundleEntry>();
   const prefabToBundle = new Map<string, ResdataBundleEntry>();
   const acbByLowerName = new Map<string, ResdataBytesEntry>();
 
   for (const entry of [...baseBundles, ...addBundles]) {
     if (!entry?.assetBundleName || !entry?.resname) continue;
-    bundlesByName.set(entry.assetBundleName.toLowerCase(), entry);
-    const isBgBundle = entry.assetBundleName
-      .toLowerCase()
-      .startsWith('resource_avgtexture');
-    const isPrefabBundle = entry.assetBundleName
-      .toLowerCase()
-      .startsWith('avgpicprefabs_');
+    const bundleName = entry.assetBundleName.toLowerCase();
+    const isBackground = bundleName.startsWith('resource_avgtexture');
+    const isPrefab = bundleName.startsWith('avgpicprefabs_');
+    if (!isBackground && !isPrefab && bundleName !== 'asset_textes') continue;
+
+    // The session keeps this index alive. Share one cache-sized record per
+    // bundle without retaining the manifest's nested asset lists.
+    const bundle = {
+      assetBundleName: entry.assetBundleName,
+      resname: entry.resname,
+      sizeCompress: entry.sizeCompress,
+      fileHashs: entry.fileHashs,
+    };
+    if (bundleName === 'asset_textes') {
+      assetTextes = bundle;
+      continue;
+    }
+    const target = isBackground ? backgroundToBundle : prefabToBundle;
     for (const res of entry.assetAllRes ?? []) {
       const name = (res.resName || '').replace(/\.[^.]+$/, '');
-      if (!name) continue;
-      if (isBgBundle) {
-        backgroundToBundle.set(name.toLowerCase(), entry);
-      } else if (isPrefabBundle) {
-        prefabToBundle.set(name.toLowerCase(), entry);
-      }
+      if (name) target.set(name.toLowerCase(), bundle);
     }
   }
 
@@ -762,7 +760,7 @@ function buildResourceIndex(raw: Record<string, unknown>): Gfl1ResourceIndex {
   return {
     version: String(raw.resVison || raw.clientVison || 'us'),
     cdnBase,
-    bundlesByName,
+    assetTextes,
     backgroundToBundle,
     prefabToBundle,
     acbByLowerName,
@@ -816,10 +814,9 @@ async function getResourceIndex(
         >,
       );
       try {
-        const serialized = JSON.stringify(serializeResourceIndex(built));
         await cache?.put(
           cacheUrl,
-          new Response(serialized, {
+          new Response(JSON.stringify(serializeResourceIndex(built)), {
             headers: { 'content-type': 'application/json' },
           }),
         );
@@ -950,7 +947,7 @@ async function getAudioTemplate(
 ) {
   if (!cachedAudioTemplate) {
     cachedAudioTemplate = (async () => {
-      const entry = index.bundlesByName.get('asset_textes');
+      const entry = index.assetTextes;
       if (!entry) return { bgm: new Map(), sfx: new Map() };
       const url = `${index.cdnBase}${entry.resname}.ab`;
       const buf = await readCdnBinary(
