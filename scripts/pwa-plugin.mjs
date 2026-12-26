@@ -36,17 +36,23 @@ export function pwaPlugin() {
           new URL('./service-worker.js', import.meta.url),
           'utf8',
         );
-        const hash = createHash('sha256').update(source);
+        const fingerprints = {};
         for (const file of files) {
-          hash.update(file);
-          hash.update(readFileSync(resolve(output, '.' + file)));
+          fingerprints[file] = createHash('sha256')
+            .update(readFileSync(resolve(output, '.' + file)))
+            .digest('base64');
         }
-        const version = hash.digest('hex').slice(0, 20);
+        const manifest = JSON.stringify(fingerprints);
+        const version = createHash('sha256')
+          .update(source)
+          .update(manifest)
+          .digest('hex')
+          .slice(0, 20);
         writeFileSync(
           resolve(output, 'sw.js'),
           source
             .replace('__SHELL_VERSION__', JSON.stringify(version))
-            .replace('__SHELL_FILES__', JSON.stringify(files)),
+            .replace('__SHELL_FILES__', manifest),
         );
       },
     },

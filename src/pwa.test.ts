@@ -24,6 +24,19 @@ async function offlineSetup() {
   return { ...app, serviceWorker, registration };
 }
 
+it('only announces a waiting worker when replacing an active app', async () => {
+  const { registration, appSnapshot } = await offlineSetup();
+  const worker = registration.installing;
+  Object.assign(registration, { waiting: worker, installing: null });
+  worker.state = 'installed';
+  worker.dispatchEvent(new Event('statechange'));
+  expect(appSnapshot().updateReady).toBe(false);
+
+  Object.assign(registration, { active: {} });
+  worker.dispatchEvent(new Event('statechange'));
+  expect(appSnapshot().updateReady).toBe(true);
+});
+
 it('keeps waiting for a slow web install, then resumes on actual control', async () => {
   vi.useFakeTimers();
   const { waitForOfflinePlayback, serviceWorker } = await offlineSetup();

@@ -21,7 +21,12 @@ export async function staticHost() {
       response.writeHead(403).end();
       return;
     }
-    if (!path.extname(url.pathname)) file = path.join(root, 'index.html');
+    // Serve extensionless assets (e.g. vendor licenses) before SPA fallback.
+    if (
+      !path.extname(url.pathname) &&
+      !fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+    )
+      file = path.join(root, 'index.html');
     if (!fs.existsSync(file)) {
       response.writeHead(404).end();
       return;
