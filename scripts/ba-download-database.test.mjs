@@ -4,6 +4,7 @@ import { createCipheriv, createHmac, pbkdf2Sync } from 'node:crypto';
 import {
   canDecryptDatabase,
   decryptDatabase,
+  decryptDatabaseWebCrypto,
   decodeRow,
 } from '../src/downloads/ba/database.mjs';
 import globalSchema from './ba-gl-schema-1.93.json' with { type: 'json' };
@@ -105,4 +106,57 @@ test('decodes omitted FlatBuffer fields with original schema defaults', () => {
     TextJp: null,
     VoiceId: 0,
   });
+});
+
+test('Node fast-path and WebCrypto decryption produce identical bytes and reject tampering', async () => {
+  const { encrypted, plain, key } = encryptedFixture();
+  const rawKey = Uint8Array.from(key.match(/../g), (s) => parseInt(s, 16));
+  const nodeResult = await decryptDatabase(encrypted, key);
+  const webCryptoResult = await decryptDatabaseWebCrypto(encrypted, rawKey);
+  assert.deepEqual(nodeResult, new Uint8Array(plain));
+  assert.deepEqual(webCryptoResult, new Uint8Array(plain));
+
+  const tampered = Uint8Array.from(encrypted);
+  tampered[5000] ^= 1;
+  await assert.rejects(
+    decryptDatabaseWebCrypto(tampered, rawKey),
+    /authentication failed at page 2/,
+  );
+});
+
+test('compiled FlatBuffer row decoder handles enums, vectors, and fresh default arrays', () => {
+  const customSchema = {
+    enums: {
+      ModeEnum: {
+        metadata: { underlying_type: 'System.Int32' },
+        members: { None: 0, Main: 1, Event: 2 },
+      },
+    },
+    types: {
+      SampleRow: {
+        fields: [
+          {
+            name: 'Mode',
+            field: { index: 0, cs_type: 'System.Int32', is_vector: false },
+            annotation: 'ModeEnum',
+          },
+          {
+            name: 'Ids',
+            field: { index: 1, cs_type: 'System.Int32', is_vector: true },
+            annotation: null,
+          },
+        ],
+      },
+    },
+  };
+  const omitted = new Uint8Array(12);
+  const omittedView = new DataView(omitted.buffer);
+  omittedView.setUint32(0, 8, true);
+  omittedView.setUint16(4, 4, true);
+  omittedView.setUint16(6, 4, true);
+  omittedView.setInt32(8, 4, true);
+  const first = decodeRow(omitted, 'SampleRow', customSchema);
+  const second = decodeRow(omitted, 'SampleRow', customSchema);
+  assert.deepEqual(first, { Mode: 'None', Ids: [] });
+  assert.notEqual(first.Ids, second.Ids);
 });
