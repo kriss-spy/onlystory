@@ -1077,6 +1077,12 @@ export async function discoverBaStoriesFromDatabase(
     const episodes: Episode[] = [];
     const recipes: Record<string, BaLiveRecipe> = {};
     const newCollections = new Set<string>();
+    const sharedCharacters = { DataList: characters };
+    const sharedTables = {
+      backgrounds,
+      bgm,
+      transitions,
+    };
 
     for (const item of discovered.values()) {
       const episodeId = `ba-${region}-${item.group}`;
@@ -1149,14 +1155,8 @@ export async function discoverBaStoriesFromDatabase(
           GroupId: item.group,
           content: rows,
         },
-        cachedCharacters: {
-          DataList: characters,
-        },
-        cachedTables: {
-          backgrounds,
-          bgm,
-          transitions,
-        },
+        cachedCharacters: sharedCharacters,
+        cachedTables: sharedTables,
       };
     }
 
@@ -1354,6 +1354,115 @@ export async function syncBaLiveCatalog(
 
 // --- On-Demand BA Asset Planner ---
 
+const CATALOG_CACHE_TTL_MS = 15 * 60 * 1000;
+const CATALOG_CACHE_MAX_ENTRIES = 8;
+const DEFAULT_TRANSPORT_KEY = {};
+
+type CachedCatalogEntry = {
+  expiresAt: number;
+  promise: Promise<BaCatalogEntry[]>;
+};
+
+let transportCatalogCaches = new WeakMap<
+  object,
+  Map<string, CachedCatalogEntry>
+>();
+
+export function clearBaLiveCatalogCache(): void {
+  transportCatalogCaches = new WeakMap();
+}
+
+function getCachedCatalog(
+  transportKey: object,
+  cacheKey: string,
+  loader: () => Promise<BaCatalogEntry[]>,
+): Promise<BaCatalogEntry[]> {
+  let cache = transportCatalogCaches.get(transportKey);
+  if (!cache) {
+    cache = new Map();
+    transportCatalogCaches.set(transportKey, cache);
+  }
+  const now = Date.now();
+  const existing = cache.get(cacheKey);
+  if (existing && existing.expiresAt > now) {
+    return existing.promise;
+  }
+  const promise = loader().catch((error) => {
+    if (cache!.get(cacheKey)?.promise === promise) cache!.delete(cacheKey);
+    throw error;
+  });
+  if (cache.size >= CATALOG_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(cacheKey, { expiresAt: now + CATALOG_CACHE_TTL_MS, promise });
+  return promise;
+}
+
+function raceCatalogAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted)
+    return Promise.reject(
+      signal.reason ?? new DOMException('Aborted', 'AbortError'),
+    );
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+const mediaIndexCache = new WeakMap<
+  BaCatalogEntry[],
+  { byPath: Map<string, BaCatalogEntry>; byName: Map<string, BaCatalogEntry> }
+>();
+
+function getMediaIndex(mediaCatalog: BaCatalogEntry[]) {
+  let cached = mediaIndexCache.get(mediaCatalog);
+  if (cached) return cached;
+  const byPath = new Map<string, BaCatalogEntry>();
+  const byName = new Map<string, BaCatalogEntry>();
+  for (const entry of mediaCatalog) {
+    byPath.set(normalizeAssetKey(entry.path), entry);
+    byName.set(entry.name.toLowerCase(), entry);
+  }
+  cached = { byPath, byName };
+  mediaIndexCache.set(mediaCatalog, cached);
+  return cached;
+}
+
+const numericTableCache = new WeakMap<
+  Record<string, any>[],
+  Map<number, Record<string, any>>
+>();
+
+function getNumericTableIndex(
+  rows: Record<string, any>[] | undefined,
+  keyField: 'Name' | 'Id',
+): Map<number, Record<string, any>> {
+  if (!rows?.length) return new Map();
+  let cached = numericTableCache.get(rows);
+  if (cached) return cached;
+  cached = new Map();
+  for (const row of rows) {
+    if (typeof row[keyField] === 'number') cached.set(row[keyField], row);
+  }
+  numericTableCache.set(rows, cached);
+  return cached;
+}
+
 function normalizeAssetKey(value: string): string {
   return value.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
 }
@@ -1399,25 +1508,12 @@ export function planBaChapterAssets(params: {
 }): BaAssetPlan {
   const { group, rows, characters, mediaCatalog, bundleCatalog } = params;
   const region = params.region ?? 'jp';
-  const mediaByPath = new Map<string, BaCatalogEntry>();
-  const mediaByName = new Map<string, BaCatalogEntry>();
-  for (const entry of mediaCatalog) {
-    mediaByPath.set(normalizeAssetKey(entry.path), entry);
-    mediaByName.set(entry.name.toLowerCase(), entry);
-  }
+  const { byPath: mediaByPath, byName: mediaByName } =
+    getMediaIndex(mediaCatalog);
 
-  const bgTable = new Map<number, Record<string, any>>();
-  for (const row of params.tables?.backgrounds ?? []) {
-    if (typeof row.Name === 'number') bgTable.set(row.Name, row);
-  }
-  const bgmTable = new Map<number, Record<string, any>>();
-  for (const row of params.tables?.bgm ?? []) {
-    if (typeof row.Id === 'number') bgmTable.set(row.Id, row);
-  }
-  const transTable = new Map<number, Record<string, any>>();
-  for (const row of params.tables?.transitions ?? []) {
-    if (typeof row.Name === 'number') transTable.set(row.Name, row);
-  }
+  const bgTable = getNumericTableIndex(params.tables?.backgrounds, 'Name');
+  const bgmTable = getNumericTableIndex(params.tables?.bgm, 'Id');
+  const transTable = getNumericTableIndex(params.tables?.transitions, 'Name');
 
   const inputs: BaAssetPlanInput[] = [];
   const inputByUrl = new Map<string, number>();
@@ -1743,21 +1839,45 @@ async function installDynamicBaChapter(
     (recipe.mediaCatalogUrl || recipe.bundleCatalogUrl) &&
     (desktopPrepare || options.fetchImpl)
   ) {
+    const transportKey: object =
+      options.fetchImpl ??
+      options.desktopFetch ??
+      (typeof window !== 'undefined' &&
+      window.onlystoryDesktop?.fetchAllowlisted
+        ? window.onlystoryDesktop.fetchAllowlisted
+        : DEFAULT_TRANSPORT_KEY);
     const [media, bundles] = await Promise.all([
       recipe.mediaCatalogUrl
-        ? fetchAllowlistedJson(
-            recipe.mediaCatalogUrl,
-            options.fetchImpl,
-            options.desktopFetch,
+        ? raceCatalogAbort(
+            getCachedCatalog(
+              transportKey,
+              `media:${recipe.resourceBaseUrl}|${recipe.mediaCatalogUrl}`,
+              () =>
+                fetchAllowlistedJson(
+                  recipe.mediaCatalogUrl!,
+                  options.fetchImpl,
+                  options.desktopFetch,
+                ).then((json) =>
+                  parseBaMediaCatalog(json, recipe.resourceBaseUrl!),
+                ),
+            ),
             signal,
-          ).then((json) => parseBaMediaCatalog(json, recipe.resourceBaseUrl!))
+          )
         : [],
       recipe.bundleCatalogUrl
-        ? fetchBaBundleCatalog(
-            recipe.resourceBaseUrl,
-            recipe.bundleCatalogUrl,
+        ? raceCatalogAbort(
+            getCachedCatalog(
+              transportKey,
+              `bundle:${recipe.resourceBaseUrl}|${recipe.bundleCatalogUrl}`,
+              () =>
+                fetchBaBundleCatalog(
+                  recipe.resourceBaseUrl!,
+                  recipe.bundleCatalogUrl!,
+                  new AbortController().signal,
+                  options,
+                ),
+            ),
             signal,
-            options,
           )
         : [],
     ]);

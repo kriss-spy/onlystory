@@ -1155,4 +1155,145 @@ it('selects the current JP sound archive by bundle name and extracts clips by na
       }),
     ),
   );
+  // WeakMap caching returns the same pre-indexed map for the same catalog array.
+  expect(liveSoundPacks(bundleCatalog)).toBe(liveSoundPacks(bundleCatalog));
+});
+
+it('caches parsed MediaCatalog/BundlePackingInfo across chapter imports sharing a transport', async () => {
+  const { clearBaLiveCatalogCache, importDynamicBaChapter } =
+    await import('./ba-live');
+  const { upsertUserCatalog, resetUserCatalogForTests } =
+    await import('./user-catalog');
+  clearBaLiveCatalogCache();
+  await resetUserCatalogForTests();
+  try {
+    const root = 'https://prod-clientpatch.bluearchiveyostar.com/test-cache';
+    const mediaUrl = `${root}/MediaResources/Catalog/MediaCatalog.json`;
+    const bundleUrl = `${root}/Android_PatchPack/BundlePackingInfo.json`;
+    const makeEp = (group: number) => ({
+      id: `ba-jp-${group}`,
+      game: 'ba' as const,
+      story: 'Cache Test',
+      title: `Episode ${group}`,
+      description: 'Test',
+      category: 'Event' as const,
+      order: group,
+      date: '2026-12-01',
+      minutes: 1,
+      availability: 'remote' as const,
+      capabilities: [],
+      origin: 'game' as const,
+      acquisition: 'ba-live-v1' as const,
+      userDiscovered: true,
+      collectionId: 'ba-jp-event-cache',
+      textLocales: ['ja' as const],
+      entryNodeId: `${group}:0`,
+      content: {
+        url: `/private/ba-live/${group}/chapter.json`,
+        count: 1,
+        format: 'ba-text-v1' as const,
+        sceneUrl: `/private/ba-live/${group}/scene.json`,
+      },
+      renderer: { id: 'ba-scene' as const, payload: null },
+      assets: [],
+      nodes: [],
+    });
+    const ep1 = makeEp(990101);
+    const ep2 = makeEp(990102);
+    const sharedChars = { DataList: [] };
+    const sharedTables = {
+      backgrounds: [{ Name: 1001, BGFileName: 'BG_Missing' }],
+      bgm: [],
+      transitions: [],
+    };
+    await upsertUserCatalog({
+      episodes: [ep1, ep2],
+      recipes: {
+        [ep1.id]: {
+          kind: 'ba-live',
+          episodeId: ep1.id,
+          group: 990101,
+          region: 'jp',
+          resourceBaseUrl: root,
+          mediaCatalogUrl: mediaUrl,
+          bundleCatalogUrl: bundleUrl,
+          contentUrl: ep1.content.url,
+          sceneUrl: ep1.content.sceneUrl!,
+          cachedSource: {
+            GroupId: 990101,
+            content: [{ BGName: 1001, TextJp: 'Hi' }],
+          },
+          cachedCharacters: sharedChars,
+          cachedTables: sharedTables,
+        },
+        [ep2.id]: {
+          kind: 'ba-live',
+          episodeId: ep2.id,
+          group: 990102,
+          region: 'jp',
+          resourceBaseUrl: root,
+          mediaCatalogUrl: mediaUrl,
+          bundleCatalogUrl: bundleUrl,
+          contentUrl: ep2.content.url,
+          sceneUrl: ep2.content.sceneUrl!,
+          cachedSource: {
+            GroupId: 990102,
+            content: [{ BGName: 1001, TextJp: 'Hi 2' }],
+          },
+          cachedCharacters: sharedChars,
+          cachedTables: sharedTables,
+        },
+      },
+    });
+    let mediaFetches = 0;
+    let bundleFetches = 0;
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target === mediaUrl) {
+        mediaFetches++;
+        return Response.json({
+          Table: {
+            other: {
+              path: 'MediaResources/BG_Other.jpg',
+              FileName: 'BG_Other.jpg',
+              Bytes: 10,
+              Crc: 123,
+            },
+          },
+        });
+      }
+      if (target === bundleUrl) {
+        bundleFetches++;
+        return Response.json({ FullPatchPacks: [] });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    // Both chapters fail fast after planning (missing BG_Missing), yet both
+    // share the single cached fetch for MediaCatalog.json and BundlePackingInfo.json.
+    await expect(
+      importDynamicBaChapter(
+        ep1,
+        undefined,
+        new AbortController().signal,
+        () => {},
+        { fetchImpl },
+      ),
+    ).rejects.toThrow(/Missing Blue Archive background/);
+    await expect(
+      importDynamicBaChapter(
+        ep2,
+        undefined,
+        new AbortController().signal,
+        () => {},
+        { fetchImpl },
+      ),
+    ).rejects.toThrow(/Missing Blue Archive background/);
+
+    expect(mediaFetches).toBe(1);
+    expect(bundleFetches).toBe(1);
+  } finally {
+    clearBaLiveCatalogCache();
+    await resetUserCatalogForTests();
+  }
 });

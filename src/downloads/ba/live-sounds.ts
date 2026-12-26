@@ -9,7 +9,14 @@ const bundleKey = (member: string) =>
     .at(-1)!
     .replace(/_assets_all_[a-f0-9]+\.bundle$/i, '');
 
+const soundPackCache = new WeakMap<
+  BaCatalogEntry[],
+  Map<string, { entry: BaCatalogEntry; member: string }>
+>();
+
 export function liveSoundPacks(catalog: BaCatalogEntry[]) {
+  const cached = soundPackCache.get(catalog);
+  if (cached) return cached;
   const members = new Map<string, { entry: BaCatalogEntry; member: string }>();
   for (const entry of catalog)
     for (const member of entry.memberPaths ?? [])
@@ -21,5 +28,6 @@ export function liveSoundPacks(catalog: BaCatalogEntry[]) {
     const pack = members.get(bundleKey(output.member));
     if (pack) sounds.set(output.name, pack);
   }
+  soundPackCache.set(catalog, sounds);
   return sounds;
 }

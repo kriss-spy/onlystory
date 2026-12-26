@@ -40,7 +40,17 @@ interface BundlePart {
   rank: string;
 }
 
+const bundleIndexCache = new WeakMap<
+  BaCatalogEntry[],
+  Map<
+    string,
+    { textassets?: BundlePart; textures?: BundlePart; combined: BundlePart[] }
+  >
+>();
+
 function indexBundles(catalog: BaCatalogEntry[]) {
+  const cached = bundleIndexCache.get(catalog);
+  if (cached) return cached;
   const index = new Map<
     string,
     { textassets?: BundlePart; textures?: BundlePart; combined: BundlePart[] }
@@ -71,7 +81,34 @@ function indexBundles(catalog: BaCatalogEntry[]) {
       }
     }
   }
+  for (const parts of index.values()) {
+    if (parts.combined.length > 1)
+      parts.combined.sort((a, b) => a.rank.localeCompare(b.rank));
+  }
+  bundleIndexCache.set(catalog, index);
   return index;
+}
+
+const characterLookupCache = new WeakMap<
+  Record<string, unknown>[],
+  {
+    byHash: Map<unknown, Record<string, unknown>>;
+    byName: Map<unknown, Record<string, unknown>>;
+  }
+>();
+
+function indexCharacters(characters: Record<string, unknown>[]) {
+  let cached = characterLookupCache.get(characters);
+  if (cached) return cached;
+  const byHash = new Map<unknown, Record<string, unknown>>();
+  const byName = new Map<unknown, Record<string, unknown>>();
+  for (const c of characters) {
+    byHash.set(c.CharacterName, c);
+    byName.set(c.NameKR, c);
+  }
+  cached = { byHash, byName };
+  characterLookupCache.set(characters, cached);
+  return cached;
 }
 
 export function planCharacters(
@@ -82,8 +119,7 @@ export function planCharacters(
   addInput: (entry: BaCatalogEntry) => number,
   missing: { kind: string; reference: string }[],
 ) {
-  const byHash = new Map(characters.map((c) => [c.CharacterName, c]));
-  const byName = new Map(characters.map((c) => [c.NameKR, c]));
+  const { byHash, byName } = indexCharacters(characters);
   const bundles = indexBundles(catalog);
   const models = new Map<string, LiveCharacterModel>();
   const assets: Record<string, BaActorAsset> = Object.create(null);
@@ -131,9 +167,7 @@ export function planCharacters(
         continue;
       }
       const selected =
-        match.textassets && match.textures
-          ? []
-          : match.combined.sort((a, b) => a.rank.localeCompare(b.rank));
+        match.textassets && match.textures ? [] : [...match.combined];
       if (match.textassets) selected.push(match.textassets);
       if (match.textures) selected.push(match.textures);
       plan = {
