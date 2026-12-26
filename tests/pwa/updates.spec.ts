@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test as base, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -9,13 +9,16 @@ import { pwaPlugin } from '../../scripts/pwa-plugin.mjs';
 // Exercise the real build plugin with a small, mutable deployment.
 function publish(root: string, version: string) {
   rmSync(join(root, 'assets'), { recursive: true, force: true });
-  for (const dir of ['assets', 'vendor', 'catalog-art'])
+  for (const dir of ['assets', 'vendor/example', 'catalog-art'])
     mkdirSync(join(root, dir), { recursive: true });
-  writeFileSync(join(root, 'index.html'), `<body>${version}</body>`);
+  writeFileSync(join(root, 'index.html'), `<body>\n${version}\n</body>`);
+  writeFileSync(join(root, 'vendor/example/LICENSE'), 'original notice');
   writeFileSync(join(root, `assets/lazy-${version}.js`), version);
   writeFileSync(join(root, 'vendor/runtime.js'), version);
   writeFileSync(join(root, 'vendor/stable.js'), 'stable');
   writeFileSync(join(root, 'catalog-art/cover.webp'), 'cover');
+  if (version === 'large')
+    writeFileSync(join(root, 'assets/large.bin'), Buffer.alloc(2 ** 20));
   const plugin = pwaPlugin();
   plugin.configResolved({ root, build: { outDir: '.' } });
   plugin.closeBundle.handler();
@@ -41,102 +44,192 @@ async function update(page: Page) {
   });
 }
 
+async function activate(page: Page) {
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const changed = new Promise<void>((resolve) =>
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        () => resolve(),
+        { once: true },
+      ),
+    );
+    registration.waiting!.postMessage({ type: 'ACTIVATE_UPDATE' });
+    await changed;
+  });
+}
+
+const test = base.extend<{ host: { root: string; requests: string[] } }>({
+  host: async ({ page }, use) => {
+    const root = mkdtempSync(join(tmpdir(), 'onlystory-update-'));
+    const serve = libraryMiddleware(root, root);
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      requests.push(req.url!);
+      serve(req, res);
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as { port: number };
+    try {
+      publish(root, 'first');
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await page.evaluate(async () => {
+        await navigator.serviceWorker.register('/sw.js');
+        await navigator.serviceWorker.ready;
+      });
+      await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+
+      await use({ root, requests });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+});
+
 test('only changed or damaged assets transfer and only activated builds serve chunks', async ({
   page,
   context,
+  host: { root, requests },
 }) => {
-  const root = mkdtempSync(join(tmpdir(), 'onlystory-update-'));
-  const serve = libraryMiddleware(root, root);
-  const requests: string[] = [];
-  const server = createServer((req, res) => {
-    requests.push(req.url!);
-    serve(req, res);
-  });
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  const { port } = server.address() as { port: number };
-  try {
-    publish(root, 'first');
-    await page.goto(`http://127.0.0.1:${port}/`);
-    await page.evaluate(async () => {
-      await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
-    });
-    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  publish(root, 'broken');
+  // A stale file served with HTTP 200 must still fail integrity validation.
+  writeFileSync(join(root, 'vendor/runtime.js'), 'first');
+  expect(await update(page)).toBe('redundant');
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('first');
+  await context.setOffline(false);
 
-    publish(root, 'broken');
-    // A stale file served with HTTP 200 must still fail integrity validation.
-    writeFileSync(join(root, 'vendor/runtime.js'), 'first');
-    expect(await update(page)).toBe('redundant');
-    await context.setOffline(true);
-    await page.reload();
-    await expect(page.locator('body')).toHaveText('first');
-    await context.setOffline(false);
-
-    publish(root, 'waiting');
-    requests.length = 0;
-    expect(await update(page)).toBe('installed');
-    expect(requests.sort()).toEqual([
-      '/assets/lazy-waiting.js',
-      '/index.html',
-      '/sw.js',
-      '/vendor/runtime.js',
-    ]);
-    await context.setOffline(true);
-    expect(
-      await page.evaluate(async () => ({
-        runtime: await (await fetch('/vendor/runtime.js')).text(),
-        waiting: await fetch('/assets/lazy-waiting.js').then(
-          () => true,
-          () => false,
-        ),
-      })),
-    ).toEqual({ runtime: 'first', waiting: false });
-    await context.setOffline(false);
-
-    // Supersede a waiting update, keeping the build actually used by this tab.
-    publish(root, 'latest');
-    await page.evaluate(async () => {
-      const [name] = (await caches.keys()).filter((key) =>
-        key.startsWith('onlystory.shell.'),
-      );
-      const cache = await caches.open(name);
-      await cache.put('/vendor/stable.js', new Response('damaged'));
-    });
-    requests.length = 0;
-    expect(await update(page)).toBe('installed');
-    expect(requests).toContain('/vendor/stable.js');
-    expect(requests).not.toContain('/catalog-art/cover.webp');
-    await context.setOffline(true);
-    await page.evaluate(async () => {
-      const registration = await navigator.serviceWorker.ready;
-      const changed = new Promise<void>((resolve) =>
-        navigator.serviceWorker.addEventListener(
-          'controllerchange',
-          () => resolve(),
-          { once: true },
-        ),
-      );
-      registration.waiting!.postMessage({ type: 'ACTIVATE_UPDATE' });
-      await changed;
-    });
-    expect(
-      await page.evaluate(async () =>
-        Promise.all(
-          [
-            '/assets/lazy-first.js',
-            '/assets/lazy-latest.js',
-            '/vendor/runtime.js',
-            '/vendor/stable.js',
-            '/catalog-art/cover.webp',
-          ].map(async (url) => (await fetch(url)).text()),
-        ),
+  publish(root, 'waiting');
+  requests.length = 0;
+  expect(await update(page)).toBe('installed');
+  expect(requests.sort()).toEqual([
+    '/assets/lazy-waiting.js',
+    '/index.html',
+    '/sw.js',
+    '/vendor/runtime.js',
+  ]);
+  await context.setOffline(true);
+  expect(
+    await page.evaluate(async () => ({
+      runtime: await (await fetch('/vendor/runtime.js')).text(),
+      waiting: await fetch('/assets/lazy-waiting.js').then(
+        () => true,
+        () => false,
       ),
-    ).toEqual(['first', 'latest', 'latest', 'stable', 'cover']);
-    await page.reload();
-    await expect(page.locator('body')).toHaveText('latest');
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>((done) => server.close(() => done()));
-    rmSync(root, { recursive: true, force: true });
-  }
+    })),
+  ).toEqual({ runtime: 'first', waiting: false });
+  await context.setOffline(false);
+
+  // Supersede a waiting update, keeping the build actually used by this tab.
+  publish(root, 'latest');
+  await page.evaluate(async () => {
+    const [name] = (await caches.keys()).filter((key) =>
+      key.startsWith('onlystory.shell.'),
+    );
+    const cache = await caches.open(name);
+    await cache.put('/vendor/stable.js', new Response('damaged'));
+  });
+  requests.length = 0;
+  expect(await update(page)).toBe('installed');
+  expect(requests).toContain('/vendor/stable.js');
+  expect(requests).not.toContain('/catalog-art/cover.webp');
+  await context.setOffline(true);
+  await activate(page);
+  expect(
+    await page.evaluate(async () =>
+      Promise.all(
+        [
+          '/assets/lazy-first.js',
+          '/assets/lazy-latest.js',
+          '/vendor/runtime.js',
+          '/vendor/stable.js',
+          '/catalog-art/cover.webp',
+        ].map(async (url) => (await fetch(url)).text()),
+      ),
+    ),
+  ).toEqual(['first', 'latest', 'latest', 'stable', 'cover']);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('latest');
+});
+
+test('quota exhaustion rejects the candidate and leaves a retryable offline app', async ({
+  page,
+  context,
+  host: { root },
+}) => {
+  const origin = new URL(page.url()).origin;
+  const cdp = await context.newCDPSession(page);
+  const shells = () => page.evaluate(() => caches.keys());
+  const initial = await shells();
+  publish(root, 'large');
+  const { usage } = await cdp.send('Storage.getUsageAndQuota', { origin });
+  await cdp.send('Storage.overrideQuotaForOrigin', {
+    origin,
+    quotaSize: usage + 128 * 1024,
+  });
+  expect(await update(page)).toBe('redundant');
+  expect(await shells()).toEqual(initial);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('first');
+  await context.setOffline(false);
+  await cdp.send('Storage.overrideQuotaForOrigin', { origin });
+  expect(await update(page)).toBe('installed');
+  await context.setOffline(true);
+  await activate(page);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('large');
+});
+
+test('a failed rollback preserves old chunks and retry tolerates host line endings', async ({
+  page,
+  context,
+  host: { root, requests },
+}) => {
+  publish(root, 'second');
+  expect(await update(page)).toBe('installed');
+  await activate(page);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('second');
+  publish(root, 'first');
+  writeFileSync(join(root, 'index.html'), '<body>stale</body>');
+  expect(await update(page)).toBe('redundant');
+  await context.setOffline(true);
+  expect(
+    await page.evaluate(async () =>
+      (await fetch('/assets/lazy-first.js')).text(),
+    ),
+  ).toBe('first');
+  await context.setOffline(false);
+
+  // Simulate a static host normalizing line endings and rewriting extensionless paths.
+  writeFileSync(join(root, 'index.html'), '<body>\r\nfirst\r\n</body>');
+  writeFileSync(join(root, 'vendor/example/LICENSE'), '<body>fallback</body>');
+  await page.evaluate(async () => {
+    for (const key of await caches.keys()) {
+      await (await caches.open(key)).delete('/catalog-art/cover.webp');
+    }
+  });
+  requests.length = 0;
+  expect(await update(page)).toBe('installed');
+  expect(requests).toContain('/catalog-art/cover.webp');
+  expect(requests).not.toContain('/vendor/example/LICENSE');
+  await context.setOffline(true);
+  await activate(page);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('first');
+  expect(
+    await page.evaluate(async () =>
+      Promise.all(
+        [
+          '/assets/lazy-second.js',
+          '/vendor/example/LICENSE',
+          '/catalog-art/cover.webp',
+        ].map(async (url) => (await fetch(url)).text()),
+      ),
+    ),
+  ).toEqual(['second', 'original notice', 'cover']);
 });

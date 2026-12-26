@@ -1,132 +1,157 @@
 /* Build placeholders are replaced by pwa-plugin.mjs. */
 const VERSION = __SHELL_VERSION__;
-const FINGERPRINTS = __SHELL_FILES__;
+const { fingerprints, licenses } = __SHELL_FILES__;
 const SHELL_PREFIX = 'onlystory.shell.';
-const SHELL_CACHE = SHELL_PREFIX + 'v2.' + VERSION;
-const SHELL_HISTORY = 'onlystory.shell-history';
+const VERSIONED_PREFIX = SHELL_PREFIX + 'verified.';
+const SHELL_CACHE = VERSIONED_PREFIX + VERSION;
+const PREVIOUS = '/.onlystory-previous';
 const MEDIA_CACHE = 'onlystory.media.v1';
 // The desktop loopback server already serves the whole app from disk.
 // Its worker is needed only for downloaded media under /private/.
 const desktop = self.location.search === '?desktop';
-const shellFiles = new Set(desktop ? [] : Object.keys(FINGERPRINTS));
+const shellFiles = new Set([
+  ...Object.keys(fingerprints),
+  ...Object.keys(licenses),
+]);
 
 function shellRequest(url) {
   return new Request(url, {
     cache: 'reload',
-    integrity: 'sha256-' + FINGERPRINTS[url],
+    integrity: fingerprints[url].map((hash) => 'sha256-' + hash).join(' '),
   });
 }
 
-async function reuse(previous, cache, url) {
-  const response = await previous.match(url);
-  if (!response?.ok) return false;
-  // Check the actual bytes, including on upgrades from a pre-fingerprint build.
-  const bytes = await response.clone().arrayBuffer();
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  if (
-    btoa(String.fromCharCode(...new Uint8Array(digest))) !== FINGERPRINTS[url]
-  )
-    return false;
-  await cache.put(url, response);
-  return true;
+async function verifiedResponse(source, url) {
+  try {
+    const response = await source.match(url);
+    if (response?.status !== 200 || response.redirected) return;
+    const bytes = await response.clone().arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    if (
+      fingerprints[url].includes(
+        btoa(String.fromCharCode(...new Uint8Array(digest))),
+      )
+    )
+      return response;
+  } catch {
+    // A corrupt or evicted body can fail during the read. Fetch with integrity.
+  }
 }
 
 async function shellNames() {
   return (await caches.keys()).filter((key) => key.startsWith(SHELL_PREFIX));
 }
 
-// Creation order can include abandoned installs or a superseded waiting worker.
-// Only activation changes which two builds are visible to clients.
-async function shellHistory() {
-  const record = await caches.match('/sw.js', { cacheName: SHELL_HISTORY });
-  if (record) return record.json();
-  // Older builds kept their active shell last and had no history record.
-  const legacy = (await shellNames()).filter(
-    (key) => !key.startsWith(SHELL_PREFIX + 'v2.'),
-  );
-  return { active: legacy.at(-1) };
-}
-
-// controllerchange can fire before the activate handler finishes saving history.
-async function previousShell() {
-  const { active, previous } = await shellHistory();
-  return active === SHELL_CACHE ? previous : active;
+// Only the active worker knows which shell is live when an update supersedes
+// a waiting worker or rolls back to a previously installed build.
+async function predecessors(shells) {
+  const active = self.registration.active;
+  if (!active || !shells.length) return [];
+  const legacy = shells.filter((key) => !key.startsWith(VERSIONED_PREFIX));
+  if (legacy.length !== shells.length) {
+    const { port1, port2 } = new MessageChannel();
+    const name = await new Promise((resolve) => {
+      const timeout = setTimeout(() => resolve(null), 5000);
+      port1.onmessage = (event) => {
+        clearTimeout(timeout);
+        resolve(event.data);
+      };
+      active.postMessage({ type: 'SHELL_NAME' }, [port2]);
+    });
+    port1.close();
+    if (name) return shells.includes(name) ? [name] : [];
+    // Don't evict the last working build if a newer worker fails to respond.
+    if (!legacy.length) throw Error('Active shell did not respond');
+  }
+  // Legacy workers cannot identify themselves. Keep all legacy candidates for
+  // one activation so open windows can still load lazy chunks.
+  return legacy.reverse();
 }
 
 async function installShell() {
-  const { active, previous } = await shellHistory();
+  const shells = await shellNames();
+  const previous = await predecessors(shells);
   const cache = await caches.open(SHELL_CACHE);
   try {
-    const files = [...shellFiles];
-    if (!active || !(await caches.has(active))) {
+    const files = Object.keys(fingerprints);
+    if (!previous.length) {
       await cache.addAll(files.map(shellRequest));
-      return;
+    } else {
+      // The entry point, manifest and install icons must still be available.
+      const required = [];
+      const pending = [];
+      for (const url of files) {
+        if (/^\/(assets|vendor|catalog-art|demo)\//.test(url))
+          pending.push(url);
+        else required.push(shellRequest(url));
+      }
+      await cache.addAll(required);
+      const source = await caches.open(previous[0]);
+      const missing = [];
+      // Bound memory while reading and copying large playback runtimes.
+      while (pending.length) {
+        await Promise.all(
+          pending.splice(0, 12).map(async (url) => {
+            const response = await verifiedResponse(source, url);
+            if (response) await cache.put(url, response);
+            else missing.push(shellRequest(url));
+          }),
+        );
+      }
+      if (missing.length) await cache.addAll(missing);
     }
-
-    // A deployment must still serve the entry point, manifest and install icons.
-    const required = [];
-    const pending = [];
-    for (const url of files) {
-      if (/^\/(assets|vendor|catalog-art|demo)\//.test(url)) pending.push(url);
-      else required.push(shellRequest(url));
-    }
-    await cache.addAll(required);
-
-    const source = await caches.open(active);
-    const missing = [];
-    // Bound memory while reading and copying large playback runtimes.
-    while (pending.length) {
-      await Promise.all(
-        pending.splice(0, 12).map(async (url) => {
-          if (!(await reuse(source, cache, url)))
-            missing.push(shellRequest(url));
-        }),
-      );
-    }
-    if (missing.length) await cache.addAll(missing);
+    for (const [url, text] of Object.entries(licenses))
+      await cache.put(url, new Response(text));
+    // Finish every write before installation succeeds, including the fallback
+    // list. Activation and old-client fetches need no extra storage.
+    await cache.put(PREVIOUS, Response.json(previous));
   } catch (error) {
-    // Rollbacks may target a complete shell still serving older clients.
-    if (SHELL_CACHE !== active && SHELL_CACHE !== previous)
-      await caches.delete(SHELL_CACHE);
+    // A rollback may target a complete shell still serving older clients.
+    if (!shells.includes(SHELL_CACHE)) await caches.delete(SHELL_CACHE);
     throw error;
   }
 }
 
-self.addEventListener('install', (event) => {
-  if (desktop) {
-    event.waitUntil(self.skipWaiting());
-    return;
+async function previousShells() {
+  try {
+    const record = await caches.match(PREVIOUS, { cacheName: SHELL_CACHE });
+    const names = await record?.json();
+    if (
+      Array.isArray(names) &&
+      names.every(
+        (key) => typeof key === 'string' && key.startsWith(SHELL_PREFIX),
+      )
+    )
+      return names;
+  } catch {
+    // Unreadable metadata must not authorize cache deletion.
   }
-  event.waitUntil(installShell());
+}
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(desktop ? self.skipWaiting() : installShell());
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      if (desktop) await self.clients.claim();
+      await self.clients.claim();
+      const previous = desktop ? [] : await previousShells();
+      if (!previous) return;
       const shells = await shellNames();
-      let previous;
-      if (desktop) await caches.delete(SHELL_HISTORY);
-      else {
-        previous = await previousShell();
-        const cache = await caches.open(SHELL_HISTORY);
-        await cache.put(
-          '/sw.js',
-          Response.json({ active: SHELL_CACHE, previous }),
-        );
-      }
       await Promise.all(
         shells
-          .filter((key) => key !== SHELL_CACHE && key !== previous)
+          .filter((key) => key !== SHELL_CACHE && !previous.includes(key))
           .map((key) => caches.delete(key)),
       );
-      if (!desktop) await self.clients.claim();
     })(),
   );
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'ACTIVATE_UPDATE')
+  if (event.data?.type === 'SHELL_NAME')
+    event.ports[0]?.postMessage(SHELL_CACHE);
+  else if (event.data?.type === 'ACTIVATE_UPDATE')
     event.waitUntil(self.skipWaiting());
   else if (event.data?.type === 'CLAIM_CLIENTS')
     event.waitUntil(self.clients.claim());
@@ -223,8 +248,7 @@ self.addEventListener('fetch', (event) => {
         if (current) return current;
         // Other windows can still request the previous build's lazy chunks.
         if (url.pathname.startsWith('/assets/')) {
-          const previous = await previousShell();
-          if (previous) {
+          for (const previous of (await previousShells()) ?? []) {
             const response = await caches.match(url.pathname, {
               cacheName: previous,
             });

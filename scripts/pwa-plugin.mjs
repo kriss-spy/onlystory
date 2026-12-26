@@ -37,12 +37,26 @@ export function pwaPlugin() {
           'utf8',
         );
         const fingerprints = {};
+        const licenses = {};
+        const digest = (bytes) =>
+          createHash('sha256').update(bytes).digest('base64');
         for (const file of files) {
-          fingerprints[file] = createHash('sha256')
-            .update(readFileSync(resolve(output, '.' + file)))
-            .digest('base64');
+          const bytes = readFileSync(resolve(output, '.' + file));
+          // SPA hosts often serve index.html for extensionless paths. Carry the
+          // two small license notices verbatim in the worker for offline use.
+          if (file.startsWith('/vendor/') && file.endsWith('/LICENSE')) {
+            licenses[file] = bytes.toString('utf8');
+            continue;
+          }
+          const hashes = [digest(bytes)];
+          if (file === '/index.html' || file === '/manifest.webmanifest') {
+            // Allow only known line-ending changes, never arbitrary host edits.
+            const lf = bytes.toString('utf8').replaceAll('\r\n', '\n');
+            hashes.push(digest(lf), digest(lf.replaceAll('\n', '\r\n')));
+          }
+          fingerprints[file] = [...new Set(hashes)];
         }
-        const manifest = JSON.stringify(fingerprints);
+        const manifest = JSON.stringify({ fingerprints, licenses });
         const version = createHash('sha256')
           .update(source)
           .update(manifest)
@@ -52,7 +66,7 @@ export function pwaPlugin() {
           resolve(output, 'sw.js'),
           source
             .replace('__SHELL_VERSION__', JSON.stringify(version))
-            .replace('__SHELL_FILES__', manifest),
+            .replace('__SHELL_FILES__', () => manifest),
         );
       },
     },
