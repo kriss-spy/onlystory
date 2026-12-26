@@ -8,6 +8,7 @@ Shared visual-novel reader for Girls' Frontline 1/2, Project SEKAI and Blue Arch
 - Design and pipeline notes: `docs/`.
 - Changing any reader, catalog or management UI: read `docs/UI-ANTI-PATTERNS.md` first.
 - Blue Archive import, catalog art and school labels: `docs/blue-archive-pipeline.md`.
+- For repeated queries on a synced BA database, keep `node scripts/inspect-ba.mjs jp` or `gl` open in a TTY. See [snapshot inspection](docs/blue-archive-pipeline.md#inspect-a-local-snapshot).
 
 ## Development
 

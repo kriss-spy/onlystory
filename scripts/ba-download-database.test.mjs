@@ -5,10 +5,12 @@ import {
   canDecryptDatabase,
   decryptDatabase,
   decodeRow,
+  loadSqlJs,
 } from '../src/downloads/ba/database.mjs';
+import { snapshotQueries } from './inspect-ba.mjs';
 import globalSchema from './ba-gl-schema-1.93.json' with { type: 'json' };
 
-test('preserves global scenario group identities above 32 bits', () => {
+function globalRow(groupId) {
   const bytes = new Uint8Array(32),
     view = new DataView(bytes.buffer);
   view.setUint32(0, 16, true);
@@ -17,11 +19,43 @@ test('preserves global scenario group identities above 32 bits', () => {
   view.setUint16(8, 8, true);
   view.setInt32(16, 12, true);
   // Verified original group 83300100100 stores 04a8126513000000 in this slot.
-  view.setBigInt64(24, 83300100100n, true);
+  view.setBigInt64(24, BigInt(groupId), true);
+  return bytes;
+}
+
+test('preserves global scenario group identities above 32 bits', () => {
+  const bytes = globalRow(83300100100);
   assert.equal(
     decodeRow(bytes, 'ScenarioScriptExcel', globalSchema).GroupId,
     83300100100,
   );
+});
+
+test('snapshot inspection reuses a read-only database and isolates each group', async () => {
+  const SQL = await loadSqlJs();
+  const db = new SQL.Database();
+  try {
+    db.run('CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB)');
+    for (const id of [83300100100, 11000, 83300100100])
+      db.run('INSERT INTO ScenarioScriptDBSchema VALUES (?, ?)', [
+        id,
+        globalRow(id),
+      ]);
+    const { rows } = snapshotQueries(db, globalSchema);
+    const group = (id) => rows('ScenarioScript', id).map((row) => row.GroupId);
+    assert.deepEqual(group(83300100100), [83300100100, 83300100100]);
+    assert.deepEqual(group(11000), [11000]);
+    assert.deepEqual(group(1), []);
+    assert.throws(() => group(), /numeric group/);
+    assert.throws(() => rows('Unknown'), /Unknown BA table/);
+    assert.throws(() => rows('ScenarioMode', 1), /Only ScenarioScript/);
+    assert.throws(
+      () => db.run('DELETE FROM ScenarioScriptDBSchema'),
+      /readonly/,
+    );
+  } finally {
+    db.close();
+  }
 });
 
 function encryptedFixture() {
