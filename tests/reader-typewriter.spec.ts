@@ -78,8 +78,18 @@ async function openReader(page: Page, game: 'gfl2' | 'ba' = 'gfl2') {
     { data, episode },
   );
   await page.clock.install();
-  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const pauseClock = () => page.clock.pauseAt(new Date(Date.now() + 1000));
+  if (game === 'gfl2') await pauseClock();
   await page.goto(`/read/${game}/${episode.id}?line=arrival`);
+  if (game === 'ba') {
+    // Let the lazy renderer initialize before timing same-passage replay.
+    await expect(page.getByTestId('ba-scene')).toHaveAttribute(
+      'aria-busy',
+      'false',
+      { timeout: 30000 },
+    );
+    await pauseClock();
+  }
   await expect(line(page)).toHaveText('A😀M!');
 }
 
