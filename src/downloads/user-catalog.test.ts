@@ -221,6 +221,97 @@ describe('Dynamic User Catalog', () => {
     expect(hydrated.syncState.pjsk?.version).toBe('cn-events-999-1');
   });
 
+  it('removes discovered episodes/collections and cleans up unshared cached media while preserving kept assets', async () => {
+    const cacheMap = new Map<string, Response>();
+    vi.stubGlobal('caches', {
+      open: async () => ({
+        put: async (k: string, v: Response) => {
+          cacheMap.set(k, v);
+        },
+        match: async (k: string) => cacheMap.get(k),
+        delete: async (k: string) => cacheMap.delete(k),
+      }),
+    });
+
+    const ep1 = makeDynamicEpisode();
+    const ep2 = makeDynamicEpisode({
+      id: 'pjsk-cn-event-999002',
+      order: 2,
+      title: 'Chapter 2',
+      content: {
+        url: '/private/pjsk/live/pjsk-cn-event-999002/text.json',
+        count: 5,
+        format: 'pjsk-text-v1',
+      },
+      renderer: {
+        id: 'pjsk',
+        payload: {
+          url: '/private/pjsk/live/pjsk-cn-event-999002/program.json',
+        },
+      },
+      assets: [
+        '/private/pjsk/live/pjsk-cn-event-999002/text.json',
+        '/private/pjsk/live/pjsk-cn-event-999002/program.json',
+        '/private/pjsk/assets/shared-asset.png',
+      ],
+    });
+
+    await upsertUserCatalog({
+      episodes: [ep1, ep2],
+      covers: {
+        'pjsk:pjsk-cn-event-999': {
+          url: 'https://storage.sekai.best/cover.png',
+          position: 'center',
+          width: 560,
+          height: 234,
+        },
+      },
+    });
+
+    for (const url of [
+      ...ep1.assets,
+      ...ep2.assets,
+      '/private/pjsk/assets/external-keep.png',
+    ]) {
+      cacheMap.set(url, new Response('ok'));
+    }
+
+    // Remove ep1 only -> shared-asset.png is still used by ep2 so it must stay!
+    const r1 = await removeUserEpisodes([ep1.id]);
+    expect(r1.removedIds).toEqual([ep1.id]);
+    expect(
+      cacheMap.has('/private/pjsk/live/pjsk-cn-event-999001/text.json'),
+    ).toBe(false);
+    expect(cacheMap.has('/private/pjsk/assets/shared-asset.png')).toBe(true);
+    expect(
+      eventArtwork({ game: 'pjsk', id: 'pjsk-cn-event-999' }),
+    ).toBeDefined();
+
+    // Remove rest of collection with explicit keepUrls -> cover removed, shared-asset cleaned, external kept
+    const r2 = await removeUserCollection('pjsk', 'pjsk-cn-event-999', {
+      keepUrls: new Set(['/private/pjsk/assets/external-keep.png']),
+    });
+    expect(r2.removedIds).toEqual([ep2.id]);
+    expect(cacheMap.has('/private/pjsk/assets/shared-asset.png')).toBe(false);
+    expect(cacheMap.has('/private/pjsk/assets/external-keep.png')).toBe(true);
+    expect(
+      eventArtwork({ game: 'pjsk', id: 'pjsk-cn-event-999' }),
+    ).toBeUndefined();
+    expect(getUserCatalogSnapshot().episodes).toHaveLength(0);
+  });
+});
+
+describe('Discovered catalog cache cleanup', () => {
+  beforeEach(async () => {
+    vi.stubGlobal('localStorage', createStorageMock());
+    await resetUserCatalogForTests();
+  });
+
+  afterEach(async () => {
+    await resetUserCatalogForTests();
+    vi.unstubAllGlobals();
+  });
+
   it('avoids enumeration for a small removal even if many assets are kept', async () => {
     const keys = vi.fn(async () => []);
     const remove = vi.fn(async () => true);
@@ -303,83 +394,4 @@ describe('Dynamic User Catalog', () => {
       expect(getUserCatalogSnapshot().episodes).toEqual([]);
     },
   );
-
-  it('removes discovered episodes/collections and cleans up unshared cached media while preserving kept assets', async () => {
-    const cacheMap = new Map<string, Response>();
-    vi.stubGlobal('caches', {
-      open: async () => ({
-        put: async (k: string, v: Response) => {
-          cacheMap.set(k, v);
-        },
-        match: async (k: string) => cacheMap.get(k),
-        delete: async (k: string) => cacheMap.delete(k),
-      }),
-    });
-
-    const ep1 = makeDynamicEpisode();
-    const ep2 = makeDynamicEpisode({
-      id: 'pjsk-cn-event-999002',
-      order: 2,
-      title: 'Chapter 2',
-      content: {
-        url: '/private/pjsk/live/pjsk-cn-event-999002/text.json',
-        count: 5,
-        format: 'pjsk-text-v1',
-      },
-      renderer: {
-        id: 'pjsk',
-        payload: {
-          url: '/private/pjsk/live/pjsk-cn-event-999002/program.json',
-        },
-      },
-      assets: [
-        '/private/pjsk/live/pjsk-cn-event-999002/text.json',
-        '/private/pjsk/live/pjsk-cn-event-999002/program.json',
-        '/private/pjsk/assets/shared-asset.png',
-      ],
-    });
-
-    await upsertUserCatalog({
-      episodes: [ep1, ep2],
-      covers: {
-        'pjsk:pjsk-cn-event-999': {
-          url: 'https://storage.sekai.best/cover.png',
-          position: 'center',
-          width: 560,
-          height: 234,
-        },
-      },
-    });
-
-    for (const url of [
-      ...ep1.assets,
-      ...ep2.assets,
-      '/private/pjsk/assets/external-keep.png',
-    ]) {
-      cacheMap.set(url, new Response('ok'));
-    }
-
-    // Remove ep1 only -> shared-asset.png is still used by ep2 so it must stay!
-    const r1 = await removeUserEpisodes([ep1.id]);
-    expect(r1.removedIds).toEqual([ep1.id]);
-    expect(
-      cacheMap.has('/private/pjsk/live/pjsk-cn-event-999001/text.json'),
-    ).toBe(false);
-    expect(cacheMap.has('/private/pjsk/assets/shared-asset.png')).toBe(true);
-    expect(
-      eventArtwork({ game: 'pjsk', id: 'pjsk-cn-event-999' }),
-    ).toBeDefined();
-
-    // Remove rest of collection with explicit keepUrls -> cover removed, shared-asset cleaned, external kept
-    const r2 = await removeUserCollection('pjsk', 'pjsk-cn-event-999', {
-      keepUrls: new Set(['/private/pjsk/assets/external-keep.png']),
-    });
-    expect(r2.removedIds).toEqual([ep2.id]);
-    expect(cacheMap.has('/private/pjsk/assets/shared-asset.png')).toBe(false);
-    expect(cacheMap.has('/private/pjsk/assets/external-keep.png')).toBe(true);
-    expect(
-      eventArtwork({ game: 'pjsk', id: 'pjsk-cn-event-999' }),
-    ).toBeUndefined();
-    expect(getUserCatalogSnapshot().episodes).toHaveLength(0);
-  });
 });
