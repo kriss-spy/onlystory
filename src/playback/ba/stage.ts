@@ -53,7 +53,8 @@ export class BaStage {
   private state?: BaState;
   private exits = new Map<string, { actor: BaActor; time: number }>();
   private disposed = false;
-  private frame = 0;
+  private frame?: number;
+  private resize = new ResizeObserver(() => this.wake());
   private clock = 0;
   private changedAt = 0;
   private lastTime = 0;
@@ -188,8 +189,15 @@ export class BaStage {
       }),
     ]);
     if (this.disposed) return;
+    this.resize.observe(this.host);
     this.lastTime = performance.now();
     this.draw(this.lastTime);
+  }
+  private wake() {
+    if (this.disposed || this.frame !== undefined) return;
+    // Time spent reading a still frame isn't part of the next animation.
+    this.lastTime = performance.now();
+    this.frame = requestAnimationFrame(this.draw);
   }
   configure(reduced: boolean, textSpeed = 45) {
     this.reduced = reduced;
@@ -202,6 +210,7 @@ export class BaStage {
         const next = state.actors[actor.name];
         if (
           actor.visible &&
+          !this.assets.characters[actor.name]?.invisible &&
           next &&
           !next.visible &&
           ['d', 'dl', 'dr', 'falldownL', 'falldownR'].includes(next.action)
@@ -279,6 +288,7 @@ export class BaStage {
       .filter((a) => a.visible)
       .map((a) => `${this.assets.characters[a.name].model}:${a.face}`)
       .join(',');
+    this.wake();
   }
   transition(row: BaRow, instant: boolean) {
     if (instant || this.reduced || !row.Transition) return 0;
@@ -420,6 +430,7 @@ export class BaStage {
     }
   }
   private draw = (time: number) => {
+    this.frame = undefined;
     if (this.disposed) return;
     const delta = Math.min(0.05, Math.max(0, (time - this.lastTime) / 1000));
     this.lastTime = time;
@@ -570,12 +581,16 @@ export class BaStage {
         )
           drawActor(actor);
       this.renderer.end();
-      this.canvas.style.transform =
-        !this.reduced && this.state.shake && this.clock - this.changedAt < 0.6
-          ? `translateX(${Math.sin(this.clock * 80) * 5}px)`
-          : '';
+      const shaking =
+        !this.reduced && this.state.shake && this.clock - this.changedAt < 0.6;
+      this.canvas.style.transform = shaking
+        ? `translateX(${Math.sin(this.clock * 80) * 5}px)`
+        : '';
+      // Decide after clearing the last exit and resetting shake. Camera pans,
+      // transitions and overlays run independently via Web Animations.
+      if (actors.length || shaking || this.spineBackground?.diagnostics.active)
+        this.frame = requestAnimationFrame(this.draw);
     }
-    this.frame = requestAnimationFrame(this.draw);
   };
   finish() {
     this.exits.clear();
@@ -603,7 +618,8 @@ export class BaStage {
   dispose() {
     this.disposed = true;
     this.requests.abort();
-    cancelAnimationFrame(this.frame);
+    this.resize.disconnect();
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.finish();
     for (const model of this.models.values()) model.atlas.dispose();
     this.models.clear();
