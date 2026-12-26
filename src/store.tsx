@@ -180,9 +180,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     getCatalogSyncSnapshot,
   );
   const [data, setData] = useState<AppData>(load);
-  // React can batch several storage events with a local edit. Only the exact
-  // snapshots received from other tabs are already persisted.
-  const remoteSnapshots = useRef(new WeakSet<AppData>());
   const latestData = useRef(data);
   latestData.current = data;
   const [notice, setNotice] = useState<Notice | null>(() =>
@@ -371,6 +368,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
+  // React can batch several storage events with a local edit. Only the exact
+  // snapshots received from other tabs are already persisted.
+  const remoteSnapshots = useRef(new WeakSet<AppData>());
   useEffect(() => {
     if (preserveUnreadableStorage || remoteSnapshots.current.has(data)) return;
     try {

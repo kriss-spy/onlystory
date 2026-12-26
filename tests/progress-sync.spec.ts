@@ -88,3 +88,37 @@ test('stale and unreadable progress cannot roll back a local edit', async ({
     ),
   ).toEqual([]);
 });
+
+test('a local edit batched with incoming progress saves the latest preferences', async ({
+  page,
+}) => {
+  await page.goto(reader);
+  const add = page.getByRole('button', { name: 'Bookmark passage' });
+  await expect(add).toBeVisible();
+  // Deliver both updates and click before React can commit the remote state.
+  await add.evaluate((button: HTMLButtonElement) => {
+    const key = 'onlystory.v1';
+    const data = JSON.parse(localStorage.getItem(key)!);
+    for (const playerName of ['First', 'Latest']) {
+      data.preferences.playerName = playerName;
+      const newValue = JSON.stringify(data);
+      localStorage.setItem(key, newValue);
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key,
+          newValue,
+          storageArea: localStorage,
+        }),
+      );
+    }
+    button.click();
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const data = JSON.parse(localStorage.getItem('onlystory.v1')!);
+        return [data.preferences.playerName, data.bookmarks.length];
+      }),
+    )
+    .toEqual(['Latest', 1]);
+});
