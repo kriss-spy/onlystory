@@ -96,49 +96,6 @@ describe('Dynamic User Catalog', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps the three newest available saves in stable order after many unavailable stories', async () => {
-    const timestamps: Record<string, number> = {
-      oldest: 1,
-      first: 2,
-      second: 2,
-      third: 2,
-      newest: 3,
-    };
-    const available = Object.keys(timestamps).map((id) =>
-      makeDynamicEpisode({ id }),
-    );
-    const unavailable = Array.from({ length: 1000 }, (_, i) =>
-      makeDynamicEpisode({ id: `offline-${i}` }),
-    );
-    await upsertUserCatalog({ episodes: [...available, ...unavailable] });
-    const saves = Object.fromEntries(
-      [...available, ...unavailable].map((episode) => [
-        episode.id,
-        {
-          ...startSave(episode),
-          updatedAt: new Date(timestamps[episode.id] ?? 4).toISOString(),
-          completed: episode.id === 'first',
-        },
-      ]),
-    );
-    expect(
-      recentLibrarySaves(saves, available).map(({ save }) => save),
-    ).toEqual([saves.newest, saves.first, saves.second]);
-  });
-
-  it('checks listed saves against the current catalog after discovery and updates', async () => {
-    const episode = makeDynamicEpisode();
-    const saves = { [episode.id]: startSave(episode) };
-    const recent = () => recentLibrarySaves(saves, [episode]);
-    expect(recent()).toEqual([]);
-    await upsertUserCatalog({ episodes: [{ ...episode, title: 'Revised' }] });
-    expect(recent()).toMatchObject([{ episode: { title: 'Revised' } }]);
-    await upsertUserCatalog({ episodes: [{ ...episode, preview: true }] });
-    expect(recent()).toEqual([]);
-    await upsertUserCatalog({ episodes: [{ ...episode, origin: undefined }] });
-    expect(recent()).toEqual([]);
-  });
-
   it('isolates older Global BA discoveries from JP before their next import', async () => {
     const id = 'ba-gl-90000165';
     const contentUrl = '/private/ba-live/90000165/chapter.json';
@@ -342,5 +299,48 @@ describe('Dynamic User Catalog', () => {
       eventArtwork({ game: 'pjsk', id: 'pjsk-cn-event-999' }),
     ).toBeUndefined();
     expect(getUserCatalogSnapshot().episodes).toHaveLength(0);
+  });
+
+  it('keeps the three newest available saves in stable order after many unavailable stories', async () => {
+    const timestamps: Record<string, number> = {
+      oldest: 1,
+      first: 2,
+      second: 2,
+      third: 2,
+      newest: 3,
+    };
+    const available = Object.keys(timestamps).map((id) =>
+      makeDynamicEpisode({ id }),
+    );
+    const unavailable = Array.from({ length: 1000 }, (_, i) =>
+      makeDynamicEpisode({ id: `offline-${i}` }),
+    );
+    await upsertUserCatalog({ episodes: [...available, ...unavailable] });
+    const saves = Object.fromEntries(
+      [...available, ...unavailable].map((episode) => [
+        episode.id,
+        {
+          ...startSave(episode),
+          updatedAt: new Date(timestamps[episode.id] ?? 4).toISOString(),
+          completed: episode.id === 'first',
+        },
+      ]),
+    );
+    expect(
+      recentLibrarySaves(saves, available).map(({ save }) => save),
+    ).toEqual([saves.newest, saves.first, saves.second]);
+  });
+
+  it('checks listed saves against the current catalog after discovery and updates', async () => {
+    const episode = makeDynamicEpisode();
+    const saves = { [episode.id]: startSave(episode) };
+    const recent = () => recentLibrarySaves(saves, [episode]);
+    expect(recent()).toEqual([]);
+    await upsertUserCatalog({ episodes: [{ ...episode, title: 'Revised' }] });
+    expect(recent()).toMatchObject([{ episode: { title: 'Revised' } }]);
+    await upsertUserCatalog({ episodes: [{ ...episode, preview: true }] });
+    expect(recent()).toEqual([]);
+    await upsertUserCatalog({ episodes: [{ ...episode, origin: undefined }] });
+    expect(recent()).toEqual([]);
   });
 });
