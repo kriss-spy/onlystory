@@ -2,6 +2,7 @@ import { transferFraction } from '../download-status';
 import { eventArtwork } from '../covers';
 import { EventCover } from '../components/EventCover';
 import {
+  createRef,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -364,41 +365,52 @@ function DialogueText({
   complete: boolean;
   onComplete: () => void;
 }) {
-  const paragraph = useRef<HTMLParagraphElement>(null);
+  // The source determines timing even if an extension annotates the DOM.
+  const characters = useMemo(
+    () =>
+      Array.from(text, (char) => ({ char, ref: createRef<HTMLSpanElement>() })),
+    [text],
+  );
   const cursor = useRef(0);
   useLayoutEffect(() => {
-    // React owns the full, selectable line. Only this effect writes opacity,
-    // so a tick touches one span without reconciling the rest of the line.
-    const spans = paragraph.current!.querySelectorAll('span');
-    spans.forEach((span, index) => {
-      span.style.opacity = complete || index < cursor.current ? '1' : '0';
+    // Keep the whole line selectable. Only opacity changes between commits.
+    characters.forEach(({ ref }, index) => {
+      ref.current!.style.opacity =
+        complete || index < cursor.current ? '1' : '0';
     });
-    if (paused || complete || cursor.current >= spans.length) return;
+    if (paused || complete || !speed || cursor.current >= characters.length)
+      return;
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
+      const index = cursor.current;
       const pause = (pauses ?? []).reduce(
-        (total, point) =>
-          total + (point.offset === cursor.current ? point.delay : 0),
+        (total, point) => total + (point.offset === index ? point.delay : 0),
         0,
       );
       timer = setTimeout(
         () => {
-          spans[cursor.current].style.opacity = '1';
           cursor.current++;
-          if (cursor.current === spans.length) onComplete();
-          else schedule();
+          // Reveal the last character in the same commit as the Next control.
+          if (cursor.current === characters.length) {
+            onComplete();
+            return;
+          }
+          characters[index].ref.current!.style.opacity = '1';
+          schedule();
         },
         1000 / speed + pause,
       );
     };
     schedule();
     return () => clearTimeout(timer);
-  }, [text, paused, complete, speed, pauses, onComplete]);
+  }, [characters, paused, complete, speed, pauses, onComplete]);
 
   return (
-    <p ref={paragraph} aria-live="polite" aria-atomic="true">
-      {Array.from(text, (char, index) => (
-        <span key={index}>{char}</span>
+    <p aria-live="polite" aria-atomic="true">
+      {characters.map(({ char, ref }, index) => (
+        <span key={index} ref={ref}>
+          {char}
+        </span>
       ))}
     </p>
   );
