@@ -154,6 +154,31 @@ test('concurrent episodes share a stream, and one cancellation preserves the oth
   expect(saved).toEqual(new Uint8Array([1, 2, 3]));
 });
 
+test('each migration stamps a fresh revision even when reusing the offline index', async () => {
+  const index = { version: 1, aliases: { '/private/old': '/private/new' } };
+  let stored: Response;
+  const cache = {
+    match: async () => stored.clone(),
+    put: async (_key: string, response: Response) => {
+      stored = response;
+    },
+    keys: async () => [],
+  };
+  vi.stubGlobal('caches', { open: async () => cache });
+  vi.stubGlobal('fetch', async () => Response.json(index));
+  await migrateMediaCache();
+  const revision = () => stored.headers.get('X-Onlystory-Index-Revision');
+  const first = revision();
+  expect(first).toBeTruthy();
+  vi.stubGlobal('fetch', async () => {
+    throw Error('offline');
+  });
+  await migrateMediaCache();
+  expect(revision()).toBeTruthy();
+  expect(revision()).not.toBe(first);
+  expect(await stored!.json()).toEqual(index);
+});
+
 test('legacy movies above 16 MiB migrate by streaming SHA-256 without whole-file buffers', async () => {
   vi.stubGlobal('location', { href: 'http://localhost/' });
   const bytes = new Uint8Array(17 * 1024 * 1024).fill(43);

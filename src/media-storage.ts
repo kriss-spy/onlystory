@@ -72,7 +72,10 @@ async function migrateMediaCacheLocked() {
     return;
   const index = await response.clone().json();
   if (index.version !== 1 || !index.aliases) return;
-  await cache.put(INDEX, response);
+  // Publish the worker's revision and the corresponding bytes in one write.
+  const stored = new Response(response.body, response);
+  stored.headers.set('X-Onlystory-Index-Revision', crypto.randomUUID());
+  await cache.put(INDEX, stored);
   aliases = Promise.resolve(index.aliases);
   for (const request of await cache.keys()) {
     const key = new URL(request.url).pathname;

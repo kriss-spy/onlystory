@@ -55,13 +55,37 @@ self.addEventListener('message', (event) => {
     event.waitUntil(self.clients.claim());
 });
 
+// A direct miss must still observe index replacement or deletion by any window.
+// Only migrateMediaCache writes a fresh revision with each index. Older entries
+// have no reliable identity, so read them every time until the next migration.
+let aliasIndex;
+async function mediaAliases(cache) {
+  const index = await cache.match('/private/shared/index.json');
+  const revision = index?.headers.get('X-Onlystory-Index-Revision');
+  if (revision && aliasIndex?.revision === revision) return aliasIndex.aliases;
+  aliasIndex = undefined;
+  if (!index) return;
+
+  // Share concurrent reads, retaining only the aliases, not the object catalog.
+  const aliases = index.json().then((data) => data.aliases);
+  if (revision) aliasIndex = { revision, aliases };
+  try {
+    return await aliases;
+  } catch (error) {
+    if (aliasIndex?.aliases === aliases) aliasIndex = undefined;
+    throw error;
+  }
+}
+
 async function downloaded(request, pathname) {
-  if (!(await caches.has(MEDIA_CACHE))) return undefined;
+  if (!(await caches.has(MEDIA_CACHE))) {
+    aliasIndex = undefined;
+    return undefined;
+  }
   const cache = await caches.open(MEDIA_CACHE);
   let response = await cache.match(request.url);
   if (!response) {
-    const index = await cache.match('/private/shared/index.json');
-    const target = index && (await index.json()).aliases?.[pathname];
+    const target = (await mediaAliases(cache))?.[pathname];
     if (target) response = await cache.match(target);
   }
   if (!response) return undefined;
