@@ -1,3 +1,4 @@
+import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadPjskChapter,
@@ -357,20 +358,8 @@ describe('direct PJSK acquisition', () => {
     expect(await isCachedPjskFileValid(cache, file, verifySpy)).toBe(false);
   });
   it('persists verified index across cache sessions and falls back on missing Content-Length', async () => {
-    const cacheStores = new Map<string, Map<string, Response>>();
-    vi.stubGlobal('caches', {
-      open: async (name: string) => {
-        if (!cacheStores.has(name)) cacheStores.set(name, new Map());
-        const map = cacheStores.get(name)!;
-        return {
-          match: async (url: string) => map.get(url)?.clone(),
-          put: async (url: string, response: Response) => {
-            map.set(url, response.clone());
-          },
-        };
-      },
-      delete: async (name: string) => cacheStores.delete(name),
-    });
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
     const bytes = new TextEncoder().encode('persisted-asset');
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const file = {
@@ -397,7 +386,7 @@ describe('direct PJSK acquisition', () => {
 
     // New Cache instance hydrates persisted index and skips verifyBytes.
     const secondCache = makeMediaCache(true);
-    await hydratePjskVerifiedIndex(secondCache);
+    await hydratePjskVerifiedIndex(secondCache, [file]);
     const verifySpy = vi.fn(verifyPjskFile);
     expect(await isCachedPjskFileValid(secondCache, file, verifySpy)).toBe(
       true,
@@ -406,13 +395,18 @@ describe('direct PJSK acquisition', () => {
 
     // Missing Content-Length header falls back to full verification.
     const noLengthCache = makeMediaCache(false);
-    await hydratePjskVerifiedIndex(noLengthCache);
+    await hydratePjskVerifiedIndex(noLengthCache, [file]);
     expect(await isCachedPjskFileValid(noLengthCache, file, verifySpy)).toBe(
       true,
     );
     expect(verifySpy).toHaveBeenCalledTimes(1);
 
     await clearPjskVerifiedIndex(secondCache);
+    await hydratePjskVerifiedIndex(secondCache, [file]);
+    expect(await isCachedPjskFileValid(secondCache, file, verifySpy)).toBe(
+      true,
+    );
+    expect(verifySpy).toHaveBeenCalledTimes(2);
   });
   it('deduplicates concurrent in-flight PJSK fetches across chapters and isolates cancellation', async () => {
     const chapter = recipe as unknown as PjskRecipe;
