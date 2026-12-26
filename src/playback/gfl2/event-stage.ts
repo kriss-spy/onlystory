@@ -80,6 +80,7 @@ export class EventStage {
   private disposed = false;
   private serial = 0;
   private state: SceneState | null = null;
+  private updatingLayers = false;
   private instant = true;
   private variant: 'male' | 'female' = 'male';
   private reduced = false;
@@ -144,6 +145,18 @@ export class EventStage {
   show(state: SceneState, instant: boolean) {
     this.state = state;
     this.instant = instant || this.reduced;
+    // resize() draws the complete scene. Only defer renders on this call stack,
+    // including solid-color layers created without awaiting a texture.
+    this.updatingLayers = true;
+    try {
+      this.updateLayers(state);
+    } finally {
+      this.updatingLayers = false;
+    }
+    this.resize();
+  }
+
+  private updateLayers(state: SceneState) {
     this.wanted = new Set(
       state.layers
         .filter((layer) => layer.kind !== 'particle')
@@ -191,7 +204,6 @@ export class EventStage {
       if (view) this.apply(view, layer, this.instant);
       else if (!this.pending.has(layer.id)) void this.create(layer, url);
     }
-    this.resize();
   }
 
   private asset(layer: VisualLayer) {
@@ -527,7 +539,7 @@ export class EventStage {
         instant ? 0 : layer.fade,
         instant ? 0 : layer.delay,
       );
-    this.app.render();
+    if (!this.updatingLayers) this.app.render();
   }
 
   private clearHologram(view: View) {
@@ -584,7 +596,7 @@ export class EventStage {
     if (!duration && !delay) {
       view.root.alpha = to;
       done?.();
-      this.app.render();
+      if (!this.updatingLayers) this.app.render();
       return;
     }
     this.animations.add({
