@@ -1127,7 +1127,8 @@ function Reader({
     return () =>
       window.removeEventListener('onlystory:reader-command', listener);
   }, [execute]);
-  const chapterList = (
+  const showChapterSidebar = p.chaptersOpen && !narrow;
+  const renderChapterList = () => (
     <div className="chapter-list">
       <label className="search-field">
         <Search size={16} />
@@ -1193,6 +1194,8 @@ function Reader({
       </nav>
     </div>
   );
+  const chapterList =
+    showChapterSidebar || panel === 'chapters' ? renderChapterList() : null;
   const enabledNext =
     !blocked &&
     !unsupported &&
@@ -1387,7 +1390,7 @@ function Reader({
         </IconButton>
       </header>
       <div className="reading-workspace">
-        {p.chaptersOpen && !narrow ? (
+        {showChapterSidebar ? (
           <aside className="chapter-sidebar">
             <h2>{t('Chapters')}</h2>
             {chapterList}
@@ -1669,11 +1672,9 @@ function Reader({
       <nav className="reader-toolbar" aria-label={t('Reading controls')}>
         <div className="toolbar-group">
           <IconButton
-            label={
-              p.chaptersOpen && !narrow ? t('Collapse chapters') : t('Chapters')
-            }
+            label={showChapterSidebar ? t('Collapse chapters') : t('Chapters')}
             shortcut="Ctrl+C"
-            aria-pressed={p.chaptersOpen && !narrow}
+            aria-pressed={showChapterSidebar}
             onClick={() => execute('chapters')}
           >
             <PanelLeft size={18} />
