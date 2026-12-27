@@ -127,14 +127,20 @@ test('discovered search keeps composition and updates translated rows under an a
   const rows = page.locator('.discovered-item');
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Spring Festival');
-  await page.evaluate(() => {
+
+  // Let the browser deliver the storage event without starting another app.
+  const otherTab = await page.context().newPage();
+  await otherTab.route('/locale-test', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+  );
+  await otherTab.goto('/locale-test');
+  await otherTab.evaluate(() => {
     const key = 'onlystory.v1';
     const data = JSON.parse(localStorage.getItem(key)!);
     data.preferences.uiLocale = 'ja';
-    window.dispatchEvent(
-      new StorageEvent('storage', { key, newValue: JSON.stringify(data) }),
-    );
+    localStorage.setItem(key, JSON.stringify(data));
   });
+  await otherTab.close();
   await expect(
     page.getByRole('searchbox', { name: '検出したストーリーを検索' }),
   ).toHaveValue('プロローグ');
