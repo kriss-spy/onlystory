@@ -5,14 +5,17 @@ import {
   downloadDynamicGfl1Chapter,
 } from './gfl1-live';
 
+const cast = Array.from({ length: 8 }, (_, i) => 'Actor' + i);
+const bundleBytes = 16 * 1024 * 1024;
+
 const { load, decode } = vi.hoisted(() => ({
   load: vi.fn(() => ({
     // Unity order differs from script order. The middle expression is absent.
-    objects: ['Beta', 'Alpha'].map((imageName, i) => ({
+    objects: ['Beta', 'Alpha', ...cast].map((imageName, i) => ({
       type: 114,
       read: () => ({
         imageName,
-        picAlpha: [{ m_PathID: BigInt(i + 1) }, {}, { m_PathID: 3n }],
+        picAlpha: [{ m_PathID: i === 0 ? 1n : 2n }, {}, { m_PathID: 3n }],
       }),
     })),
     assets: () =>
@@ -72,6 +75,16 @@ function fixture() {
     fileHashs: ['a'.repeat(40)],
     sizeCompress: 1,
   };
+  const bundles = [
+    bundle,
+    ...cast.map((name) => ({
+      ...bundle,
+      resname: name,
+      assetBundleName: 'avgpicprefabs_' + name,
+      assetAllRes: [{ resName: name + '.prefab' }],
+      sizeCompress: bundleBytes,
+    })),
+  ];
   const read = vi.fn(async () => Uint8Array.of(1));
   const progress: number[] = [];
   const run = (
@@ -88,7 +101,7 @@ function fixture() {
         fetchImpl: async (input) => {
           const url = String(input);
           if (url.endsWith('.json'))
-            return Response.json({ BaseAssetBundles: [bundle] });
+            return Response.json({ BaseAssetBundles: bundles });
           if (url.endsWith('.ab')) return new Response(await read());
           return new Response(
             url.endsWith('profiles.txt') ? 'black' : actors + '||:Line',
@@ -250,4 +263,47 @@ it('does not repopulate a reset session when a previous read completes late', as
   expect(read).toHaveBeenCalledTimes(2);
   expect(load).toHaveBeenCalledTimes(2);
   expect(decode).toHaveBeenCalledTimes(6);
+});
+
+it('keeps new expressions warm until overflow, then drops the oldest desktop bytes first', async () => {
+  const { run, read } = fixture();
+  // Share one synthetic buffer across the eight 16 MiB cache entries.
+  read.mockResolvedValue(new Uint8Array(bundleBytes));
+  const seven = cast.slice(0, 7);
+  await run(seven.map((name) => name + '(0)').join(';'));
+  await run(seven.map((name) => name + '(2)').join(';'));
+  expect(read).toHaveBeenCalledTimes(7);
+
+  await run('Actor7(0)');
+  expect(read).toHaveBeenCalledTimes(8);
+  // All complete resolutions survive. The newest six still have raw bytes
+  // for a previously unseen combination of expressions.
+  await run('Actor0(0);Actor1(0);Actor2(0);Actor2(2);Actor7(2)');
+  expect(read).toHaveBeenCalledTimes(8);
+  await run('Actor1(0);Actor1(2)');
+  expect(read).toHaveBeenCalledTimes(9);
+});
+
+it('keeps a full cache intact when the next desktop read rejects or finishes after cancellation', async () => {
+  const { run, read } = fixture();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const bytes = new Uint8Array(bundleBytes);
+  read.mockResolvedValue(bytes);
+  const seven = cast.slice(0, 7);
+  await run(seven.map((name) => name + '(0)').join(';'));
+  read.mockRejectedValueOnce(new Error('read failed'));
+  expect(await run('Actor7(0)')).toHaveLength(1);
+
+  const controller = new AbortController();
+  const slow = slowRead();
+  read.mockReturnValueOnce(slow.promise);
+  const pending = run('Actor7(0)', controller.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(read).toHaveBeenCalledTimes(9);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  slow.resolve(bytes);
+  await vi.advanceTimersByTimeAsync(0);
+  await run(seven.map((name) => name + '(2)').join(';'));
+  expect(read).toHaveBeenCalledTimes(9);
 });

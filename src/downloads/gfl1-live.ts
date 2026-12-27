@@ -592,6 +592,8 @@ const indexProgressListeners = new Set<
 >();
 type PortraitList = ({ name: string; url: string } | null)[];
 type ResolvedPortraits = [name: string, expressions: PortraitList][];
+const MAX_CACHED_BUNDLES = 7;
+const DESKTOP_PORTRAIT_TRIM_BYTES = 96 * 1024 * 1024;
 const MAX_PORTRAIT_REQUESTS = 128;
 const MAX_PORTRAIT_SLOTS_PER_REQUEST = 1024;
 
@@ -892,6 +894,17 @@ async function getProfiles(
   return raceWithAbort(cachedProfiles, signal);
 }
 
+// Trim only on FIFO overflow. A cast that fits in the cache can request
+// fresh expressions without rereading even a large bundle on every chapter.
+function trimDesktopPortraits(incomingBytes: number) {
+  let retained = incomingBytes;
+  for (const [key, item] of [...sessionBundleCache].reverse()) {
+    if (!item.desktopPortrait) continue;
+    retained += item.bytes.byteLength;
+    if (retained > DESKTOP_PORTRAIT_TRIM_BYTES) sessionBundleCache.delete(key);
+  }
+}
+
 async function readCdnBinary(
   url: string,
   entry: ResdataFile,
@@ -942,9 +955,10 @@ async function readCdnBinary(
       }
       // A desktop read may finish after cancellation, a reset or a retry.
       if (inFlightBundleLoads.get(key)?.controller !== controller) return bytes;
-      if (sessionBundleCache.size > 6) {
+      if (sessionBundleCache.size >= MAX_CACHED_BUNDLES) {
         const firstKey = sessionBundleCache.keys().next().value;
         if (firstKey) sessionBundleCache.delete(firstKey);
+        if (desktopPortraitKey) trimDesktopPortraits(bytes.byteLength);
       }
       sessionBundleCache.set(key, {
         bytes,
