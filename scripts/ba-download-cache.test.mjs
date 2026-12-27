@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  inspectBaOutputs,
   recordOutput,
   reusableOutput,
   requiredBaInputs,
@@ -65,6 +66,48 @@ test('reuses only matching source/selector receipts and verified media bytes', a
   ).put(output.url, new Response(new Uint8Array([9, 9, 9])));
   assert.equal(await reusableOutput(recipe, output), null);
   assert.deepEqual(await requiredBaInputs(recipe), recipe.inputs);
+});
+
+test('BA estimates distinguish all contributing inputs and never supply install checks', async () => {
+  const stores = cachesFixture();
+  const output = {
+    input: 1,
+    soundInput: 2,
+    parts: [{ input: 3 }],
+    url: '/shared',
+  };
+  const recipe = {
+    inputs: [
+      { id: 1, sha256: 'source' },
+      { id: 2, sha256: 'sound' },
+      { id: 3, url: '/part', bytes: 10, crc: 123 },
+    ],
+    outputs: [output],
+  };
+  const estimate = { signal: new AbortController().signal, checks: new Map() };
+  const bytes = new Uint8Array([1, 2, 3]);
+  await (
+    await caches.open('onlystory.media.v1')
+  ).put(output.url, new Response(bytes));
+  await recordOutput(recipe, output, {
+    bytes: bytes.length,
+    sha256: await sha256(bytes),
+  });
+  assert.deepEqual(await requiredBaInputs(recipe, estimate), []);
+  for (const [index, change] of [
+    [0, { sha256: 'other' }],
+    [1, { sha256: 'dub' }],
+    [2, { crc: 456 }],
+  ]) {
+    const changed = structuredClone(recipe);
+    Object.assign(changed.inputs[index], change);
+    assert.deepEqual(await requiredBaInputs(changed, estimate), changed.inputs);
+  }
+  stores.get('onlystory.media.v1').delete(output.url);
+  assert.deepEqual(
+    (await inspectBaOutputs(recipe)).requiredInputs,
+    recipe.inputs,
+  );
 });
 
 test('uses decoded database sources only with intact shared character table and per-group digest', async () => {

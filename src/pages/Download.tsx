@@ -112,13 +112,13 @@ export default function DownloadPage() {
       : (baRecipe?.inputs.reduce((n, a) => n + a.bytes, 0) ?? 0)
     : (pjskDownloadById.get(episode.id)?.downloadBytes ?? 0);
   const choose = (selected: FileList | null) => {
-    if (selected)
-      setFiles((old) => [
-        ...old.filter(
-          (file) => ![...selected].some((f) => f.name === file.name),
-        ),
-        ...selected,
-      ]);
+    if (!selected) return;
+    const incoming = [...selected];
+    const names = new Set(incoming.map((file) => file.name));
+    setFiles((old) => [
+      ...old.filter((file) => !names.has(file.name)),
+      ...incoming,
+    ]);
   };
   return (
     <div className="acquisition-page">

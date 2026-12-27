@@ -40,11 +40,54 @@ function matches(file: File, input: BaInput) {
   );
 }
 
+// Cache positions, never Files. Reordering or replacing same-size originals
+// leaves the index valid because we always read from the current selection.
+const originalIndexes = new WeakMap<
+  File[],
+  { sizes: number[]; bySize: Map<number, number[]> }
+>();
+
+function indexOriginals(files: File[]) {
+  const cached = originalIndexes.get(files);
+  if (
+    cached?.sizes.length === files.length &&
+    cached.sizes.every((size, i) => files[i].size === size)
+  )
+    return cached.bySize;
+
+  const bySize = new Map<number, number[]>();
+  const sizes = files.map((file, i) => {
+    const size = file.size;
+    const positions = bySize.get(size);
+    if (positions) positions.push(i);
+    else bySize.set(size, [i]);
+    return size;
+  });
+  originalIndexes.set(files, { sizes, bySize });
+  return bySize;
+}
+
+function originalFinder(files: File[]) {
+  // Skip allocation for small selections. For folders, wait until cache
+  // checks finish and all required inputs are matched synchronously.
+  let bySize: Map<number, number[]> | undefined;
+  return (input: BaInput) => {
+    if (files.length < 16) return files.find((file) => matches(file, input));
+    bySize ??= indexOriginals(files);
+    const positions = bySize.get(input.bytes);
+    if (!positions) return;
+    for (const i of positions) {
+      if (matches(files[i], input)) return files[i];
+    }
+  };
+}
+
 export function selectedOriginals(
   files: File[],
   chapter: BaRecipe = recipe as unknown as BaRecipe,
 ) {
-  return chapter.inputs.filter((a) => files.some((f) => matches(f, a)));
+  const find = originalFinder(files);
+  return chapter.inputs.filter(find);
 }
 
 const extractChapterGate = new Semaphore(1);
@@ -198,9 +241,7 @@ export async function importBaChapter(
   return withBaPipelineSlot(signal, async () => {
     const recipe = await loadBaRecipe(episode, signal);
     const result = await installBaRecipe(recipe, signal, report, {
-      local: files
-        ? (input) => files.find((file) => matches(file, input))
-        : undefined,
+      local: files ? originalFinder(files) : undefined,
     });
     return result.installationFiles;
   });
