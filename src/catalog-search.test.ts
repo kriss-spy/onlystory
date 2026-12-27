@@ -105,3 +105,15 @@ it('keeps short names separate from unrelated schools and other speakers', () =>
   expect(searchCatalog(index, 'hina').size).toBe(0);
   expect(searchCatalog(index, 'hinata').size).toBe(1);
 });
+
+it('finds speakers who first appear after a battle in a joined event chapter', () => {
+  const episode = live(10000090);
+  expect(matchesStory(episode, 'イズナ')).toBe(false);
+  episode.content = {
+    format: 'ba-text-v1',
+    url: '/chapter.json',
+    count: 2,
+    continuation: { group: 10000095, offset: 1 },
+  };
+  expect(matchesStory(episode, 'イズナ')).toBe(true);
+});

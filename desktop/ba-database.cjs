@@ -583,6 +583,20 @@ async function extractBaCatalogFromFile(srcPath, options) {
     db = new DatabaseSync(decrypted.path, { readOnly: true });
 
     const existingSet = new Set(existingGroups);
+    const eventPairs = [];
+    try {
+      for (const { Bytes } of db
+        .prepare('SELECT Bytes FROM EventContentStageDBSchema')
+        .iterate()) {
+        const front = readOptionalInt64VectorAt(Bytes, 21);
+        const back = readOptionalInt64VectorAt(Bytes, 22);
+        if (front?.length === 1 && back?.length === 1)
+          eventPairs.push([front[0], back[0]]);
+      }
+    } catch {
+      // Some databases omit stages. Retain the scenario links alone.
+    }
+
     const allGroupIds = new Set();
     const groupRows = new Map();
     const scriptDecoder = compileDecoder(schema, 'ScenarioScriptExcel');
@@ -652,7 +666,11 @@ async function extractBaCatalogFromFile(srcPath, options) {
           schema,
         )
       : [];
-    const backgrounds = hasNewGroups
+    const includeMedia = hasNewGroups || options.refreshMediaTables;
+    const videos = includeMedia
+      ? safeDecodeTable(db, 'VideoDBSchema', 'VideoExcel', schema)
+      : [];
+    const backgrounds = includeMedia
       ? safeDecodeTable(
           db,
           'ScenarioBGNameDBSchema',
@@ -660,10 +678,10 @@ async function extractBaCatalogFromFile(srcPath, options) {
           schema,
         )
       : [];
-    const bgm = hasNewGroups
+    const bgm = includeMedia
       ? safeDecodeTable(db, 'BGMDBSchema', 'BGMExcel', schema)
       : [];
-    const transitions = hasNewGroups
+    const transitions = includeMedia
       ? safeDecodeTable(
           db,
           'ScenarioTransitionDBSchema',
@@ -680,6 +698,8 @@ async function extractBaCatalogFromFile(srcPath, options) {
       modes,
       eventSeasons,
       eventScenarios,
+      videos,
+      eventPairs,
       backgrounds,
       bgm,
       transitions,
@@ -762,6 +782,7 @@ async function extractBaCatalog(downloader, request, tempRoot) {
     schema: request.schema,
     allowShiftProbe: Boolean(request.allowShiftProbe),
     existingGroups: request.existingGroups ?? [],
+    refreshMediaTables: Boolean(request.refreshMediaTables),
     fetchRemoteKey,
     tempRoot:
       tempRoot ?? path.join(path.dirname(downloader.directory), 'ba-db-tmp'),

@@ -1461,3 +1461,135 @@ test('main-process BA database extractor streams SQLCipher decrypt, queries node
     /Invalid Blue Archive region/,
   );
 });
+
+test('Global MD5 verification is limited to Nexon and rechecks disk contents on restart', async (t) => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-ba-gl-'),
+  );
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const payload = Buffer.from('global model');
+  const spec = {
+    url: 'https://ba.dn.nexoncdn.co.kr/com.nexon.bluearchive/test/GameData/Android/actor.bundle',
+    bytes: payload.length,
+    md5: createHash('md5').update(payload).digest('hex'),
+  };
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(payload),
+  );
+  const downloader = new SourceDownloader(directory, []);
+  await assert.rejects(
+    downloader.ensureCatalogAsset({
+      ...spec,
+      url: 'https://prod-clientpatch.bluearchiveyostar.com/test.bundle',
+    }),
+    /MD5/,
+  );
+  await assert.rejects(
+    downloader.ensureCatalogAsset({ ...spec, md5: 'invalid' }),
+    /MD5/,
+  );
+  const first = await downloader.ensureCatalogAsset(spec);
+  assert.equal(request.mock.callCount(), 1);
+  await new SourceDownloader(directory, []).ensureCatalogAsset(spec);
+  assert.equal(request.mock.callCount(), 1);
+  await fs.writeFile(first.file, Buffer.alloc(payload.length));
+  await new SourceDownloader(directory, []).ensureCatalogAsset(spec);
+  assert.equal(request.mock.callCount(), 2);
+  assert.deepEqual(await fs.readFile(first.file), payload);
+  await assert.rejects(
+    downloader.ensureCatalogAsset({ ...spec, md5: '0'.repeat(32) }),
+    /checksum mismatch/,
+  );
+});
+
+test('live BA visual conversion checks catalog bytes and discards all audio for WebM and HEVC', async () => {
+  const root = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-visual-test-'),
+  );
+  try {
+    const converter = new MediaConverter(
+      path.join(root, 'convert'),
+      [],
+      ffmpeg,
+    );
+    for (const [container, codec, expected] of [
+      ['webm', 'libvpx-vp9', 'vp09'],
+      ['mp4', 'libx265', 'avc1'],
+    ]) {
+      const input = path.join(root, 'source.' + container);
+      execFileSync(
+        ffmpeg,
+        [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=blue:s=64x64:r=10',
+          '-f',
+          'lavfi',
+          '-i',
+          'anullsrc',
+          '-t',
+          '0.3',
+          '-c:a',
+          container === 'mp4' ? 'aac' : 'libopus',
+          '-c:v',
+          codec,
+          '-threads',
+          '1',
+          ...(codec === 'libx265'
+            ? ['-x265-params', 'pools=none:log-level=error']
+            : []),
+          input,
+        ],
+        { windowsHide: true },
+      );
+      const bytes = await fs.readFile(input);
+      const registry = new Map([
+        [
+          'key',
+          {
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            size: bytes.length,
+            filename: 'Test_Video.mp4',
+          },
+        ],
+      ]);
+      await assert.rejects(
+        converter.convertBaVisual(bytes, new Map()),
+        /Unverified/,
+      );
+      await assert.rejects(
+        converter.convertBaVisual(Buffer.alloc(bytes.length), registry),
+        /Unverified/,
+      );
+      const visual = await converter.convertBaVisual(bytes, registry);
+      const output = path.join(root, container + '.mp4');
+      await fs.writeFile(output, visual);
+      assert.ok(Buffer.from(visual).includes(expected));
+      assert.ok(!Buffer.from(visual).includes('soun'));
+      execFileSync(
+        ffmpeg,
+        [
+          '-v',
+          'error',
+          '-xerror',
+          '-i',
+          output,
+          '-map',
+          '0:v:0',
+          '-f',
+          'null',
+          '-',
+        ],
+        { windowsHide: true },
+      );
+    }
+    assert.deepEqual(await fs.readdir(path.join(root, 'convert')), []);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

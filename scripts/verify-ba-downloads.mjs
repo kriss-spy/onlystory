@@ -19,6 +19,16 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const catalog = read('src/downloads/ba/catalog.json');
 const sources = read('src/downloads/ba/sources.json');
 const episodes = read('src/generated/ba-stories.json');
+// Current releases discover stories at runtime and ship no pinned episode list.
+// Exercise the actual catalog used by those builds, including both regions.
+if (
+  !episodes.length ||
+  process.argv.includes('--all') ||
+  process.argv.some((a) => a.startsWith('--region='))
+) {
+  await import('./verify-ba-live-downloads.mjs');
+  process.exit(0);
+}
 const groupsArgument = process.argv.find((value) =>
   value.startsWith('--groups='),
 );

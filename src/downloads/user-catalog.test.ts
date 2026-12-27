@@ -100,6 +100,94 @@ describe('Dynamic User Catalog', () => {
     vi.unstubAllGlobals();
   });
 
+  it('joins the three JP art event continuations when loading a split catalog', async () => {
+    const groups = [
+      10059005, 10059010, 10059020, 10059030, 10059035, 10059040, 10059050,
+      10059060, 10059070, 10059080, 10059090, 10059095, 10059100, 10059105,
+      10059110,
+    ];
+    const episodes = groups.map((group, index) =>
+      makeDynamicEpisode({
+        game: 'ba',
+        id: 'ba-jp-' + group,
+        collectionId: 'ba-jp-event-865',
+        title:
+          group % 10
+            ? 'Episode ' + (index + 1)
+            : '第' + (group % 1000) / 10 + '話',
+        order: index + 1,
+        description: '15 passages · Live catalog discovery',
+        content: {
+          format: 'ba-text-v1',
+          count: 15,
+          url: group + '/chapter.json',
+          sceneUrl: group + '/scene.json',
+        },
+      }),
+    );
+    const recipes = Object.fromEntries(
+      episodes.map(({ id, content }, index) => [
+        id,
+        {
+          kind: 'ba-live',
+          group: groups[index],
+          contentUrl: content!.url,
+          sceneUrl: content!.sceneUrl,
+          cachedSource: {
+            GroupId: groups[index],
+            content: [
+              {
+                GroupId: groups[index],
+                ScriptKr: groups[index] % 10 ? '#wait;1000' : '#title;',
+                TextJp: episodes[index].title,
+              },
+            ],
+          },
+        },
+      ]),
+    );
+    localStorage.setItem(
+      USER_CATALOG_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        episodes,
+        recipes,
+        syncState: { ba: { discoveredCount: groups.length } },
+      }),
+    );
+    const catalog = await hydrateUserCatalog();
+    expect(catalog.episodes.map((e) => e.order)).toEqual(
+      Array.from({ length: 12 }, (_, i) => i + 1),
+    );
+    expect(catalog.syncState.ba?.discoveredCount).toBe(12);
+    expect(catalog.episodes.map((e) => e.id)).toEqual(
+      groups
+        .filter((g) => ![10059035, 10059095, 10059105].includes(g))
+        .map((g) => 'ba-jp-' + g),
+    );
+    for (const n of [3, 9, 10]) {
+      const chapter = catalog.episodes[n];
+      expect(chapter.content?.count).toBe(30);
+      expect(chapter.description).toBe('30 passages · Live catalog discovery');
+      expect(chapter.minutes).toBe(2);
+      expect(chapter.assets).toEqual([
+        chapter.content?.url,
+        chapter.content?.sceneUrl,
+      ]);
+      const recipe = catalog.recipes[chapter.id];
+      if (recipe.kind !== 'ba-live') throw Error('missing recipe');
+      expect(recipe.cachedSource?.content.map((row) => row.GroupId)).toEqual([
+        recipe.group,
+        recipe.group,
+      ]);
+      expect(recipe.contentUrl).toBe(chapter.content?.url);
+      expect(recipe.contentUrl).toContain('?through=');
+      expect(
+        catalog.recipes['ba-jp-' + chapter.content?.continuation?.group],
+      ).toBeUndefined();
+    }
+  });
+
   it('isolates older Global BA discoveries from JP before their next import', async () => {
     const id = 'ba-gl-90000165';
     const contentUrl = '/private/ba-live/90000165/chapter.json';

@@ -4,7 +4,13 @@ export interface BaSourceGap {
   group: number;
   row: number;
   field:
-    'BGName' | 'BGEffect' | 'Sound' | 'TextJp' | 'Character' | 'ActorEffect';
+    | 'BGName'
+    | 'BGMId'
+    | 'BGEffect'
+    | 'Sound'
+    | 'TextJp'
+    | 'Character'
+    | 'ActorEffect';
   value: number | string;
   reason: string;
 }

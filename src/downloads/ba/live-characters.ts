@@ -41,12 +41,25 @@ interface BundlePart {
   rank: string;
 }
 
+// These exact Global updates contain another actor's skeleton and texture
+// (0050, 0051 and 0091 respectively). The numbered packs in the same
+// catalog contain matching model IDs, including Izumi's faces 08 and 09.
+const mismatchedPacks = new Set([
+  'a7f51fb15c6ba2e271e5730e54ba1132',
+  'e88221bbcc2da4f85494c43f83aa355e',
+  '28923d9dfd0181df67a7f1bc831e5ff7',
+  'bb994f38b90518b12735b5514b641089',
+  '18166afeefcbe4979301439d1ea68166',
+  '12695e990dbe526b7a840ce490c6a867',
+]);
+
 const indexBundles = catalogIndex((catalog) => {
   const index = new Map<
     string,
     { textassets?: BundlePart; textures?: BundlePart; combined: BundlePart[] }
   >();
   for (const entry of catalog) {
+    if (entry.md5 && mismatchedPacks.has(entry.md5)) continue;
     for (const file of entry.memberPaths ?? [entry.name]) {
       const name = file.split('/').at(-1)!.toLowerCase();
       const model =
@@ -67,7 +80,11 @@ const indexBundles = catalogIndex((catalog) => {
       };
       if (role === 'textassets' || role === 'textures') {
         if (!parts[role] || parts[role].rank < part.rank) parts[role] = part;
-      } else if (name.includes('_mxprolog-') || name === model + '.bundle') {
+      } else if (
+        (entry.md5 && name.includes('_mxdependency-')) ||
+        name.includes('_mxprolog-') ||
+        name === model + '.bundle'
+      ) {
         parts.combined.push(part);
       }
     }

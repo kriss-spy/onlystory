@@ -216,10 +216,28 @@ check or import leaves the saved version and stories intact.
 
 ## Download verification and repair
 
+For the bundled Global snapshot, Nexon lists both preload and on-demand
+files in the release root's `resource-data.json`. The importer checks the
+manifest's game ID and ExcelDB size and digest before planning a chapter.
+The desktop downloader verifies Nexon's byte counts and MD5 checksums over
+HTTPS, restricts those checksums and redirects to the Nexon CDN, and records
+SHA-256 for the verified files. The worker reads Global Unity bundles as
+individual files. JP continues to use the members of its patch ZIPs.
+
 Pinned recipes and live chapters share the transfer queue and the extraction
 worker. Two chapters can be in flight through commit, with at most eight
 concurrent original-file requests. Canceling a chapter releases its subscriptions.
 Already-started desktop requests may finish and populate the verified disk cache.
+
+Original transfers end at 60%. The queue then shows whether a chapter is
+waiting for extraction, waiting for library access or checking shared media.
+If the extraction worker sends no activity for five minutes, the importer
+terminates it, attempts to roll back its writes and releases the slot for
+the next chapter. Retry uses verified originals. To exercise three concurrent
+requests and reopen them offline, prepare the desktop build and run
+`npm run verify:ba-downloads -- --region=jp --groups=3701,3702,3703`.
+See [desktop verification](standalone-app.md#blue-archive-release-coverage)
+for local media configuration.
 
 An online import must resolve required backgrounds and music and produce every
 planned output and model. The worker checks media references before publishing

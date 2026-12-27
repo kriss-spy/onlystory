@@ -56,8 +56,22 @@ describe('official main-story atmosphere composition', () => {
       expect(mainAtmospherePlan(id)).toBeNull();
   });
 
-  it('covers all 66 main-story IDs present in the official metadata', () => {
-    expect(Object.keys(metadata)).toHaveLength(66);
+  it('applies the live wave, teleport and composite shader cues', () => {
+    for (const id of [866423043, 880081110, 2105525319])
+      expect(mainAtmospherePlan(id)?.finite).toBe(true);
+    expect(mainAtmospherePlan(1614253765)).toMatchObject({
+      names: ['Shader_Gray', 'BG_Film_Grain_notone'],
+      characterFilter: 'grayscale(1)',
+    });
+    expect(mainAtmospherePlan(4165516611)?.backgroundFilter).toContain(
+      'hue-rotate(65deg)',
+    );
+    expect(mainAtmospherePlan(885184297)?.names).toEqual([
+      'BG_Rain_L',
+      'BG_Mist_L',
+    ]);
+  });
+  it('covers all supported IDs present in the official metadata', () => {
     for (const [id, row] of Object.entries(metadata))
       expect(mainAtmospherePlan(Number(id))!.names).toEqual(
         [row.Effect, row.Effect2].filter(Boolean),

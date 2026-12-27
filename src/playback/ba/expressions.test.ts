@@ -50,3 +50,36 @@ it('reconstructs a missing face cue from the preceding actor expression when see
   expect(state.actors.izuna.face).toBe('01');
   expect(state.actors.izuna.position).toBe(5);
 });
+
+it('normalizes numeric padding only when a matching animation exists', () => {
+  expect(resolveBaExpression('8', ['08']).animation).toBe('08');
+  expect(resolveBaExpression('012', ['12']).animation).toBe('12');
+  expect(resolveBaExpression('012', ['12', '012']).animation).toBe('012');
+  expect(resolveBaExpression('8', ['S2_08']).mode).toBe('hold');
+  expect(resolveBaExpression('077', ['07']).mode).toBe('hold');
+});
+it('resolves numbered cues on static portraits without guessing missing animated faces', () => {
+  expect(resolveBaExpression('06', ['00'], 'CITIZEN_ANIMAL1_SPR')).toEqual({
+    mode: 'neutral',
+    animation: '00',
+  });
+  expect(
+    resolveBaExpression('004', ['Idle_01'], 'Citizen_animal5_spr'),
+  ).toEqual({
+    mode: 'neutral',
+    animation: '',
+  });
+  expect(resolveBaExpression('06', ['00', '07', '08', 'Idle_01']).mode).toBe(
+    'hold',
+  );
+  expect(resolveBaExpression('S2_05', ['00']).mode).toBe('hold');
+});
+
+it('keeps unknown portraits and empty or banked sets unresolved', () => {
+  expect(resolveBaExpression('06', ['00'], 'other').mode).toBe('hold');
+  expect(resolveBaExpression('01', []).mode).toBe('hold');
+  expect(resolveBaExpression('00', ['Idle_01', 'S1_00', 'S1_01']).mode).toBe(
+    'hold',
+  );
+  expect(resolveBaExpression('01', ['Talk_01']).mode).toBe('hold');
+});

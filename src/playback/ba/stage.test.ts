@@ -81,7 +81,7 @@ async function setup() {
   vi.stubGlobal('devicePixelRatio', 1);
   vi.stubGlobal('getComputedStyle', () => ({ transform: 'none' }));
   const element = () => ({
-    style: {},
+    style: { filter: '' },
     dataset: {},
     clientWidth: 640,
     clientHeight: 360,

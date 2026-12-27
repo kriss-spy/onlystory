@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { compileBaScenes } from './ba-scenes.mjs';
+import { compileBaScenes, compileBaSceneSteps } from './ba-scenes.mjs';
 import { compileStory } from './ba-story.mjs';
 import {
   TextureAtlas,
@@ -33,6 +33,12 @@ test('authored main-story timeline remains a declared barrier with its exact sou
     () => compileBaScenes(source, chapter, assets),
     /Missing BA cutscene capability declaration/,
   );
+  const live = compileBaScenes(source, chapter, assets, { tolerant: true });
+  assert.equal(live.assets.cutscenes[path].supported, false);
+  assert.equal(live.assets.cutscenes[path].reason, live.warnings[0].reason);
+  assert.equal(assets.cutscenes, undefined);
+  assert.equal(live.diagnostics[0].detail, live.warnings[0].reason);
+  assert.equal(live.warnings[0].path, path);
   const reason =
     'The original native Unity 3D scene requires an unavailable renderer.';
   const program = compileBaScenes(source, chapter, {
@@ -316,4 +322,117 @@ test('compileBaScenes tolerant mode degrades unknown expressions, emotions, effe
       (w) => w.behavior === 'omit-unsupported-actor-effect',
     ),
   );
+});
+
+test('command-only timeline passages on a branch run once (Global group 54)', () => {
+  const source = {
+    GroupId: 54,
+    content: [0, 1, 2].map((i) => ({
+      GroupId: 54,
+      ScriptKr: '#timelineNS;Scene' + i,
+      TextJp: '',
+      SelectionGroup: 2,
+    })),
+  };
+  const nodes = source.content.map((_, row) => ({
+    id: '54:' + row,
+    source: { row },
+  }));
+  const steps = compileBaSceneSteps(source, { nodes });
+  assert.deepEqual(
+    steps.map((step) => step.rows.map((r) => r.row)),
+    [[0], [1], [2]],
+  );
+  assert.ok(steps.every((step) => !step.afterRows));
+});
+test('keeps the blur render target and actor effects in live playback', () => {
+  const source = {
+    GroupId: 123,
+    content: [
+      { BGName: 5, BGEffect: 866423043, ScriptKr: '#1;fx;glitch\n#2;fx;{Kei}' },
+    ],
+  };
+  const chapter = {
+    id: 'ba-jp-123',
+    nodes: [{ id: '123:0', source: { row: 0 } }],
+  };
+  const scene = compileBaScenes(source, chapter, {
+    region: 'JP',
+    version: 1,
+    blurBackgrounds: [5],
+  });
+  assert.equal(scene.steps[0].rows[0].blurBackground, true);
+  assert.equal(scene.steps[0].rows[0].BGName, 0);
+  assert.equal(source.content[0].BGName, 5);
+  assert.deepEqual(scene.warnings ?? [], []);
+});
+
+test('uses middle horizontal swipe transition variants only with authored wipe resources', () => {
+  const source = {
+    GroupId: 77,
+    content: [
+      {
+        GroupId: 77,
+        ScriptKr: '#na;A',
+        TextJp: 'A',
+        SelectionGroup: 0,
+        Transition: 3096953272,
+      },
+    ],
+  };
+  const chapter = compileStory(source, { DataList: [] });
+  for (const mode of ['7', '8', '9']) {
+    const transition = {
+      TransitionIn: mode,
+      TransitionOut: mode,
+      TransitionInResource: 'Effect/UI/BGFX/UI_FX_HorSwipe_M_In',
+      TransitionOutResource: 'Effect/UI/BGFX/UI_FX_HorSwipe_M_Out',
+    };
+    const assets = {
+      version: 1,
+      region: 'JP',
+      characters: {},
+      transitions: { 3096953272: transition },
+    };
+    assert.doesNotThrow(() => compileBaScenes(source, chapter, assets));
+    transition.TransitionInResource = 'Effect/UI/BGFX/Unknown';
+    assert.throws(
+      () => compileBaScenes(source, chapter, assets),
+      /Unsupported BA TransitionIn/,
+    );
+  }
+});
+test('live 11080 uses the real fade transition for a misplaced Sound while keeping pinned data unchanged', () => {
+  const source = {
+    GroupId: 11080,
+    content: Array.from({ length: 230 }, (_, i) => ({
+      GroupId: 11080,
+      ScriptKr: i === 229 ? '#all;hide' : '#na;A',
+      TextJp: i === 229 ? '' : 'A',
+      SelectionGroup: 0,
+      Transition: 0,
+      Sound: i === 229 ? 'fade1' : '',
+    })),
+  };
+  const chapter = compileStory(source, { DataList: [] }, { tolerant: true });
+  const assets = {
+    version: 1,
+    region: 'JP',
+    characters: {},
+    transitions: {
+      1122508889: { TransitionIn: 'fade', TransitionOut: 'fade' },
+    },
+  };
+  const live = compileBaScenes(source, chapter, assets, { tolerant: true });
+  assert.equal(live.diagnostics, undefined);
+  assert.equal(live.steps.at(-1).rows.at(-1).Transition, 1122508889);
+  assert.equal(live.steps.at(-1).rows.at(-1).Sound, '');
+  assert.equal(source.content[229].Sound, 'fade1');
+  const absent = compileBaScenes(
+    source,
+    chapter,
+    { ...assets, transitions: {} },
+    { tolerant: true },
+  );
+  assert.equal(absent.diagnostics[0].code, 'missing-sound');
 });

@@ -1,3 +1,4 @@
+import atmosphere from './main-background-effects.json' with { type: 'json' };
 import type { BaActor, BaAssets, BaRow, BaState } from './types';
 import { resolveBaExpression } from './expressions';
 import { canonicalBaScript, canonicalBaScriptLine } from './script';
@@ -23,6 +24,8 @@ export function applyBaRow(
   assets?: BaAssets,
 ): BaState {
   const state = structuredClone(previous);
+  if (row.blurBackground) state.blurBackground = true;
+  else if (row.BGName) delete state.blurBackground;
   if (
     row.BGName &&
     !matchingBaSourceGap(
@@ -34,16 +37,29 @@ export function applyBaRow(
     )
   )
     state.background = row.BGName;
-  if (row.BGMId) state.music = row.BGMId;
-  state.effect = matchingBaSourceGap(
-    assets?.sourceGaps,
-    row.GroupId,
-    row.row,
-    'BGEffect',
-    row.BGEffect,
-  )
-    ? 0
-    : row.BGEffect;
+  if (row.BGMId)
+    state.music = matchingBaSourceGap(
+      assets?.sourceGaps,
+      row.GroupId,
+      row.row,
+      'BGMId',
+      row.BGMId,
+    )
+      ? 999
+      : row.BGMId;
+  // A script can name an effect without a browser renderer. The preflight
+  // reports it, and accepting the warning must still allow the row to play.
+  state.effect =
+    (row.BGEffect !== 3134544579 && !Object.hasOwn(atmosphere, row.BGEffect)) ||
+    matchingBaSourceGap(
+      assets?.sourceGaps,
+      row.GroupId,
+      row.row,
+      'BGEffect',
+      row.BGEffect,
+    )
+      ? 0
+      : row.BGEffect;
   state.shake = false;
   state.place = '';
   state.title = '';
@@ -101,7 +117,7 @@ export function applyBaRow(
       };
       const expressions = assets?.characters[a]?.expressionNames;
       const resolution = expressions
-        ? resolveBaExpression(b, expressions)
+        ? resolveBaExpression(b, expressions, assets?.characters[a]?.model)
         : null;
       Object.assign(actor, {
         face: resolution

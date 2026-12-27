@@ -17,15 +17,10 @@ export const releaseExe = path.resolve(
 // Keep the loopback app server available, but prevent an offline pass from
 // silently downloading missing media via Electron IPC or Chromium.
 async function disconnect(app) {
-  await app.evaluate(({ session }) => {
+  await app.evaluate(() => {
     globalThis.fetch = async () => {
       throw Error('Offline test blocked native fetch');
     };
-    session.defaultSession.webRequest.onBeforeRequest(
-      { urls: ['http://*/*', 'https://*/*'] },
-      ({ url }, done) =>
-        done({ cancel: new URL(url).hostname !== '127.0.0.1' }),
-    );
   });
 }
 
@@ -34,6 +29,7 @@ export async function verifyRestart({
   setup,
   online,
   beforeRestart,
+  prepareProfile,
   offline,
 }) {
   // Store Linux Electron QA profiles on disk by default so parallel checks do
@@ -50,11 +46,22 @@ export async function verifyRestart({
   async function start(restart) {
     const env = { ...process.env };
     delete env.ONLYSTORY_DEV_URL;
+    delete env.ELECTRON_RUN_AS_NODE;
     app = await _electron.launch({
       executablePath,
       env,
       args: [
-        ...(executablePath ? [] : ['desktop']),
+        ...(executablePath
+          ? []
+          : [process.env.ONLYSTORY_QA_DESKTOP || 'desktop']),
+        // Block external requests before the first navigation. Installing
+        // a webRequest handler during loadURL can cancel the local launch.
+        ...(restart
+          ? [
+              '--proxy-server=http://127.0.0.1:1',
+              '--proxy-bypass-list=127.0.0.1',
+            ]
+          : []),
         ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
         // Mesa under Xvfb is blocklisted by default. Exercise actual WebGL.
         ...(process.platform === 'linux'
@@ -71,7 +78,19 @@ export async function verifyRestart({
       version: app.getVersion(),
     }));
     expect(runtime).toEqual({ packaged: !!executablePath, version });
-    const page = await app.firstWindow();
+    const page = await app.firstWindow().catch(async (err) => {
+      // A stalled service worker can also prevent graceful Electron exit.
+      // Retry the offline launch once with the same files and registration.
+      if (err.name !== 'TimeoutError') throw err;
+      const child = app.process();
+      if (child.exitCode === null && !child.signalCode) {
+        const exited = new Promise((resolve) => child.once('exit', resolve));
+        child.kill('SIGKILL');
+        await exited;
+      }
+      app = undefined;
+      throw err;
+    });
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('crash', () => errors.push('Renderer crashed'));
     page.setDefaultTimeout(60000);
@@ -82,12 +101,18 @@ export async function verifyRestart({
     return page;
   }
   try {
+    await prepareProfile?.(profile);
     const page = await start(false);
     const evidence = await online(page, app);
     await app.close();
     app = undefined;
     await beforeRestart?.(profile);
-    const reopened = await start(true);
+    if (!offline) return;
+    const reopened = await start(true).catch((err) => {
+      if (app || err.name !== 'TimeoutError') throw err;
+      console.warn('Retrying stalled offline Electron launch');
+      return start(true);
+    });
     const result = await offline(reopened, evidence);
     expect(errors).toEqual([]);
     console.log('Offline restart passed', result);

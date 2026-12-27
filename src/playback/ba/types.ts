@@ -5,6 +5,7 @@ export interface BaRow {
   TextJp: string;
   TextEn?: string;
   BGName: number;
+  blurBackground?: boolean;
   BGMId: number;
   Sound: string;
   Transition: number;
@@ -55,7 +56,7 @@ export interface BaAssets {
   sourceGaps?: {
     group: number;
     row: number;
-    field: 'BGName' | 'BGEffect' | 'Sound' | 'TextJp' | 'Character';
+    field: 'BGName' | 'BGMId' | 'BGEffect' | 'Sound' | 'TextJp' | 'Character';
     value: number | string;
     reason: string;
   }[];
@@ -82,7 +83,7 @@ export interface BaProgram {
     row: number;
     type?: 'source-gap' | 'unsupported-cutscene';
     group?: number;
-    field?: 'BGName' | 'BGEffect' | 'Sound';
+    field?: 'BGName' | 'BGMId' | 'BGEffect' | 'Sound';
     value?: number | string;
     reason?: string;
     path?: string;
@@ -110,6 +111,7 @@ export interface BaActor {
 }
 export interface BaState {
   background: number;
+  blurBackground?: boolean;
   music: number;
   actors: Record<string, BaActor>;
   zoom: { x: number; y: number; size: number };

@@ -1,3 +1,6 @@
+import { canRepairBa } from '../downloads/ba/repair';
+import { verifyBaReader } from '../downloads/ba/completeness';
+import { MEDIA_CACHE } from '../media-storage';
 import { transferFraction } from '../download-status';
 import { eventArtwork } from '../covers';
 import { EventCover } from '../components/EventCover';
@@ -132,7 +135,11 @@ export function ReaderRoute() {
     );
   return (
     <EpisodeReader
-      key={episode.id}
+      key={
+        episode.content?.format === 'ba-text-v1'
+          ? episode.id + episode.content.url
+          : episode.id
+      }
       episode={episode}
       skipping={skipping}
       autoTarget={autoTarget}
@@ -150,7 +157,7 @@ function EpisodeReader({
   episode: NonNullable<ReturnType<typeof episodeById>>;
 } & PlaybackControl) {
   const { t } = useI18n();
-  const { data, transfers, download, cancel } = useStore();
+  const { data, setData, transfers, download, cancel } = useStore();
   const title = episodeTitle(
     episode,
     gamePreferences(data.preferences, episode.game).catalogLocale,
@@ -167,48 +174,108 @@ function EpisodeReader({
         location.state.from.startsWith(`/games/${episode.game}/`)
       ? location.state.from
       : eventUrl(eventForEpisode(episode));
+  const ba = episode.content?.format === 'ba-text-v1';
+  const installation = data.installations?.[episode.id];
+  const files = ba ? installation?.files : undefined;
   const installed = data.installed[episode.id] === true;
   const acquired =
     episode.origin !== 'game' || localLibrary === true || installed;
   const transfer = transfers[episode.id];
+  const busy = transfer?.status === 'downloading';
   const [loaded, setLoaded] = useState(episode.content ? null : episode);
+  const [checked, setChecked] = useState<{
+    chapter: typeof episode;
+    warnings: string[];
+  }>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!episode.content || !acquired) return;
-    let active = true;
+    if (!episode.content || !acquired || (ba && (loaded || busy))) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setError('');
-    void loadEpisode(episode)
-      .then((value) => {
-        if (active) setLoaded(value);
-      })
-      .catch((reason) => {
-        if (active) {
-          setSkipping(false);
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : 'The chapter could not be loaded.',
-          );
-        }
+    setChecked(undefined);
+    const record = (status: 'verified' | 'warning' | 'failed') => {
+      if (!installed || !files || signal.aborted) return;
+      setData((old) => {
+        const current = old.installations?.[episode.id];
+        if (current?.files !== files || current.baIntegrity === status)
+          return old;
+        return {
+          ...old,
+          installations: {
+            ...old.installations,
+            [episode.id]: { ...current, baIntegrity: status },
+          },
+        };
       });
-    return () => {
-      active = false;
     };
-  }, [episode, attempt, setSkipping, acquired, installed]);
+    void (async () => {
+      const chapter = await loadEpisode(episode, ba || attempt > 0);
+      signal.throwIfAborted();
+      if (!ba) return setLoaded(chapter);
+      // Text-only chapters have already passed the graph validator in loadEpisode.
+      if (!episode.content?.sceneUrl) {
+        record('verified');
+        setChecked({ chapter, warnings: [] });
+        return;
+      }
+      let warnings: string[] = [];
+      const cache = installed ? await caches.open(MEDIA_CACHE) : null;
+      await verifyBaReader(
+        cache,
+        installed ? episode : chapter,
+        installed ? (files ?? []) : chapter.assets,
+        signal,
+        (issues) => {
+          warnings = issues;
+        },
+      );
+      signal.throwIfAborted();
+      record(warnings.length ? 'warning' : 'verified');
+      setChecked({ chapter, warnings });
+    })().catch((reason) => {
+      if (signal.aborted) return;
+      if (ba) record('failed');
+      setSkipping(false);
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : 'The chapter could not be loaded.',
+      );
+    });
+    return () => controller.abort();
+  }, [
+    episode,
+    attempt,
+    setSkipping,
+    setData,
+    acquired,
+    installed,
+    ba,
+    files,
+    ba && loaded,
+    ba && busy,
+  ]);
+  useEffect(() => {
+    if (!checked || checked.warnings.length) return;
+    const timer = window.setTimeout(() => setLoaded(checked.chapter), 600);
+    return () => window.clearTimeout(timer);
+  }, [checked]);
   const atGate =
     localLibrary !== null &&
-    (!acquired || !!(error && !installed && hasOnlineSource(episode)));
+    (!acquired ||
+      !!(error && (!installed || ba) && hasOnlineSource(episode)) ||
+      (ba && busy && !loaded));
   useEffect(() => {
-    if (atGate || error) {
+    if (atGate || error || checked?.warnings.length) {
       autoTarget.current = undefined;
       setSkipping(false);
     }
-  }, [atGate, error, autoTarget, setSkipping]);
+  }, [atGate, error, checked, autoTarget, setSkipping]);
   if (atGate) {
     const cover = eventArtwork(eventForEpisode(episode));
     const browserImport = isBaImport(episode) && !window.onlystoryDesktop;
-    const busy = transfer?.status === 'downloading';
     const known =
       transfer && (transfer.fraction != null || transfer.filesTotal);
     return (
@@ -224,6 +291,15 @@ function EpisodeReader({
         <section>
           {cover && <EventCover cover={cover} className="gate-cover" />}
           <h1>{hasOnlineSource(episode) ? title : t('Downloader pending')}</h1>
+          {ba && !busy && (error || installation?.baIntegrity === 'failed') && (
+            <div role="alert" className="error-text" data-ba-integrity="failed">
+              <strong>{t('Story integrity check failed')}</strong>
+              <p>
+                {error ||
+                  t('Missing or damaged files. Download this story again.')}
+              </p>
+            </div>
+          )}
           {!hasOnlineSource(episode) ? (
             <p>
               {t(
@@ -316,6 +392,84 @@ function EpisodeReader({
         setSkipping={setSkipping}
       />
     );
+  if (ba && acquired) {
+    const warnings = checked?.warnings ?? [];
+    const status = error
+      ? 'failed'
+      : !checked
+        ? 'checking'
+        : warnings.length
+          ? 'warning'
+          : 'verified';
+    return (
+      <main className="reader-gate acquisition-gate" data-ba-integrity={status}>
+        <Link
+          className="back-link"
+          to={back}
+          state={{ from: location.state?.catalogFrom }}
+        >
+          <ArrowLeft size={16} />
+          {t('Back to stories')}
+        </Link>
+        <section>
+          <h1>{title}</h1>
+          {error ? (
+            <>
+              <p role="alert" className="error-text">
+                {t('Story integrity check failed')} · {error}
+              </p>
+              <button onClick={() => setAttempt((v) => v + 1)}>
+                {t('Retry chapter')}
+              </button>
+            </>
+          ) : !checked ? (
+            <>
+              <p role="status">{t('Checking story integrity')}</p>
+              <progress aria-label={t('Checking story integrity')} />
+              <p>
+                {episode.content?.sceneUrl
+                  ? t('Checking passages, choices, scenes and media files.')
+                  : t('Checking passages and choices.')}
+              </p>
+            </>
+          ) : warnings.length ? (
+            <>
+              <h2 role="alert">{t('Playback warnings')}</h2>
+              <ul className="ba-integrity-issues">
+                {warnings.map((warning, i) => (
+                  <li key={i}>{warning}</li>
+                ))}
+              </ul>
+              {transfer?.status === 'failed' && (
+                <p role="alert" className="error-text">
+                  {transfer.error}
+                </p>
+              )}
+              <div className="gate-actions">
+                {installed && canRepairBa(episode) && (
+                  <button onClick={() => download(episode)}>
+                    {t('Download again')}
+                  </button>
+                )}
+                <button
+                  className="primary-button"
+                  data-ba-continue
+                  onClick={() => setLoaded(checked.chapter)}
+                >
+                  {t('Continue anyway')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <p role="status" className="downloaded-mark">
+              <Check size={16} />
+              {t('Story integrity verified')}
+            </p>
+          )}
+        </section>
+      </main>
+    );
+  }
   return (
     <main className="reader-gate">
       <Link
@@ -726,9 +880,11 @@ function Reader({
         (episode.preview ? '?previews=1' : episode.origin ? '' : '?examples=1');
   const returnState = { from: location.state?.catalogFrom };
   const blocked = !!linkError || expired || unavailable || needsDownload;
+  const quizPrompt =
+    episode.game === 'ba' && node.kind === 'choice' ? text.trim() : '';
   const canAutoRead =
     node.kind === 'text' ||
-    (showChoices && !!node.choices?.length) ||
+    (showChoices && !quizPrompt && !!node.choices?.length) ||
     (node.kind === 'end' && !!route && !!following);
   const autoReady =
     auto &&
@@ -1556,6 +1712,7 @@ function Reader({
           ) : null}
           {showChoices && textReady ? (
             <div className="story-choices" aria-label={t('Choose a response')}>
+              {quizPrompt && <p className="ba-quiz-question">{quizPrompt}</p>}
               {autoChoicePending ? (
                 <span id="auto-choice-status" className="sr-only" role="status">
                   {t('Choosing the first response in {seconds} seconds.', {

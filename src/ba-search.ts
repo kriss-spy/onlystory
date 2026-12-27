@@ -98,9 +98,12 @@ const knownNames = new Set(
 
 export function baSpeakers(episode: Episode) {
   if (episode.game !== 'ba') return [];
-  return (cast[groupId(episode.id) ?? ''] ?? []).flatMap(
-    (name) => speakers.get(name) ?? [],
-  );
+  const names = cast[groupId(episode.id) ?? ''] ?? [];
+  const part = episode.content?.continuation;
+  const combined = part
+    ? [...new Set([...names, ...(cast[part.group] ?? [])])]
+    : names;
+  return combined.flatMap((name) => speakers.get(name) ?? []);
 }
 
 // Allow partial names while typing, but keep Hina distinct from Hinata.

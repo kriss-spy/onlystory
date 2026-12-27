@@ -1,13 +1,39 @@
+import { actorCueCorrections } from './actor-cues.ts';
 import corrections from './source-corrections.json' with { type: 'json' };
 
 export function applyBaSourceCorrections<
-  T extends { GroupId: number; content: { ScriptKr: string }[] },
+  T extends {
+    GroupId: number;
+    content: { ScriptKr: string; SelectionGroup?: number; Sound?: string }[];
+  },
 >(source: T): T {
   const scoped = corrections.filter(
     (correction) => correction.group === source?.GroupId,
   );
-  if (!scoped.length) return source;
+  const repairs = actorCueCorrections(source?.GroupId, source?.content);
+  // Kaho's final motion belongs to answer 3, before answer 4 starts.
+  const rows = source?.content;
+  const kaho =
+    source?.GroupId === 1006505 &&
+    rows[55]?.SelectionGroup === 3 &&
+    rows[56]?.SelectionGroup === 0 &&
+    rows[56].ScriptKr.startsWith('3;카호;17') &&
+    rows[57]?.SelectionGroup === 4;
+  const trimSound = rows?.some(
+    (r) => typeof r?.Sound === 'string' && r.Sound !== r.Sound.trim(),
+  );
+  if (!scoped.length && !repairs.length && !kaho && !trimSound) return source;
   const copy = structuredClone(source);
+  if (kaho) copy.content[56].SelectionGroup = 3;
+  if (trimSound)
+    for (const row of copy.content)
+      if (typeof row.Sound === 'string') row.Sound = row.Sound.trim();
+  for (const { row, from, to } of repairs) {
+    const target = copy.content[row];
+    target.ScriptKr = target.ScriptKr.split('\n')
+      .map((line) => (line === from ? to : line))
+      .join('\n');
+  }
   for (const correction of scoped) {
     const row = copy.content[correction.row];
     if (!row)
@@ -16,7 +42,15 @@ export function applyBaSourceCorrections<
       );
     if (row.ScriptKr.includes(correction.from))
       row.ScriptKr = row.ScriptKr.replace(correction.from, correction.to);
-    else if (!row.ScriptKr.includes(correction.to))
+    // Newer scripts can replace the faulty cue with a different valid
+    // expression. Never overwrite that expression with its old value.
+    else if (
+      !row.ScriptKr.includes(correction.to) &&
+      !(
+        correction.accepted &&
+        row.ScriptKr.split('\n').includes(correction.accepted)
+      )
+    )
       throw new Error(
         `BA correction source changed: ${correction.group}:${correction.row}`,
       );
@@ -24,5 +58,9 @@ export function applyBaSourceCorrections<
   return copy;
 }
 export function baSourceCorrections(group: number) {
-  return corrections.filter((correction) => correction.group === group);
+  // Alternate valid cues are a matching rule, not part of the published
+  // correction record embedded in existing scene files.
+  return corrections
+    .filter((correction) => correction.group === group)
+    .map(({ accepted: _accepted, ...record }) => record);
 }

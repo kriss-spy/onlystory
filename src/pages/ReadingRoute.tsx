@@ -43,7 +43,14 @@ const ReadingRoute = memo(function ReadingRoute({
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
   const locale = gamePreferences(data.preferences, 'ba').catalogLocale;
-  const at = Number(params.get('at'));
+  const requested = Number(params.get('at'));
+  // Older route links can point directly at a now-merged battle ending.
+  const parent =
+    requested &&
+    userCatalog.episodes.find(
+      (e) => e.content?.continuation?.group === requested,
+    );
+  const at = parent ? Number(parent.id.split('-').at(-1)) : requested;
   const query = params.get('q') ?? '';
   const current = useRef<HTMLElement>(null);
   function markCurrent(node: HTMLElement | null) {
@@ -73,11 +80,13 @@ const ReadingRoute = memo(function ReadingRoute({
           section.label,
           section.english.includes('Final:') ? 'Vol F Volume Final' : undefined,
         ]);
-      const rows = section.groups.map((group, i) => ({
-        group,
-        i,
-        episode: lookup(group),
-      }));
+      const rows = section.groups
+        .map((group) => ({ group, episode: lookup(group) }))
+        .filter(
+          ({ group }, i, all) =>
+            all[i - 1]?.episode?.content?.continuation?.group !== group,
+        )
+        .map((row, i) => ({ ...row, i }));
       const visible = whole
         ? rows
         : rows.filter(({ episode, group }) =>

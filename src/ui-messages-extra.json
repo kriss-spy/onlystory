@@ -1,4 +1,66 @@
 {
+  "Waiting for another story to finish importing": {
+    "zh-CN": "正在等待另一篇故事导入完成",
+    "ja": "別のストーリーのインポート完了を待っています"
+  },
+  "Waiting for library access": {
+    "zh-CN": "正在等待访问资料库",
+    "ja": "ライブラリへのアクセスを待っています"
+  },
+  "Checking shared media": {
+    "zh-CN": "正在检查共享媒体",
+    "ja": "共有メディアを確認中"
+  },
+  "The story importer stopped responding. Retry the download to reuse verified files.": {
+    "zh-CN": "故事导入程序无响应。请重试下载，已验证的文件将被重复使用。",
+    "ja": "ストーリーのインポートが応答しません。ダウンロードを再試行すると、確認済みのファイルを再利用できます。"
+  },
+  "Download again": { "zh-CN": "重新下载", "ja": "再ダウンロード" },
+  "Checking passages and choices.": {
+    "zh-CN": "正在检查段落和选项。",
+    "ja": "本文と選択肢を確認しています。"
+  },
+  "Not checked": { "zh-CN": "未检查", "ja": "未確認" },
+  "Needs repair": {
+    "zh-CN": "需要修复",
+    "ja": "修復が必要"
+  },
+  "Playback warnings": {
+    "zh-CN": "播放警告",
+    "ja": "再生時の注意事項"
+  },
+  "Check on open": {
+    "zh-CN": "打开时检查",
+    "ja": "開くときに確認"
+  },
+  "Verified": {
+    "zh-CN": "已验证",
+    "ja": "検証済み"
+  },
+  "Checking story integrity": {
+    "zh-CN": "正在检查剧情完整性",
+    "ja": "ストーリーの整合性を確認中"
+  },
+  "Story integrity check failed": {
+    "zh-CN": "剧情完整性检查失败",
+    "ja": "ストーリーの整合性チェックに失敗しました"
+  },
+  "Story integrity verified": {
+    "zh-CN": "剧情完整性已验证",
+    "ja": "ストーリーの整合性を確認しました"
+  },
+  "Missing or damaged files. Download this story again.": {
+    "zh-CN": "文件缺失或损坏。请重新下载此剧情。",
+    "ja": "ファイルが不足または破損しています。ストーリーを再ダウンロードしてください。"
+  },
+  "Checking passages, choices, scenes and media files.": {
+    "zh-CN": "正在检查段落、选项、场景和媒体文件。",
+    "ja": "本文、選択肢、シーン、メディアファイルを確認しています。"
+  },
+  "Continue anyway": {
+    "zh-CN": "仍然继续",
+    "ja": "このまま進む"
+  },
   " · Preparing files": {
     "zh-CN": " · 正在准备文件",
     "ja": " · ファイルを準備中"

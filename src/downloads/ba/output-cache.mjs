@@ -17,7 +17,7 @@ function receiptDescriptor(recipe, output) {
     .map((i) =>
       i.sha256
         ? { id: i.id, sha256: i.sha256 }
-        : { id: i.id, url: i.url, bytes: i.bytes, crc: i.crc },
+        : { id: i.id, url: i.url, bytes: i.bytes, crc: i.crc, md5: i.md5 },
     );
   return JSON.stringify({ output, inputs });
 }

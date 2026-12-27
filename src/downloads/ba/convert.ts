@@ -16,15 +16,10 @@ export async function convertBaMedia(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  // The desktop can convert a verified live catalog movie via native FFmpeg
-  // instead of falling back to slow single-threaded FFmpeg.wasm.
+  // The desktop can convert a verified catalog movie without a pinned recipe.
   const liveMovie =
     job.kind === 'video' && /^\/private\/ba-(live|gl)\//.test(job.output);
-  if (
-    liveMovie &&
-    (job.visualOnly || job.inputs.length === 1) &&
-    window.onlystoryDesktop?.convertBaVisual
-  ) {
+  if (liveMovie && job.visualOnly && window.onlystoryDesktop?.convertBaVisual) {
     const result = await window.onlystoryDesktop.convertBaVisual(
       job.inputs[0].bytes,
     );

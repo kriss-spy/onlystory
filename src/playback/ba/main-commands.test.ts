@@ -98,3 +98,14 @@ it('keeps log/ruby metadata out of visible text while retaining authored charact
   ]);
   expect(caption.instant).toBe(false);
 });
+it('keeps a blurred backdrop until a replacement is authored', () => {
+  const start = applyBaRow(initialBaState(), { ...row(''), BGName: 123 });
+  const blurred = applyBaRow(start, { ...row(''), blurBackground: true });
+  expect(applyBaRow(blurred, row(''))).toMatchObject({
+    background: 123,
+    blurBackground: true,
+  });
+  expect(
+    applyBaRow(blurred, { ...row(''), BGName: 4 }).blurBackground,
+  ).toBeFalsy();
+});

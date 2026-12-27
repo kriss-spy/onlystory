@@ -183,8 +183,10 @@ class MediaConverter {
       if (error.name === 'AbortError') throw error;
     }
     const release = await this.acquireSlot(signal);
-    const work = await fs.mkdtemp(path.join(this.directory, 'convert-'));
+    let work;
     try {
+      signal.throwIfAborted();
+      work = await fs.mkdtemp(path.join(this.directory, 'convert-'));
       for (let index = 0; index < descriptor.inputs.length; index++) {
         signal.throwIfAborted();
         await fs.writeFile(path.join(work, `input-${index}`), inputs[index]);
@@ -314,7 +316,7 @@ class MediaConverter {
       return new Uint8Array(bytes);
     } finally {
       release();
-      await fs.rm(work, { recursive: true, force: true });
+      if (work) await fs.rm(work, { recursive: true, force: true });
     }
   }
   convertAudio(format, bytes) {
@@ -375,8 +377,10 @@ class MediaConverter {
       if (error.name === 'AbortError') throw error;
     }
     const release = await this.acquireSlot(signal);
-    const work = await fs.mkdtemp(path.join(this.directory, 'audio-'));
+    let work;
     try {
+      signal.throwIfAborted();
+      work = await fs.mkdtemp(path.join(this.directory, 'audio-'));
       const inputName = `input.${format}`;
       const outputName = 'output.ogg';
       await fs.writeFile(path.join(work, inputName), inputBytes);
@@ -433,7 +437,7 @@ class MediaConverter {
       return new Uint8Array(bytes);
     } finally {
       release();
-      await fs.rm(work, { recursive: true, force: true });
+      if (work) await fs.rm(work, { recursive: true, force: true });
     }
   }
 }

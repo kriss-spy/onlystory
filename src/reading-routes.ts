@@ -172,7 +172,16 @@ export function routePosition(id: string | null | undefined, episode: Episode) {
   const group = Number(match[2]);
   const position = route.positions.get(group);
   if (position === undefined) return;
-  return { id: key, group, region: match[1], next: route.steps[position + 1] };
+  const next = route.steps[position + 1];
+  return {
+    id: key,
+    group,
+    region: match[1],
+    next:
+      next && next.group === episode.content?.continuation?.group
+        ? route.steps[position + 2]
+        : next,
+  };
 }
 
 // Prefer the current region. A local import can supply a group missing from

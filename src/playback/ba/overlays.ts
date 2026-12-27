@@ -237,6 +237,32 @@ export class BaOverlays {
             ),
           );
       }
+      if (actor.fx === '{Kei}' && !instant && !reduced) {
+        // Approximate the cut-in with a diagonal sweep over the actor slot.
+        const cut = document.createElement('div');
+        Object.assign(cut.style, {
+          position: 'absolute',
+          left: `${50 + positions[actor.position] * 100}%`,
+          top: '0',
+          height: '100%',
+          width: '32%',
+          clipPath: 'polygon(20% 0,100% 0,80% 100%,0 100%)',
+          background:
+            'linear-gradient(105deg,#ff627e99, transparent 25% 75%, #ff627e99), repeating-linear-gradient(transparent 0 5px,#ffdcdf44 6px)',
+        });
+        this.emotions.append(cut);
+        this.animations.push(
+          cut.animate(
+            [
+              { transform: 'translateX(-140%)', opacity: 0 },
+              { transform: 'translateX(-50%)', opacity: 1, offset: 0.24 },
+              { transform: 'translateX(-50%)', opacity: 0.8, offset: 0.7 },
+              { transform: 'translateX(40%)', opacity: 0 },
+            ],
+            { duration: 750, fill: 'both' },
+          ),
+        );
+      }
       if (actor.fx === '{shot}' && !instant && !reduced) {
         const hit = this.image(this.assets.effects.FX_TEX_Hit_01);
         hit.className = 'ba-shot';

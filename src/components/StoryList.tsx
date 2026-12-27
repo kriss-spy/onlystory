@@ -72,6 +72,10 @@ export function StoryList({
     const target = { episodes: [actual], scope: 'story' as const, title };
     const save = data.saves[actual.id];
     const installed = isInstalled(data, actual);
+    const ba = actual.content?.format === 'ba-text-v1';
+    const integrity = ba
+      ? data.installations?.[actual.id]?.baIntegrity
+      : undefined;
     const href = passageUrl(actual, save ?? startSave(actual));
     return (
       <li
@@ -158,10 +162,26 @@ export function StoryList({
               ) : episode.availability === 'incomplete' ? (
                 t('Partial archive')
               ) : null}
+              {integrity === 'failed' && (
+                <span className="download-error">{t('Needs repair')}</span>
+              )}
+              {ba &&
+                !installed &&
+                integrity !== 'failed' &&
+                transfers[actual.id]?.status !== 'failed' && (
+                  <span>{t('Not checked')}</span>
+                )}
               {installed ? (
                 <span className="downloaded-mark">
                   <Download size={12} aria-hidden="true" />
                   {t('Downloaded')}
+                  {integrity === 'verified'
+                    ? ' · ' + t('Verified')
+                    : integrity === 'warning'
+                      ? ' · ' + t('Playback warnings')
+                      : ba
+                        ? ' · ' + t('Check on open')
+                        : null}
                 </span>
               ) : null}
               <span>

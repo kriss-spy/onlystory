@@ -1,3 +1,4 @@
+import { prepareQuestions } from './ba-questions.mjs';
 // BA Archive data adapter. No upstream player implementation is used.
 import { scriptNameHash } from './ba-script-name.mjs';
 import { applyBaSourceCorrections } from '../src/playback/ba/source-corrections.ts';
@@ -94,7 +95,8 @@ export function compileStory(input, characters, options = {}) {
   )
     fail('invalid source story');
   const group = input.GroupId;
-  const rows = input.content;
+  const rows = input.content.slice();
+  const questions = prepareQuestions(rows);
   const names = new Map();
   const hashedNames = new Map();
   for (const c of characters?.DataList ?? []) {
@@ -267,7 +269,11 @@ export function compileStory(input, characters, options = {}) {
       kind: video ? 'video' : selection.length ? 'choice' : 'text',
       speaker,
       text: localized(
-        selection.length || timeline ? '' : plainText(effectiveTextJp),
+        questions.has(index)
+          ? plainText(questions.get(index).question)
+          : selection.length || timeline
+            ? ''
+            : plainText(effectiveTextJp),
       ),
       scene: {
         background: 'platform',
@@ -289,7 +295,22 @@ export function compileStory(input, characters, options = {}) {
       },
     };
     if (selection.length) {
-      let labels = [...effectiveTextJp.matchAll(/^\[n?s(\d*)\]\s*(.+)$/gm)];
+      let labels = [
+        ...effectiveTextJp.matchAll(
+          /^\[[ \t]*(?:n[ \t]*)?s[ \t]*(\d*)[ \t]*\]\s*(.+)$/gm,
+        ),
+      ];
+      // Localized markers sometimes lose or duplicate their number. Only
+      // the script controls routing. Preserve translated labels in order.
+      if (
+        tolerant &&
+        labels.length === selection.length &&
+        (labels.some((l) => !l[1]) ||
+          new Set(labels.map((l) => l[1])).size !== labels.length)
+      )
+        labels.forEach((label, i) => {
+          label[1] = selection[i][1];
+        });
       if (
         labels.length !== selection.length ||
         labels.some((l, i) => l[1] !== selection[i][1])
@@ -483,7 +504,8 @@ export function compileStory(input, characters, options = {}) {
           },
         });
       }
-      tails.push(...branchTails);
+      if (questions.get(index)?.retry.has(key)) connect(branchTails, node.id);
+      else tails.push(...branchTails);
     }
     if (seen.size !== allowed.size) {
       if (tolerant) {
@@ -522,6 +544,25 @@ export function compileStory(input, characters, options = {}) {
     const join =
       nodes.find((n) => n.source.row >= result.end)?.id ?? `${group}:end`;
     connect(result.tails, join);
+    // A nested choice can resume its last response after a sibling branch.
+    // In Toki's 1006202, response 4 has a second line just before response 8.
+    // Only reconnect a uniquely identified exit within this choice's block.
+    for (let i = index + 1; i < result.end; i++) {
+      const key = rows[i].SelectionGroup;
+      const response = rowNodes.get(i);
+      if (!key || claimed.has(i) || response?.kind !== 'text') continue;
+      const exits = result.tails.filter(
+        (tail) =>
+          tail.source &&
+          tail.source.row < i &&
+          rows[tail.source.row].SelectionGroup === key &&
+          tail.next === join,
+      );
+      if (exits.length !== 1) continue;
+      exits[0].next = response.id;
+      response.next = join;
+      claimed.add(i);
+    }
   }
   for (const [index, row] of rows.entries()) {
     if (row.SelectionGroup && !claimed.has(index)) {

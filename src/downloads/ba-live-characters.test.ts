@@ -417,3 +417,138 @@ it('reuses only verified live outputs for the same origin, size and CRC', async 
   await install(13);
   expect(prepareCatalogAsset).toHaveBeenCalledTimes(3);
 });
+
+it('uses the Nexon release manifest and extracts a verified raw Global model', async () => {
+  const { globalSnapshotRoot, globalManifestUrl, parseGlobalCatalog } =
+    await import('./ba/global-catalog');
+  const recipe = catalog.getDynamicRecipe(episode.id);
+  if (recipe?.kind !== 'ba-live') throw Error('Missing recipe');
+  const glPrefix = '/private/ba-gl/' + group;
+  const glEpisode = {
+    ...episode,
+    id: 'ba-gl-' + group,
+    content: {
+      ...episode.content!,
+      url: glPrefix + '/chapter.json',
+      sceneUrl: glPrefix + '/scene.json',
+    },
+  };
+  vi.mocked(catalog.getDynamicRecipe).mockReturnValue({
+    ...recipe,
+    region: 'gl',
+    episodeId: glEpisode.id,
+    contentUrl: glEpisode.content.url,
+    sceneUrl: glEpisode.content.sceneUrl,
+    resourceBaseUrl: globalSnapshotRoot,
+    mediaCatalogUrl:
+      globalSnapshotRoot + '/MediaResources/Catalog/MediaCatalog.json',
+    bundleCatalogUrl: globalSnapshotRoot + '/Android/bundleDownloadInfo.json',
+  });
+  const member = stem + 'dependency-2024-11-18_002_assets_all_1234567.bundle';
+  const md5 = 'a'.repeat(32);
+  const resource = (path: string) => ({
+    resource_path: path,
+    resource_hash: md5,
+    resource_size: 1,
+  });
+  const manifest = {
+    market_game_id: 'com.nexon.bluearchive',
+    resources: [
+      {
+        resource_path: 'Preload/TableBundles/ExcelDB.db',
+        resource_hash: '3f23ccd570961d35b6d99a4ea1b9f265',
+        resource_size: 329715712,
+      },
+      resource('Preload/MediaResources/UIs/scene.jpg'),
+      resource('GameData/Android/' + member),
+      resource('Preload/MediaResources/../invalid.jpg'),
+    ],
+  };
+  expect(() =>
+    parseGlobalCatalog({ ...manifest, resources: manifest.resources.slice(1) }),
+  ).toThrow('database');
+  const [media] = parseGlobalCatalog(manifest);
+  expect(media.map((e) => e.url)).toEqual([
+    globalSnapshotRoot + '/MediaResources/UIs/scene.jpg',
+  ]);
+  const fetchImpl = vi.fn(async () => Response.json(manifest));
+  const prepareCatalogAsset = vi.fn(async () => ({
+    kind: 'bytes' as const,
+    bytes: Uint8Array.of(3),
+    sha256: 'test',
+    verified: true as const,
+  }));
+  const installed = await importDynamicBaChapter(
+    glEpisode,
+    undefined,
+    new AbortController().signal,
+    () => {},
+    { fetchImpl, prepareCatalogAsset },
+  );
+  expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+    globalManifestUrl,
+    expect.anything(),
+  );
+  expect(prepareCatalogAsset).toHaveBeenCalledExactlyOnceWith({
+    url: new URL('GameData/Android/' + member, globalManifestUrl).href,
+    filename: member,
+    bytes: 1,
+    md5,
+  });
+  expect(installed).toContain(
+    glPrefix + '/media/characters/arona_spr/arona_spr.skel',
+  );
+});
+
+it('extracts a shared Spine background once and retains its authored animation and placement', async () => {
+  const recipe = catalog.getDynamicRecipe(episode.id)!;
+  if (recipe.kind !== 'ba-live') throw Error();
+  recipe.cachedSource!.content = [
+    {
+      GroupId: group,
+      SelectionGroup: 0,
+      ScriptKr: '',
+      TextJp: '空',
+      BGName: 101,
+    },
+    {
+      GroupId: group,
+      SelectionGroup: 0,
+      ScriptKr: '',
+      TextJp: '空',
+      BGName: 102,
+    },
+  ];
+  recipe.cachedTables = {
+    backgrounds: [101, 102].map((Name) => ({
+      Name,
+      BGFileName: 'UIs/03_Scenario/01_Background/SpineBG_Arona_spr',
+      BGType: 'Spine',
+      AnimationName: '01',
+      SpineScale: 1.25,
+      SpineLocalPosX: 80,
+    })),
+  };
+  const member = 'assets-_mx-spinebackground-spinebg-_mxdependency-';
+  const installed = await importDynamicBaChapter(
+    episode,
+    [
+      new File([Uint8Array.of(1)], member + 'textassets-2025-01-01.bundle'),
+      new File([Uint8Array.of(2)], member + 'textures-2025-01-01.bundle'),
+    ],
+    new AbortController().signal,
+    () => {},
+  );
+  const scene = await files.get(episode.content!.sceneUrl!)!.json();
+  const bg = scene.assets.backgrounds[101];
+  expect(bg).toMatchObject({
+    renderer: 'spine',
+    animation: '01',
+    scale: 1.25,
+    x: 80,
+  });
+  expect(bg.pages).toHaveLength(2);
+  expect(scene.assets.backgrounds[102].pages).toEqual(bg.pages);
+  for (const file of [bg.skeleton, bg.atlas, ...bg.pages])
+    expect(installed.filter((path) => path === file)).toHaveLength(1);
+});

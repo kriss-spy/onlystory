@@ -267,6 +267,16 @@ async function commitStage(
   }
   // Stage 2: extract & commit using persistent worker pool under media lock.
   const waitedForExtract = extractChapterGate.busy;
+  report({
+    bytes: stage.total,
+    total: stage.total,
+    filesDone: stage.inputs.length,
+    filesTotal: stage.inputs.length,
+    fraction: 0.6,
+    message: waitedForExtract
+      ? 'Waiting for another story to finish importing'
+      : 'Waiting for library access',
+  });
   const releaseExtract = await extractChapterGate.acquire(signal);
   try {
     return await withMediaLock('onlystory:ba-import', signal, async () => {
@@ -275,6 +285,14 @@ async function commitStage(
         !stage.recipe.inlineSource &&
         stage.reusedFiles.length < stage.recipe.outputs.length
       ) {
+        report({
+          bytes: stage.total,
+          total: stage.total,
+          filesDone: stage.inputs.length,
+          filesTotal: stage.inputs.length,
+          fraction: 0.6,
+          message: 'Checking shared media',
+        });
         const refreshed = await inspectBaOutputs(
           stage.recipe,
           stage.reusedFiles,

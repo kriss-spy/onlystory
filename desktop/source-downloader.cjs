@@ -5,6 +5,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { crc32 } = require('node:zlib');
 
+const BA_GL_HOSTS = new Set(['ba.dn.nexoncdn.co.kr']);
 const GFL1_CDN_HOSTS = new Set([
   'gfus-cdn.sunborngame.com',
   'gf-cn.cdn.sunborngame.com',
@@ -228,6 +229,7 @@ async function fetchAllowlistedResponse(
 }
 
 async function hashFile(file, signal, catalogSpec) {
+  const md5 = catalogSpec?.md5 ? createHash('md5') : null;
   const sha1 = catalogSpec?.sha1 ? createHash('sha1') : null;
   const hash = createHash('sha256');
   let crc = 0;
@@ -239,6 +241,7 @@ async function hashFile(file, signal, catalogSpec) {
       bytes += chunk.byteLength;
       hash.update(chunk);
       sha1?.update(chunk);
+      md5?.update(chunk);
       if (catalogSpec) crc = crc32(chunk, crc);
     }
   } finally {
@@ -246,7 +249,13 @@ async function hashFile(file, signal, catalogSpec) {
   }
   const sha256 = hash.digest('hex');
   if (!catalogSpec) return { bytes, sha256 };
-  return { bytes, sha256, sha1: sha1?.digest('hex'), crc };
+  return {
+    bytes,
+    sha256,
+    sha1: sha1?.digest('hex'),
+    md5: md5?.digest('hex'),
+    crc,
+  };
 }
 
 function parseExpectedCrc(value) {
@@ -266,7 +275,8 @@ function matchesCatalogChecksums(spec, actual) {
   return (
     (spec.crc === null || actual.crc === spec.crc) &&
     (!spec.sha256 || actual.sha256 === spec.sha256) &&
-    (!spec.sha1 || actual.sha1 === spec.sha1)
+    (!spec.sha1 || actual.sha1 === spec.sha1) &&
+    (!spec.md5 || actual.md5 === spec.md5)
   );
 }
 
@@ -518,30 +528,48 @@ class SourceDownloader {
         Error('Invalid GFL1 catalog SHA-1 checksum or host.'),
       );
     const expectedSha1 = spec.sha1?.toLowerCase();
-    if (expectedCrc === null && !expectedSha256 && !expectedSha1)
+    // Nexon only publishes MD5 for Global originals. Restrict this
+    // compatibility path to its official CDN, including redirects.
+    if (
+      spec.md5 !== undefined &&
+      (!BA_GL_HOSTS.has(parsed.hostname) ||
+        typeof spec.md5 !== 'string' ||
+        !/^[0-9a-f]{32}$/i.test(spec.md5))
+    )
+      return Promise.reject(
+        Error('Invalid BA Global catalog MD5 checksum or host.'),
+      );
+    const expectedMd5 = spec.md5?.toLowerCase();
+    if (
+      expectedCrc === null &&
+      !expectedSha256 &&
+      !expectedSha1 &&
+      !expectedMd5
+    )
       return Promise.reject(
         Error('Catalog asset requires CRC32 or SHA-256 verification.'),
       );
 
     // Preserve existing CRC and SHA-256 cache keys. Never share a pending
     // job or a verified file across different GFL1 manifest constraints.
-    const cacheKey = expectedSha1
-      ? createHash('sha256')
-          .update(
-            JSON.stringify([
-              'gfl1',
-              parsed.href,
-              expectedBytes,
-              expectedSha1,
-              expectedSha256,
-              expectedCrc,
-            ]),
-          )
-          .digest('hex')
-      : (expectedSha256 ??
-        createHash('sha256')
-          .update(`${parsed.href}|${expectedBytes}|${expectedCrc}`)
-          .digest('hex'));
+    const cacheKey =
+      expectedSha1 || expectedMd5
+        ? createHash('sha256')
+            .update(
+              JSON.stringify([
+                expectedMd5 ? 'ba-gl' : 'gfl1',
+                parsed.href,
+                expectedBytes,
+                expectedSha1 ?? expectedMd5,
+                expectedSha256,
+                expectedCrc,
+              ]),
+            )
+            .digest('hex')
+        : (expectedSha256 ??
+          createHash('sha256')
+            .update(`${parsed.href}|${expectedBytes}|${expectedCrc}`)
+            .digest('hex'));
 
     // A derived disk key can also be presented as a requested SHA-256.
     // Share work only if the checks to be performed are identical.
@@ -551,6 +579,7 @@ class SourceDownloader {
       expectedCrc,
       expectedSha256,
       expectedSha1,
+      expectedMd5,
     ].join(':');
     if (this.dynamicPending.has(jobKey)) return this.dynamicPending.get(jobKey);
     const signal = this.controller.signal;
@@ -561,6 +590,7 @@ class SourceDownloader {
       crc: expectedCrc,
       sha256: expectedSha256,
       sha1: expectedSha1,
+      md5: expectedMd5,
       filename:
         typeof spec.filename === 'string' && spec.filename
           ? path.basename(spec.filename)
@@ -616,6 +646,7 @@ class SourceDownloader {
             mtimeMs: stat.mtimeMs,
             sha256: checked.sha256,
             sha1: checked.sha1,
+            md5: checked.md5,
             crc: checked.crc,
             filename: spec.filename,
           });
@@ -648,7 +679,11 @@ class SourceDownloader {
           spec.url,
           signal,
           180000,
-          spec.sha1 ? GFL1_CDN_HOSTS : ALLOWED_HOST_SET,
+          spec.sha1
+            ? GFL1_CDN_HOSTS
+            : spec.md5
+              ? BA_GL_HOSTS
+              : ALLOWED_HOST_SET,
         );
         if (!response.ok) {
           lastStatus = response.status;
@@ -657,6 +692,7 @@ class SourceDownloader {
         if (!response.body) throw Error('Source returned an empty body');
         const handle = await fs.open(partial, 'wx');
         const hash = createHash('sha256');
+        const md5 = spec.md5 ? createHash('md5') : null;
         const sha1 = spec.sha1 ? createHash('sha1') : null;
         let crc = 0;
         let bytes = 0;
@@ -667,6 +703,7 @@ class SourceDownloader {
             if (bytes > spec.bytes) throw Error('Catalog checksum mismatch');
             hash.update(chunk);
             sha1?.update(chunk);
+            md5?.update(chunk);
             crc = crc32(chunk, crc);
             await writeAll(handle, chunk);
           }
@@ -675,7 +712,12 @@ class SourceDownloader {
         }
         signal.throwIfAborted();
         const sha256 = hash.digest('hex');
-        const checksums = { sha256, sha1: sha1?.digest('hex'), crc };
+        const checksums = {
+          sha256,
+          sha1: sha1?.digest('hex'),
+          md5: md5?.digest('hex'),
+          crc,
+        };
         if (bytes !== spec.bytes || !matchesCatalogChecksums(spec, checksums))
           throw Error('Catalog checksum mismatch');
         signal.throwIfAborted();

@@ -50,6 +50,7 @@ export interface DesktopCatalogAssetSpec {
   crc?: string | number;
   sha256?: string;
   sha1?: string;
+  md5?: string;
   filename?: string;
   maxBytes?: number;
 }
@@ -68,6 +69,7 @@ export interface DesktopBaCatalogExtractionRequest {
   schema: unknown;
   allowShiftProbe: boolean;
   existingGroups?: number[];
+  refreshMediaTables?: boolean;
 }
 
 export interface DesktopBaCatalogExtractionResult {
@@ -78,6 +80,8 @@ export interface DesktopBaCatalogExtractionResult {
   modes: Record<string, any>[];
   eventSeasons: Record<string, any>[];
   eventScenarios: Record<string, any>[];
+  eventPairs?: [number, number][];
+  videos?: Record<string, any>[];
   backgrounds: Record<string, any>[];
   bgm: Record<string, any>[];
   transitions: Record<string, any>[];

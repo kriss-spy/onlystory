@@ -235,15 +235,70 @@ npm run verify:upgrade -- /path/to/previous-executable /path/to/candidate-execut
 `verify:release` uses `release/linux-unpacked/onlystory-desktop` or
 `release/win-unpacked/Onlystory.exe` by default. Set `ONLYSTORY_EXE` to override
 the path. Allow several minutes and bandwidth for a full GFL1 event. The test
-checks startup and manual catalog sync, downloads Quantum Fluctuations and a
+checks startup and manual catalog sync, downloads a Blue Archive event chapter, Quantum Fluctuations and a
 voiced Project SEKAI chapter, then restarts with external requests blocked.
-It checks the saved Blue Archive catalog and opens the downloaded stories,
+It checks the saved Blue Archive catalog, requires the BA reader to open offline without integrity warnings and opens the other downloaded stories,
 including a GFL1 side story.
 
 `verify:upgrade` runs the previous version, then the candidate twice with the
 same temporary profile. It checks the displayed version on the first launch,
 the startup game, a bookmarked branch and cached media. Both commands remove
 their temporary profiles when finished.
+
+### Blue Archive release coverage
+
+`npm run verify:release` first requires `npm run verify:ba-stories`. This checks
+every JP and Global script group in the two source databases, including event
+continuations, internal test sequences and script groups without passages. It compiles story graphs,
+checks reader decoding and scene step alignment, and writes regional counts,
+diagnostics and failures under `.cache/ba-audit/`. It does not download media.
+By default the audit uses the two versioned database cache entries in
+`scripts/ba-audit.test.mjs`. Set `BA_JP_DATABASE` and `BA_GL_DATABASE` to the
+corresponding original ExcelDB.db paths to check another pair of versions.
+Missing inputs fail verification. The logs include the hashes actually tested.
+
+The packaged release step downloads one BA chapter. For a full media test, set
+`ONLYSTORY_EXE` to the freshly built candidate and run
+`npm run verify:ba-downloads -- --all`. This selects both regions, starts up
+to three downloads at once and checks reader startup after one offline restart
+per batch of up to eight stories. Set `BA_SWEEP_WORKERS=4` to run four batches
+in parallel with up to twelve active downloads. The default is one worker.
+The sweep accepts one to six workers. Each worker syncs a separate profile and
+must see the same regional story IDs before taking batches from the queue.
+The full sweep unregisters the service worker before closing the online
+window to avoid an Electron debugger startup stall. The bundled shell must
+register it again offline with the original Cache Storage and IndexedDB intact.
+The verifier deletes each story’s cached media after its offline check, keeping
+files needed by later stories in the batch. It deletes the temporary profile
+after each batch. A single worker retains up to 1 GiB of original source packs
+between batches for checksum validation and reuse. Parallel workers each retain
+up to 512 MiB in addition to the active batch. The verifier removes those packs at
+the end of the region. Allow substantial network traffic and time. The verifier
+records results in `.cache/ba-native-verification/` and fails on installation
+errors, integrity warnings or failed offline opens. Use `--region=jp` or
+`--region=gl` to limit the run, or replace `--all` with
+`--groups=10000010,10000040` for a targeted run. The verifier exercises
+reader startup. It also decodes each installed movie offline and seeks to
+95% of its duration. This does not exercise every passage or every branch.
+
+The optional `BA_MUSIC_LIBRARY` directory applies only to the verification
+runner. When set, the runner uses matching local media for soundtrack and
+movie requests. An optional `BA_VIDEO_INSPECTION` JSONL report can identify
+video-only assets by exact URL and byte size. Each row contains
+`[region, filename, url, bytes, trackTypes]`. Only a single `["vide"]`
+track qualifies. Use inspected container metadata from the same release.
+The downloader still verifies the catalog checksum. A missing local
+match for other media blocks verification and remains eligible for
+retry. The desktop downloader does not read this setting.
+
+Set `BA_SWEEP_ID` to a unique run name to resume an interrupted sweep with
+the same build and catalog. The verifier skips stories already logged as
+`cleaned`, retains their failures and rejects a changed list of story IDs.
+To retry only failed stories, set `BA_RETRY_LOG` to the previous JSONL file,
+choose a fresh `BA_SWEEP_ID` and run the same command with `--all`. The new
+log records the exact target IDs. Keep both values unchanged when resuming.
+Only completed checks with a failed verdict enter the retry list, including
+those with playback warnings and blocked media checks.
 
 ### Additional source and packaging checks
 

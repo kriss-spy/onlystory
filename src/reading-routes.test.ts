@@ -112,3 +112,15 @@ it('keeps routes in saved passages but leaves ordinary links independent', () =>
   );
   expect(() => restorePassage(compiled, '90000005:2', null)).toThrow();
 });
+
+it('advances over the post-battle group only when included in the chapter', () => {
+  const chapter = story(10000040);
+  expect(routePosition('chronology', chapter)?.next?.group).toBe(10000045);
+  chapter.content = {
+    format: 'ba-text-v1',
+    url: '/chapter.json',
+    count: 2,
+    continuation: { group: 10000045, offset: 10 },
+  };
+  expect(routePosition('chronology', chapter)?.next?.group).toBe(10000050);
+});

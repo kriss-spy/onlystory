@@ -592,5 +592,203 @@
     "ScrollTime": 0,
     "ScrollFrom": 0,
     "ScrollTo": 0
+  },
+  "413824252": {
+    "Name": 413824252,
+    "Effect": "BG_SnowStorm_Sound",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "617044145": {
+    "Name": 617044145,
+    "Effect": "BG_Sweetrain_L_Sound",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "637143556": {
+    "Name": 637143556,
+    "Effect": "BG_Flash_Sound",
+    "Effect2": "BG_Filter_Flashback_BG",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "866423043": {
+    "Name": 866423043,
+    "Effect": "BG_Wave_F",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "880081110": {
+    "Name": 880081110,
+    "Effect": "BG_Teleport",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "885184297": {
+    "Name": 885184297,
+    "Effect": "BG_Rain_L",
+    "Effect2": "BG_Mist_L",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "1498238059": {
+    "Name": 1498238059,
+    "Effect": "BG_Binocular",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "1614253765": {
+    "Name": 1614253765,
+    "Effect": "Shader_Gray",
+    "Effect2": "BG_Film_Grain_notone",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "1814583778": {
+    "Name": 1814583778,
+    "Effect": "BG_Telescope",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "1866765118": {
+    "Name": 1866765118,
+    "Effect": "BG_FocusLine",
+    "Effect2": "Shader_Sepia_brown_BG",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "1868040285": {
+    "Name": 1868040285,
+    "Effect": "BG_Cherryblossom_Fly",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "1918767535": {
+    "Name": 1918767535,
+    "Effect": "BG_Fire",
+    "Effect2": "BG_Dust_L",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "2105525319": {
+    "Name": 2105525319,
+    "Effect": "BG_Ricochet",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "2202516637": {
+    "Name": 2202516637,
+    "Effect": "BG_Ash_Gray",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "2449019259": {
+    "Name": 2449019259,
+    "Effect": "BG_SnowStorm_Sound",
+    "Effect2": "BG_FocusLine",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "2536167775": {
+    "Name": 2536167775,
+    "Effect": "BG_Rain_L",
+    "Effect2": "BG_WaveShort_F",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "3370772433": {
+    "Name": 3370772433,
+    "Effect": "BG_Periscopic_Sight",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "3431139783": {
+    "Name": 3431139783,
+    "Effect": "BG_Fireworks_L_BGOff_01",
+    "Effect2": "BG_Ash_Red",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "4165516611": {
+    "Name": 4165516611,
+    "Effect": "Shader_Night_Vision",
+    "Effect2": "BG_Filter_Flashback",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "387486553": {
+    "Name": 387486553,
+    "Effect": "BG_Ash_Black",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "1785674451": {
+    "Name": 1785674451,
+    "Effect": "BG_Ash_Black_2",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "3388213932": {
+    "Name": 3388213932,
+    "Effect": "BG_Ash_Gray_2",
+    "Effect2": "",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
   }
 }

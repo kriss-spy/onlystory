@@ -1,3 +1,21 @@
+import { planLiveVideos, videoSchema } from './ba/live-videos';
+import { globalMediaSchema, globalTrack } from './ba/global-tables';
+import {
+  planSpineBackground,
+  type LiveBackgroundModel,
+} from './ba/live-backgrounds';
+import { baSourceGaps, type BaSourceGap } from '../playback/ba/source-gaps';
+import type { BaSpineBackgroundAsset } from '../playback/ba/types';
+import {
+  globalSnapshotRoot,
+  globalManifestUrl,
+  loadGlobalCatalog,
+} from './ba/global-catalog';
+import { planLiveEffects } from './ba/live-effects';
+import { planLiveEmotions } from './ba/live-emotions';
+import { fadeOne, restoreLiveFade } from '../playback/ba/live-transitions';
+import { applyBaSourceCorrections } from '../playback/ba/source-corrections';
+import { joinEventChapters, removeEmptyBaGroups } from './ba-event-chapters';
 import {
   bundleMembers,
   planCharacters,
@@ -71,6 +89,7 @@ export interface BaCatalogEntry {
   url: string;
   bytes: number;
   crc: string;
+  md5?: string;
   assetType: 'table' | 'media' | 'bundle';
   memberPaths?: string[];
   pinnedId?: number;
@@ -84,19 +103,34 @@ export interface BaAssetPlanInput {
   url: string;
   bytes: number;
   crc: string;
-  role: 'background' | 'bgm' | 'sound' | 'voice' | 'character-bundle';
+  md5?: string;
+  role:
+    | 'video'
+    | 'video-sound'
+    | 'background'
+    | 'bgm'
+    | 'sound'
+    | 'voice'
+    | 'character-bundle'
+    | 'emotion'
+    | 'popup'
+    | 'effect';
 }
 
 export interface BaAssetPlan {
   inputs: BaAssetPlanInput[];
   models: LiveCharacterModel[];
   outputs: {
-    kind: 'copy' | 'text' | 'texture' | 'vorbis';
+    kind: 'video' | 'copy' | 'text' | 'texture' | 'vorbis';
     url: string;
     input: number;
+    soundInput?: number;
+    visualOnly?: boolean;
     member?: string;
     name?: string;
     mime?: string;
+    sprite?: string;
+    crop?: { x: number; y: number; width: number; height: number };
   }[];
   assets: {
     version: 1;
@@ -104,8 +138,11 @@ export interface BaAssetPlan {
     gameVersion: string;
     backgrounds: Record<
       string,
-      { renderer: 'image'; name: string; url: string }
+      | { renderer: 'image'; name: string; url: string }
+      | (BaSpineBackgroundAsset & { url?: never })
     >;
+    sourceGaps?: BaSourceGap[];
+    blurBackgrounds?: number[];
     characters: Record<string, BaActorAsset>;
     music: Record<
       string,
@@ -115,6 +152,8 @@ export interface BaAssetPlan {
     voices: Record<string, string>;
     emotions: Record<string, string>;
     effects: Record<string, string>;
+    videos: Record<string, string>;
+    popups: Record<string, string>;
     transitions: Record<string, Record<string, unknown>>;
     files: { url: string; bytes: number; sha256: string }[];
   };
@@ -274,6 +313,24 @@ export async function checkBaCatalogVersion(
   return catalogVersion(endpoint, extractBaServerInfo(serverInfo, endpoint));
 }
 
+// Earlier Global snapshots contain text and characters but no media
+// tables. Refresh those recipes once even when the database is unchanged.
+function staleGlobalRecipes(region: BaRegion, root: string) {
+  if (
+    region !== 'gl' ||
+    root !== globalSnapshotRoot ||
+    getActiveBaSchema(region).source !== 'bundled'
+  )
+    return [];
+  return Object.values(getUserCatalogSnapshot().recipes).filter(
+    (r): r is BaLiveRecipe =>
+      r.kind === 'ba-live' &&
+      r.region === 'gl' &&
+      r.resourceBaseUrl === root &&
+      !r.cachedTables?.backgrounds?.length,
+  );
+}
+
 function catalogVersion(
   endpoint: BaEndpointConfig,
   {
@@ -287,6 +344,7 @@ function catalogVersion(
   return {
     upToDate:
       currentVersion === latestVersion &&
+      !staleGlobalRecipes(region, resourceBaseUrl).length &&
       (!previous?.region || previous.region === region) &&
       (!previous?.resourceBaseUrl ||
         previous.resourceBaseUrl === resourceBaseUrl),
@@ -591,6 +649,7 @@ const METADATA_TABLE_FIELDS: Record<string, ReadonlySet<string>> = {
     'Order',
     'ScenarioGroupId',
   ]),
+  VideoExcel: new Set(['Id', 'VideoPath', 'SoundPath']),
   LocalizeExcel: new Set(['Key', 'Jp']),
 };
 
@@ -755,7 +814,7 @@ function liveBaPrefix(region: BaRegion, group: number) {
 
 function cleanRuby(text: string): string {
   return text
-    .replace(/\[ruby=[^\]]*\](.*?)\[/g, '$1')
+    .replace(/\[ruby=[^\]]*\](.*?)\[\/ruby\]/g, '$1')
     .replace(/\[\/ruby\]/g, '');
 }
 
@@ -853,13 +912,17 @@ async function resolveDatabaseKey(
 }
 
 export interface BaDatabaseDiscoveryResult {
+  mediaTables: NonNullable<BaLiveRecipe['cachedTables']>;
   episodes: Episode[];
   recipes: Record<string, BaLiveRecipe>;
   totalGroupsInDb: number;
+  skippedEmptyGroups: string[];
   newEventCount: number;
 }
 
-function buildBaDiscoveryFromTables(params: {
+async function buildBaDiscoveryFromTables(params: {
+  eventPairs: Map<number, number>;
+  videos: Record<string, any>[];
   groupRows: ReadonlyMap<number, Record<string, any>[]>;
   allGroupIds: ReadonlySet<number>;
   characters: Record<string, any>[];
@@ -878,7 +941,7 @@ function buildBaDiscoveryFromTables(params: {
   discoveredAt: string;
   gameVersion?: string;
   catalogUrls?: BaDatabaseDiscoveryOptions['catalogUrls'];
-}): BaDatabaseDiscoveryResult {
+}): Promise<BaDatabaseDiscoveryResult> {
   const {
     groupRows,
     allGroupIds,
@@ -887,6 +950,8 @@ function buildBaDiscoveryFromTables(params: {
     modes,
     eventSeasons,
     eventScenarios,
+    eventPairs,
+    videos,
     backgrounds,
     bgm,
     transitions,
@@ -993,6 +1058,7 @@ function buildBaDiscoveryFromTables(params: {
       : Number(sc.ScenarioGroupId)
         ? [Number(sc.ScenarioGroupId)]
         : [];
+    if (groupIds.length === 2) eventPairs.set(groupIds[0], groupIds[1]);
     const season = seasonById.get(eventId);
     const date =
       typeof season?.EventContentOpenTime === 'string' &&
@@ -1038,13 +1104,14 @@ function buildBaDiscoveryFromTables(params: {
 
   const episodes: Episode[] = [];
   const recipes: Record<string, BaLiveRecipe> = {};
-  const newCollections = new Set<string>();
+
   const sharedCharacters = { DataList: characters };
-  const sharedTables = { backgrounds, bgm, transitions };
+  const sharedTables = { videos, backgrounds, bgm, transitions };
 
   for (const item of discovered.values()) {
     const episodeId = `ba-${region}-${item.group}`;
-    if (existingIds.has(episodeId)) continue;
+    // Join the opening and continuation before filtering existing stories.
+    if (existingIds.has(episodeId) && item.category !== 'Event') continue;
     const rows = groupRows.get(item.group);
     if (!rows) continue;
     const textRows = rows.filter(
@@ -1094,7 +1161,7 @@ function buildBaDiscoveryFromTables(params: {
       nodes: [],
     };
     episodes.push(episode);
-    newCollections.add(item.collectionId);
+
     recipes[episodeId] = {
       kind: sourceKind,
       episodeId,
@@ -1119,11 +1186,26 @@ function buildBaDiscoveryFromTables(params: {
     };
   }
 
-  return {
+  const skippedEmptyGroups: string[] = [];
+  const readable = await removeEmptyBaGroups(
     episodes,
     recipes,
+    skippedEmptyGroups,
+  );
+  const fresh = joinEventChapters(readable, recipes, eventPairs).filter(
+    (episode) => {
+      if (!existingIds.has(episode.id)) return true;
+      delete recipes[episode.id];
+      return false;
+    },
+  );
+  return {
+    episodes: fresh,
+    recipes,
+    mediaTables: sharedTables,
     totalGroupsInDb,
-    newEventCount: newCollections.size,
+    skippedEmptyGroups,
+    newEventCount: new Set(fresh.map((e) => e.collectionId)).size,
   };
 }
 
@@ -1138,7 +1220,11 @@ export async function discoverBaStoriesFromDatabase(
 ): Promise<BaDatabaseDiscoveryResult> {
   const region = options.region ?? 'jp';
   const activeSchema = getActiveBaSchema(region);
-  const schema = options.schema ?? activeSchema.schema;
+  const schema =
+    options.schema ??
+    (region === 'gl' && activeSchema.source === 'bundled'
+      ? globalMediaSchema(activeSchema.schema)
+      : activeSchema.schema);
   const sourceKind = options.sourceKind ?? 'ba-live';
   const existingIds = options.existingIds ?? builtInEpisodeIds;
   const discoveredAt = new Date().toISOString();
@@ -1242,13 +1328,21 @@ export async function discoverBaStoriesFromDatabase(
       'EventContentScenarioExcel',
       schema,
     );
+    const videos = safeExecTable(
+      db,
+      'VideoDBSchema',
+      'VideoExcel',
+      videoSchema(schema, region === 'gl'),
+    );
     const backgrounds = safeExecTable(
       db,
       'ScenarioBGNameDBSchema',
       'ScenarioBGNameExcel',
       schema,
     );
-    const bgm = safeExecTable(db, 'BGMDBSchema', 'BGMExcel', schema);
+    const bgm = safeExecTable(db, 'BGMDBSchema', 'BGMExcel', schema).map(
+      globalTrack,
+    );
     const transitions = safeExecTable(
       db,
       'ScenarioTransitionDBSchema',
@@ -1256,6 +1350,21 @@ export async function discoverBaStoriesFromDatabase(
       schema,
     );
 
+    // Story stages record their before/after scripts separately. Accept
+    // only singleton vectors and require adjacent scripts from the same event
+    // with a title on the opening alone when applying this metadata.
+    const eventPairs = new Map<number, number>();
+    try {
+      const stages = db.exec('SELECT Bytes FROM EventContentStageDBSchema');
+      for (const [blob] of stages[0]?.values ?? []) {
+        const front = readOptionalInt64VectorAt(blob as Uint8Array, 21);
+        const back = readOptionalInt64VectorAt(blob as Uint8Array, 22);
+        if (front?.length === 1 && back?.length === 1)
+          eventPairs.set(front[0], back[0]);
+      }
+    } catch {
+      // Some local databases omit stages. Scenario metadata remains available.
+    }
     return buildBaDiscoveryFromTables({
       groupRows,
       allGroupIds: new Set(groupRows.keys()),
@@ -1264,6 +1373,8 @@ export async function discoverBaStoriesFromDatabase(
       modes,
       eventSeasons,
       eventScenarios,
+      eventPairs,
+      videos,
       backgrounds,
       bgm,
       transitions,
@@ -1325,7 +1436,8 @@ export async function syncBaLiveCatalog(
     (ep) => ep.game === 'ba',
   ).length;
 
-  if (check.upToDate && !options.force) {
+  const stale = staleGlobalRecipes(region, check.resourceBaseUrl);
+  if (check.upToDate && !options.force && !stale.length) {
     return {
       skipped: true,
       upToDate: true,
@@ -1414,13 +1526,23 @@ export async function syncBaLiveCatalog(
     options.onProgress?.('Scanning stories in ExcelDB…');
     const activeEndpoint = getActiveBaEndpoint(region);
     const activeSchema = getActiveBaSchema(region);
+    const schema =
+      region === 'gl' && activeSchema.source === 'bundled'
+        ? globalMediaSchema(activeSchema.schema)
+        : activeSchema.schema;
     const configuredKey = activeEndpoint.config.excelDbKey;
     const isCustomEndpoint = activeEndpoint.source === 'custom';
     const keyCandidates = isCustomEndpoint
       ? [configuredKey]
       : [...new Set([configuredKey, ...BUNDLED_BA_DATABASE_KEYS[region]])];
     const groupPrefix = `ba-${region}-`;
+    // A joined continuation no longer has its own card. The native path
+    // skips existing openers, so also skip their already-included scripts.
     const existingGroups: number[] = [];
+    for (const ep of getUserCatalogSnapshot().episodes) {
+      if (ep.id.startsWith(groupPrefix) && ep.content?.continuation)
+        existingGroups.push(ep.content.continuation.group);
+    }
     for (const id of existingIds) {
       if (!id.startsWith(groupPrefix)) continue;
       const num = Number(id.slice(groupPrefix.length));
@@ -1434,7 +1556,8 @@ export async function syncBaLiveCatalog(
         region,
         keyCandidates,
         allowRemoteKey: !isCustomEndpoint,
-        schema: activeSchema.schema,
+        schema: videoSchema(schema, region === 'gl'),
+        refreshMediaTables: stale.length > 0,
         allowShiftProbe: activeSchema.source === 'bundled',
         existingGroups,
       });
@@ -1453,7 +1576,7 @@ export async function syncBaLiveCatalog(
     }
     options.signal?.throwIfAborted();
 
-    discovered = buildBaDiscoveryFromTables({
+    discovered = await buildBaDiscoveryFromTables({
       groupRows: new Map(extracted.groupRows),
       allGroupIds: new Set(extracted.allGroupIds),
       characters: extracted.characters,
@@ -1462,11 +1585,13 @@ export async function syncBaLiveCatalog(
       eventSeasons: extracted.eventSeasons,
       eventScenarios: extracted.eventScenarios,
       backgrounds: extracted.backgrounds,
-      bgm: extracted.bgm,
+      bgm: extracted.bgm.map(globalTrack),
+      videos: extracted.videos ?? [],
+      eventPairs: new Map(extracted.eventPairs),
       transitions: extracted.transitions,
       totalGroupsInDb: extracted.totalGroupsInDb,
       region,
-      schema: activeSchema.schema,
+      schema,
       sourceKind: 'ba-live',
       existingIds,
       discoveredAt: syncedAt,
@@ -1511,6 +1636,11 @@ export async function syncBaLiveCatalog(
   }
 
   options.signal?.throwIfAborted();
+  for (const recipe of stale)
+    discovered.recipes[recipe.episodeId] = {
+      ...recipe,
+      cachedTables: discovered.mediaTables,
+    };
   const totalUserEpisodes =
     getUserCatalogSnapshot().episodes.filter((ep) => ep.game === 'ba').length +
     discovered.episodes.length;
@@ -1618,17 +1748,26 @@ export function planBaChapterAssets(params: {
   rows: Record<string, any>[];
   characters: Record<string, any>[];
   tables?: {
+    videos?: Record<string, any>[];
     backgrounds?: Record<string, any>[];
     bgm?: Record<string, any>[];
     transitions?: Record<string, any>[];
   };
   mediaCatalog: BaCatalogEntry[];
   bundleCatalog: BaCatalogEntry[];
-  soundPacks?: ReadonlyMap<string, { entry: BaCatalogEntry; member: string }>;
+  soundPacks?: ReadonlyMap<
+    string,
+    { entry: BaCatalogEntry; member: string; clipName?: string }
+  >;
   /** Opt in only for immutable character and metadata tables shared by recipes. */
   reuseTableIndexes?: boolean;
 }): BaAssetPlan {
-  const { group, rows, characters, mediaCatalog, bundleCatalog } = params;
+  const { group, characters, mediaCatalog, bundleCatalog } = params;
+  // Plan the same actor names that will be emitted by the scene compiler.
+  const scriptRows = applyBaSourceCorrections({
+    GroupId: group,
+    content: params.rows as (Record<string, any> & { ScriptKr: string })[],
+  }).content;
   const region = params.region ?? 'jp';
   const { mediaByPath, mediaByName } = indexMedia(mediaCatalog);
 
@@ -1649,6 +1788,7 @@ export function planBaChapterAssets(params: {
     reuseTableIndexes,
   );
 
+  const rows = restoreLiveFade(group, scriptRows, transTable.get(fadeOne));
   const inputs: BaAssetPlanInput[] = [];
   const inputByUrl = new Map<string, number>();
   const addInput = (
@@ -1666,6 +1806,7 @@ export function planBaChapterAssets(params: {
       url: entry.url,
       bytes: entry.bytes,
       crc: entry.crc,
+      ...(entry.md5 ? { md5: entry.md5 } : {}),
       role,
     });
     inputByUrl.set(entry.url, id);
@@ -1685,15 +1826,29 @@ export function planBaChapterAssets(params: {
     voices: {},
     emotions: {},
     effects: {},
+    videos: {},
+    popups: {},
     transitions: {},
     files: [],
   };
 
   const prefix = `${liveBaPrefix(region, group)}/media`;
+  planLiveVideos(
+    rows,
+    params.tables?.videos,
+    region,
+    prefix,
+    (paths) => findMediaEntry(mediaByPath, mediaByName, paths),
+    addInput,
+    { assets, missing, outputs },
+  );
+  const backgroundModels = new Map<string, LiveBackgroundModel>();
+  const knownGaps = baSourceGaps(group);
   const seenBg = new Set<number>();
   const seenBgm = new Set<number>();
   const seenSound = new Set<string>();
   const seenVoice = new Set<string>();
+  const seenPopups = new Set<string>();
   const seenActors = new Set<string>();
 
   for (const row of rows) {
@@ -1703,7 +1858,20 @@ export function planBaChapterAssets(params: {
       seenBg.add(bgId);
       const bgRow = bgTable.get(bgId);
       const fileName = String(bgRow?.BGFileName ?? '').replace(/\\/g, '/');
-      if (fileName) {
+      if (bgRow?.BGType === 'BlurRT') {
+        (assets.blurBackgrounds ??= []).push(bgId);
+      } else if (bgRow?.BGType === 'Spine') {
+        const model = planSpineBackground(
+          bgRow,
+          bgId,
+          bundleCatalog,
+          prefix,
+          (entry) => addInput(entry, 'background'),
+          backgroundModels,
+        );
+        if (model) assets.backgrounds[bgId] = model;
+        else missing.push({ kind: 'background', reference: fileName });
+      } else if (fileName) {
         const entry = findMediaEntry(mediaByPath, mediaByName, [
           `${fileName}.jpg`,
           `${fileName}.png`,
@@ -1730,7 +1898,35 @@ export function planBaChapterAssets(params: {
           missing.push({ kind: 'background', reference: fileName });
         }
       } else {
-        missing.push({ kind: 'background', reference: String(bgId) });
+        // Only skip proven source gaps and fileless render-target cues.
+        // Keep actual missing background assets fatal.
+        for (const [index, source] of rows.entries()) {
+          if (source.BGName !== bgId) continue;
+          const gap = knownGaps.find(
+            (g) => g.field === 'BGName' && g.row === index && g.value === bgId,
+          );
+          if (
+            !gap &&
+            !(
+              !bgRow &&
+              ((group === 2004403 && index === 54 && bgId === 1007327460) ||
+                (group === 1004305 && index === 158 && bgId === 3398713047))
+            )
+          ) {
+            missing.push({ kind: 'background', reference: String(bgId) });
+            break;
+          }
+          (assets.sourceGaps ??= []).push(
+            gap ?? {
+              group,
+              row: index,
+              field: 'BGName',
+              value: bgId,
+              reason:
+                'The authored background ID is absent from the background table. Keep the preceding background.',
+            },
+          );
+        }
       }
     }
 
@@ -1760,6 +1956,25 @@ export function planBaChapterAssets(params: {
             loopStart: Number(bgmRow?.LoopStartTime ?? 0),
             loopEnd: Number(bgmRow?.LoopEndTime ?? 0),
           };
+        } else if (
+          region === 'gl' &&
+          bgmId === 1 &&
+          bgmPath === 'Audio/BGM/Theme_01' &&
+          [32200, 33160, 33190].includes(group)
+        ) {
+          // The Global database names Theme_01, but its release manifest
+          // omits this track. A supplied original still takes precedence.
+          for (const [index, source] of rows.entries()) {
+            if (source.BGMId === bgmId)
+              (assets.sourceGaps ??= []).push({
+                group,
+                row: index,
+                field: 'BGMId',
+                value: bgmId,
+                reason:
+                  'Theme_01 is missing from the Global catalog. This section will play without music.',
+              });
+          }
         } else {
           missing.push({ kind: 'bgm', reference: bgmPath });
         }
@@ -1784,7 +1999,9 @@ export function planBaChapterAssets(params: {
         `Audio/SFX/${soundName}.wav`,
         `${soundName}.ogg`,
       ]);
-      const pack = params.soundPacks?.get(soundName);
+      const pack =
+        params.soundPacks?.get(soundName) ??
+        params.soundPacks?.get(soundName.toLowerCase());
       if (entry) {
         const inputId = addInput(entry, 'sound');
         const outUrl = `${prefix}/sfx_${encodeURIComponent(soundName)}.ogg`;
@@ -1801,12 +2018,30 @@ export function planBaChapterAssets(params: {
           kind: 'vorbis',
           input: addInput(pack.entry, 'sound'),
           member: pack.member,
-          name: soundName,
+          name: pack.clipName ?? soundName,
           url,
         });
         assets.sounds[soundName] = url;
       } else {
         missing.push({ kind: 'sound', reference: soundName });
+      }
+    }
+
+    const popup = row.PopupFileName;
+    if (typeof popup === 'string' && popup && !seenPopups.has(popup)) {
+      seenPopups.add(popup);
+      const entry = findMediaEntry(mediaByPath, mediaByName, [
+        'UIs/03_Scenario/04_ScenarioImage/' + popup + '.png',
+      ]);
+      if (entry) {
+        const url = prefix + '/popups/' + encodeURIComponent(popup) + '.png';
+        outputs.push({
+          kind: 'copy',
+          url,
+          input: addInput(entry, 'popup'),
+          mime: 'image/png',
+        });
+        assets.popups[popup] = url;
       }
     }
 
@@ -1860,6 +2095,23 @@ export function planBaChapterAssets(params: {
     }
   }
 
+  planLiveEffects(
+    rows,
+    bundleCatalog,
+    mediaCatalog.some((entry) => entry.url.startsWith('https://')),
+    prefix,
+    (entry) => addInput(entry, 'effect'),
+    outputs,
+    assets.effects,
+  );
+  planLiveEmotions(
+    rows,
+    bundleCatalog,
+    prefix,
+    (entry) => addInput(entry, 'emotion'),
+    outputs,
+    assets.emotions,
+  );
   const charactersPlan = planCharacters(
     seenActors,
     characters,
@@ -1870,7 +2122,13 @@ export function planBaChapterAssets(params: {
     reuseTableIndexes,
   );
   assets.characters = charactersPlan.assets;
-  return { inputs, outputs, assets, missing, models: charactersPlan.models };
+  return {
+    inputs,
+    outputs,
+    assets,
+    missing,
+    models: [...charactersPlan.models, ...backgroundModels.values()],
+  };
 }
 
 export interface DynamicBaImportOptions {
@@ -1983,32 +2241,55 @@ async function installDynamicBaChapter(
     (recipe.mediaCatalogUrl || recipe.bundleCatalogUrl) &&
     (desktopPrepare || options.fetchImpl)
   ) {
-    const catalogs = { ...options, sharing: { batch, recipe } };
-    // Release this chapter's other subscription if either catalog fails.
-    const stop = new AbortController();
-    const reading = AbortSignal.any([signal, stop.signal]);
-    try {
-      [mediaCatalog, bundleCatalog] = await Promise.all([
-        recipe.mediaCatalogUrl
-          ? fetchAssetCatalog(
-              'media',
-              recipe.mediaCatalogUrl,
-              recipe.resourceBaseUrl,
+    if (
+      recipe.region === 'gl' &&
+      recipe.resourceBaseUrl === globalSnapshotRoot &&
+      recipe.mediaCatalogUrl ===
+        globalSnapshotRoot + '/MediaResources/Catalog/MediaCatalog.json'
+    ) {
+      [mediaCatalog, bundleCatalog] = await batch.readGlobal(
+        globalManifestUrl,
+        recipe,
+        options,
+        signal,
+        (reading) =>
+          loadGlobalCatalog(() =>
+            fetchAllowlistedJson(
+              globalManifestUrl,
+              options.fetchImpl,
+              options.desktopFetch,
               reading,
-              catalogs,
-            )
-          : [],
-        recipe.bundleCatalogUrl
-          ? fetchBaBundleCatalog(
-              recipe.resourceBaseUrl,
-              recipe.bundleCatalogUrl,
-              reading,
-              catalogs,
-            )
-          : [],
-      ]);
-    } finally {
-      stop.abort();
+            ),
+          ),
+      );
+    } else {
+      const catalogs = { ...options, sharing: { batch, recipe } };
+      // Release this chapter's other subscription if either catalog fails.
+      const stop = new AbortController();
+      const reading = AbortSignal.any([signal, stop.signal]);
+      try {
+        [mediaCatalog, bundleCatalog] = await Promise.all([
+          recipe.mediaCatalogUrl
+            ? fetchAssetCatalog(
+                'media',
+                recipe.mediaCatalogUrl,
+                recipe.resourceBaseUrl,
+                reading,
+                catalogs,
+              )
+            : [],
+          recipe.bundleCatalogUrl
+            ? fetchBaBundleCatalog(
+                recipe.resourceBaseUrl,
+                recipe.bundleCatalogUrl,
+                reading,
+                catalogs,
+              )
+            : [],
+        ]);
+      } finally {
+        stop.abort();
+      }
     }
     signal.throwIfAborted();
   }
@@ -2043,7 +2324,10 @@ async function installDynamicBaChapter(
   }
   const downloadDiagnostics: CompilerDiagnostic[] = plan.missing.map((m) => ({
     code: `missing-${m.kind}`,
-    detail: `Unresolved ${m.kind}: ${m.reference}`,
+    detail:
+      m.kind === 'movie-soundtrack'
+        ? `Video has no soundtrack. Include ${m.reference} in the imported folder.`
+        : `Unresolved ${m.kind}: ${m.reference}`,
   }));
   const workerRecipe = {
     version: 2,

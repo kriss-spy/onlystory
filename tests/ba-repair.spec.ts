@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { emptyData } from '../src/model';
+test.use({ serviceWorkers: 'allow' });
 
 test('desktop repairs a partial live chapter once online and respects removed stories', async ({
   page,

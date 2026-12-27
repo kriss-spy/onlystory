@@ -153,3 +153,22 @@ it('restores characters, movement and audio without sharing mutable state', () =
   expect(first.actors['린'].position).toBe(1);
   expect(second.music).toBe(9);
 });
+
+it('continues the scene after accepting an unsupported background effect warning', () => {
+  for (const BGEffect of [3158805047, 4089754957, 819177196]) {
+    const state = applyBaRow(initialBaState(), {
+      ...baseRow,
+      BGEffect,
+      BGName: 42,
+    });
+    expect(state.effect).toBe(0);
+    expect(state.background).toBe(42);
+  }
+});
+
+it('retains the authored snowstorm and gray ash effects in scene state', () => {
+  for (const BGEffect of [413824252, 3388213932])
+    expect(applyBaRow(initialBaState(), { ...baseRow, BGEffect }).effect).toBe(
+      BGEffect,
+    );
+});

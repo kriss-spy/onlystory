@@ -466,9 +466,13 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
               },
             ],
           ],
+          [
+            990503,
+            [{ GroupId: 990503, ScriptKr: '#wait;1000', TextJp: '続き' }],
+          ],
         ] as [number, Record<string, any>[]][],
         // Includes an existing episode (990501) so event ordering stays at 2!
-        allGroupIds: [990501, 990502],
+        allGroupIds: [990501, 990502, 990503],
         characters: [{ NameKR: '아로나', NameJP: 'アロナ' }],
         localizeEntries: [
           [scriptNameHash('Event_Name_900'), 'テストイベント'],
@@ -477,11 +481,14 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
         eventSeasons: [{ EventContentId: 900, Name: 'Event_Name_900' }],
         eventScenarios: [
           { Id: 1, EventContentId: 900, ScenarioGroupId: [990501, 990502] },
+          { Id: 2, EventContentId: 900, ScenarioGroupId: [990503] },
         ],
+        eventPairs: [[990502, 990503]] as [number, number][],
+        videos: [{ Id: 44, VideoPath: ['Scenario/Main/Chapter44'] }],
         backgrounds: [],
         bgm: [],
         transitions: [],
-        totalGroupsInDb: 2,
+        totalGroupsInDb: 3,
       };
     });
 
@@ -502,7 +509,13 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(ep?.story).toBe('テストイベント');
     expect(ep?.title).toBe('ネイティブ抽出テスト');
     expect(ep?.order).toBe(2);
-    expect(getDynamicRecipe('ba-jp-990502')?.kind).toBe('ba-live');
+    expect(ep?.content?.continuation).toEqual({ group: 990503, offset: 1 });
+    expect(getDynamicRecipe('ba-jp-990502')).toMatchObject({
+      kind: 'ba-live',
+      cachedTables: {
+        videos: [{ Id: 44, VideoPath: ['Scenario/Main/Chapter44'] }],
+      },
+    });
 
     // A subsequent sync forwards already-discovered group IDs in existingGroups so
     // the main process skips decoding and transferring known chapters.
@@ -513,7 +526,9 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       extractBaCatalog: mockExtract,
     });
     expect(mockExtract).toHaveBeenCalledTimes(1);
-    expect(mockExtract.mock.calls[0][0].existingGroups).toContain(990502);
+    expect(mockExtract.mock.calls[0][0].existingGroups).toEqual(
+      expect.arrayContaining([990502, 990503]),
+    );
 
     // Verify key-rotation error message matches the JS fallback path.
     mockExtract.mockRejectedValueOnce(
@@ -1454,4 +1469,41 @@ it('shares both catalogs when queued chapters fail during asset planning', async
   } finally {
     await resetUserCatalogForTests();
   }
+});
+
+it('binds newer scenario sounds and case-sensitive clip names to the original script key', async () => {
+  const { liveSoundPacks } = await import('./ba/live-sounds');
+  const members = [
+    'audio-sfx_scenarioeffect-_mxload-audio-2026-10-29_assets_all_111.bundle',
+    'prologgroup-assets-_mx-addressableasset-audio-sfx_scenarioeffect-_mxprolog-2025-07-02_assets_all_222.bundle',
+  ];
+  const bundleCatalog = parseBaBundleCatalog(
+    {
+      FullPatchPacks: [
+        {
+          PackName: 'FullPatch_589.zip',
+          PackSize: 20,
+          Crc: 2,
+          BundleFiles: members.map((Name) => ({ Name })),
+        },
+      ],
+    },
+    'https://prod-clientpatch.bluearchiveyostar.com/test',
+  );
+  const plan = planBaChapterAssets({
+    group: 990001,
+    rows: [
+      { ScriptKr: '', Sound: 'SE_SpreadFan_02' },
+      { ScriptKr: '', Sound: 'SE_Footstep_02' },
+    ],
+    characters: [],
+    bundleCatalog,
+    mediaCatalog: [],
+    soundPacks: liveSoundPacks(bundleCatalog),
+  });
+  expect(plan.outputs).toEqual([
+    expect.objectContaining({ name: 'SE_SpreadFan_02' }),
+    expect.objectContaining({ name: 'SE_FootStep_02' }),
+  ]);
+  expect(plan.assets.sounds.SE_Footstep_02).toBeTruthy();
 });

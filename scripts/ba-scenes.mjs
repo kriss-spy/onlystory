@@ -1,3 +1,8 @@
+import {
+  fadeOne,
+  restoreLiveFade,
+} from '../src/playback/ba/live-transitions.ts';
+import { actorCueCorrections } from '../src/playback/ba/actor-cues.ts';
 import emotionNames from '../src/playback/ba/emotions.json' with { type: 'json' };
 import emotionGaps from '../src/playback/ba/emotion-gaps.json' with { type: 'json' };
 import expressionGaps from '../src/playback/ba/expression-gaps.json' with { type: 'json' };
@@ -25,9 +30,34 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
       row === undefined ? { code, detail } : { code, row, detail },
     );
   };
+  const sourceCorrections = [
+    ...baSourceCorrections(source.GroupId),
+    ...actorCueCorrections(source.GroupId, source.content),
+  ];
   source = applyBaSourceCorrections(source);
+  if (tolerant && source.GroupId === 11080)
+    source = {
+      ...source,
+      content: restoreLiveFade(
+        source.GroupId,
+        source.content,
+        assets.transitions?.[fadeOne],
+      ),
+    };
   if (assets.version !== 1 || (assets.region !== 'JP' && !tolerant))
     throw new Error('Invalid JP asset manifest.');
+  // BlurRT renders the previous backdrop through a filter, without a media file.
+  if (assets.blurBackgrounds?.length) {
+    const blur = new Set(assets.blurBackgrounds);
+    source = {
+      ...source,
+      content: source.content.map((row) =>
+        blur.has(row.BGName)
+          ? { ...row, BGName: 0, blurBackground: true }
+          : row,
+      ),
+    };
+  }
   const characters = assets.characters ?? {};
   const warnings = [];
   if (!tolerant) validateBaSourceGaps(source, assets.sourceGaps);
@@ -61,7 +91,18 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
         }
       }
     }
-    if (row.BGMId && row.BGMId !== 999 && !assets.music?.[row.BGMId]) {
+    if (
+      row.BGMId &&
+      row.BGMId !== 999 &&
+      !assets.music?.[row.BGMId] &&
+      !matchingBaSourceGap(
+        assets.sourceGaps,
+        source.GroupId,
+        index,
+        'BGMId',
+        row.BGMId,
+      )
+    ) {
       if (tolerant) {
         recordDiagnostic(
           'missing-bgm',
@@ -89,7 +130,7 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
         if (
           !['', 'fade', 'fade_white', 'bgoverlap'].includes(transition[key]) &&
           !(
-            ['1', '2', '9'].includes(transition[key]) &&
+            ['1', '2', '7', '8', '9'].includes(transition[key]) &&
             /^Effect\/UI\/BGFX\/UI_FX_HorSwipe_(?:LtoR|RtoL|M)_(?:In|Out)$/.test(
               transition[key + 'Resource'] ?? '',
             )
@@ -193,17 +234,25 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
         !declared.reason?.trim()
       ) {
         if (tolerant) {
-          recordDiagnostic(
-            'unsupported-cutscene',
-            index,
-            `Undeclared BA 3D cutscene: ${cutscene}`,
-          );
+          // Use the same localized notice for preflight and playback.
+          // The warning retains the exact Unity path and source row.
+          const reason =
+            'Original Unity 3D cutscene is not supported by this reader.';
+          recordDiagnostic('unsupported-cutscene', index, reason);
+          // Supply the same explicit capability declaration the renderer
+          // expects after the reader accepts the preflight warning.
+          assets = {
+            ...assets,
+            cutscenes: {
+              ...assets.cutscenes,
+              [cutscene]: { supported: false, reason },
+            },
+          };
           warnings.push({
             type: 'unsupported-cutscene',
             row: index,
             path: cutscene,
-            reason:
-              'Native 3D cutscene is unavailable in dynamic best-effort playback.',
+            reason,
           });
         } else {
           throw new Error(
@@ -292,7 +341,11 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
         !characters[action].invisible
       ) {
         const asset = characters[action];
-        const resolution = resolveBaExpression(value, asset.expressionNames);
+        const resolution = resolveBaExpression(
+          value,
+          asset.expressionNames,
+          asset.model,
+        );
         if (resolution.mode === 'hold') {
           const isDeclaredGap = expressionGaps.some(
             (gap) =>
@@ -368,7 +421,9 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
         }
         if (
           action === 'fx' &&
-          !['{shot}', 'nkultra', 'nkultrabreak'].includes(value)
+          !['{shot}', 'nkultra', 'nkultrabreak', 'glitch', '{Kei}'].includes(
+            value,
+          )
         ) {
           const isDeclaredGap = matchingBaSourceGap(
             assets.sourceGaps,
@@ -415,9 +470,7 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
     steps,
     ...(chapter.rowLocales ? { rowLocales: chapter.rowLocales } : {}),
     assets,
-    ...(baSourceCorrections(source.GroupId).length
-      ? { sourceCorrections: baSourceCorrections(source.GroupId) }
-      : {}),
+    ...(sourceCorrections.length ? { sourceCorrections } : {}),
     ...(warnings.length ? { warnings } : {}),
     ...(diagnostics.length ? { diagnostics } : {}),
   };
@@ -426,6 +479,9 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
 export function compileBaSceneSteps(source, chapter, options = {}) {
   const tolerant = options?.tolerant === true;
   source = applyBaSourceCorrections(source);
+  // Command-only timeline and touch cues can have their own nodes. They
+  // must not also play when leaving an earlier passage on the same branch.
+  const nodeRows = new Set(chapter.nodes.map((node) => node.source?.row));
   let previous = -1;
   const steps = chapter.nodes.map((node) => {
     const row = node.source?.row ?? source.content.length - 1;
@@ -448,7 +504,7 @@ export function compileBaSceneSteps(source, chapter, options = {}) {
       for (let i = row + 1; i < source.content.length; i++) {
         const data = source.content[i];
         if (data.SelectionGroup !== selection) break;
-        if (data.TextJp.trim()) {
+        if (nodeRows.has(i)) {
           afterRows.length = 0;
           break;
         }

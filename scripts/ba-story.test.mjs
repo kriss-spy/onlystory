@@ -282,3 +282,76 @@ test('compileStory tolerant mode collects structured diagnostics and preserves d
   assert.ok(codes.has('unresolved-speaker'));
   assert.ok(codes.has('missing-response-branch'));
 });
+
+test('rejoins a nested response that resumes after a sibling branch', () => {
+  const chapter = compileStory(
+    {
+      GroupId: 11000,
+      content: [
+        row('[s1] A\n[s2] B', '[s1] A\n[s2] B'),
+        row('[ns4] C', '[ns4] C', 1),
+        row('#na;C', 'C', 4),
+        row('[ns8] D', '[ns8] D', 2),
+        row('#na;shared', 'shared', 4),
+        row('#na;shared', 'shared', 8),
+        row('#na;join', 'join'),
+      ],
+    },
+    names,
+  );
+  const nodes = chapter.nodes;
+  assert.equal(nodes[2].next, '11000:4');
+  assert.equal(nodes[3].choices[0].next, '11000:5');
+  assert.equal(nodes[4].next, '11000:6');
+  assert.equal(nodes[5].next, '11000:6');
+});
+
+test('localized quizzes return wrong answers to the question and let the right answer exit', () => {
+  const chapter = compileStory(
+    {
+      GroupId: 11000,
+      content: [
+        row('#jumppivot;1'),
+        row('#Q;린;Q\n[as1] A\n[as2] B', '質問\n[as1] あ\n[as2] い'),
+        row('#na;A', '違う', 1),
+        row('#jump;1', '', 1),
+        row('#na;B', '正しい', 2),
+        row('#na;join', '合流'),
+      ],
+    },
+    names,
+  );
+  const [quiz, wrong, right, join] = chapter.nodes;
+  assert.equal(quiz.text.ja, '質問');
+  assert.deepEqual(
+    quiz.choices.map((x) => x.label.ja),
+    ['あ', 'い'],
+  );
+  assert.equal(wrong.next, quiz.id);
+  assert.equal(right.next, join.id);
+});
+test('uses translated labels with malformed localized numbering and the script branch IDs', () => {
+  const data = source();
+  data.content[2].TextJp = '[ n s] はい\n[ n s] いいえ';
+  const quiz = compileStory(data, names, { tolerant: true }).nodes[1];
+  assert.deepEqual(
+    quiz.choices.map((c) => [c.label.ja, c.next]),
+    [
+      ['はい', '11000:3'],
+      ['いいえ', '11000:4'],
+    ],
+  );
+});
+
+test('accepts whitespace around translated choice numbers without changing routing', () => {
+  const data = source();
+  data.content[2].TextJp = '[s 1 ] はい\n[s2] いいえ';
+  const quiz = compileStory(data, names).nodes[1];
+  assert.deepEqual(
+    quiz.choices.map((c) => [c.label.ja, c.next]),
+    [
+      ['はい', '11000:3'],
+      ['いいえ', '11000:4'],
+    ],
+  );
+});

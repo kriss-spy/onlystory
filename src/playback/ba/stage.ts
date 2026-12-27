@@ -271,8 +271,11 @@ export class BaStage {
         throw new Error(`Original character unavailable: ${actor.name}`);
       if (
         actor.requestedFace &&
-        resolveBaExpression(actor.requestedFace, this.expressions[actor.name])
-          .mode === 'hold'
+        resolveBaExpression(
+          actor.requestedFace,
+          this.expressions[actor.name],
+          this.assets.characters[actor.name].model,
+        ).mode === 'hold'
       )
         this.expressionWarnings.add(
           `${this.assets.characters[actor.name].model}: missing expression ${actor.requestedFace}; kept previous expression`,
@@ -304,6 +307,13 @@ export class BaStage {
       }
     }
     this.presentation.show(state, instant, this.reduced, this.textSpeed);
+    const baseFilter = this.background.style.filter.replace(
+      / ?blur\(8px\)$/,
+      '',
+    );
+    this.background.style.filter = state.blurBackground
+      ? (baseFilter + ' blur(8px)').trim()
+      : baseFilter;
     this.host.dataset.characters = Object.values(state.actors)
       .filter((a) => a.visible)
       .map((a) => `${this.assets.characters[a.name].model}:${a.face}`)
@@ -427,6 +437,9 @@ export class BaStage {
       if (actor.action === 'al') x += (1 - elapsed) * width;
       if (actor.action === 'ar') x -= (1 - elapsed) * width;
     }
+    const glitch = actor.fx === 'glitch' && !this.reduced && elapsed < 0.7;
+    if (glitch)
+      x += Math.sign(Math.sin(elapsed * 62)) * 14 * (1 - elapsed / 0.7);
     model.skeleton.x = x;
     model.skeleton.y = y;
     const signal = this.assets.characters[actor.name].signal || actor.signal;
@@ -437,6 +450,7 @@ export class BaStage {
       signal ? 1 : light,
       signal ? 0.9 : 1,
     );
+    if (glitch) model.skeleton.color.a *= 0.75 + 0.2 * Math.cos(elapsed * 83);
     if (!this.reduced && elapsed < 0.6) {
       if (actor.action === 'a')
         model.skeleton.color.a *= Math.min(1, elapsed / 0.25);

@@ -3,7 +3,7 @@ import jp from '../../../scripts/ba-jp-schema-1.73.json' with { type: 'json' };
 
 // Same versioned originals as the bundled JP and Global import recipes.
 const glInfo = 'https://nxm-eu-bagl.nexon.com/patch/server_info.json';
-const glRoot =
+export const glRoot =
   'https://ba.dn.nexoncdn.co.kr/com.nexon.bluearchive/14458de2094747e5/Preload';
 const jpRoot =
   'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi';

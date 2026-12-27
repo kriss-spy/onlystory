@@ -4980,3 +4980,29 @@ input[type='file'].sr-only,
   border-radius: 3px;
   color: inherit;
 }
+
+.ba-integrity-issues {
+  max-height: 36dvh;
+  overflow: auto;
+  margin-block: 16px;
+  padding-inline-start: 1.25rem;
+  text-align: start;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ba-integrity-issues li + li {
+  margin-top: 8px;
+}
+
+.story-choices:has(.ba-quiz-question) {
+  max-height: 76%;
+  overflow-y: auto;
+}
+.ba-quiz-question {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--raised);
+  border-radius: 10px;
+  font-size: var(--reader-font-size, 20px);
+  line-height: 1.5;
+}

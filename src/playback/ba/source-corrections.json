@@ -25,6 +25,7 @@
     "row": 79,
     "from": "3;나기사:01",
     "to": "3;나기사;01",
+    "accepted": "3;나기사;03",
     "evidence": "Official ScriptKr substitutes a colon for the name/expression delimiter. Adjacent Nagisa rows and ScenarioCharacterName CharacterName 1411364443 use 나기사. No Japanese dialogue or flow changes."
   },
   {

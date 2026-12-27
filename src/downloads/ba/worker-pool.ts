@@ -10,6 +10,7 @@ export interface WorkerLike {
 export interface BaWorkerPoolOptions {
   maxWorkers?: number;
   idleMs?: number;
+  chapterInactivityMs?: number;
   createWorker?: () => WorkerLike;
 }
 
@@ -120,6 +121,7 @@ async function previousFiles(
 export class BaWorkerPool {
   readonly maxWorkers: number;
   private readonly idleMs: number;
+  private readonly chapterInactivityMs: number;
   private readonly createWorker: () => WorkerLike;
   private readonly workers = new Set<PooledWorker>();
   private readonly taskQueue: PendingTask[] = [];
@@ -128,6 +130,7 @@ export class BaWorkerPool {
 
   constructor(options: BaWorkerPoolOptions = {}) {
     this.maxWorkers = Math.max(1, options.maxWorkers ?? defaultMaxWorkers());
+    this.chapterInactivityMs = options.chapterInactivityMs ?? 300_000;
     this.idleMs = options.idleMs ?? 120_000;
     this.createWorker = options.createWorker ?? createDefaultWorker;
   }
@@ -206,10 +209,9 @@ export class BaWorkerPool {
   }
 
   private drainQueue() {
-    while (this.orchestratorWaiters.length > 0) {
-      const waiter = this.orchestratorWaiters.shift()!;
-      waiter();
-    }
+    // Waiters that find no free slot requeue themselves. Visiting a requeued
+    // waiter in this pass would spin forever and prevent the next worker reply.
+    for (const wake of this.orchestratorWaiters.splice(0)) wake();
     while (this.taskQueue.length > 0) {
       const slot = this.acquireWorker();
       if (!slot) return;
@@ -339,11 +341,6 @@ export class BaWorkerPool {
     const writtenKeys = new Set<string>();
     const helperWorkers = Math.max(0, this.maxWorkers - 1);
 
-    const recordWritten = (url: string) => {
-      writtenKeys.add(url);
-      callbacks.onWritten?.(url);
-    };
-
     const rollbackWritten = async () => {
       if (!writtenKeys.size || typeof caches === 'undefined') return;
       try {
@@ -361,23 +358,45 @@ export class BaWorkerPool {
     };
 
     return new Promise<T>((resolve, reject) => {
+      // A silent worker can otherwise occupy the single extraction slot forever.
+      // Count helper writes too, so large chapters have no total time limit.
+      let timer: ReturnType<typeof setTimeout>;
+      const recordWritten = (url: string) => {
+        activity();
+        writtenKeys.add(url);
+        callbacks.onWritten?.(url);
+      };
+
       let settled = false;
       const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         signal.removeEventListener('abort', onAbort);
         fn();
       };
-      const onAbort = () =>
+      const stop = (reason: Error) =>
         finish(() => {
-          helperAbort.abort(
-            signal.reason ?? new DOMException('Import canceled', 'AbortError'),
-          );
+          helperAbort.abort(reason);
           this.evictWorker(slot);
-          void rollbackWritten().then(() =>
-            reject(new DOMException('Import canceled', 'AbortError')),
-          );
+          void rollbackWritten().then(() => reject(reason));
         });
+      const onAbort = () =>
+        stop(new DOMException('Import canceled', 'AbortError'));
+      const activity = () => {
+        if (settled) return;
+        clearTimeout(timer);
+        timer = setTimeout(
+          () =>
+            stop(
+              Error(
+                'The story importer stopped responding. Retry the download to reuse verified files.',
+              ),
+            ),
+          this.chapterInactivityMs,
+        );
+      };
+      activity();
       signal.addEventListener('abort', onAbort, { once: true });
       if (signal.aborted) {
         onAbort();
@@ -385,16 +404,11 @@ export class BaWorkerPool {
       }
 
       slot.worker.onerror = (event) =>
-        finish(() => {
-          helperAbort.abort(Error(event.message || 'Worker crashed'));
-          this.evictWorker(slot);
-          void rollbackWritten().then(() =>
-            reject(Error(event.message || 'The importer could not start.')),
-          );
-        });
+        stop(Error(event.message || 'The importer could not start.'));
 
       slot.worker.onmessage = ({ data }) => {
         if (data.jobId && data.jobId !== jobId) return;
+        activity();
         if (data.type === 'progress') {
           callbacks.onProgress(data);
         } else if (data.type === 'written') {

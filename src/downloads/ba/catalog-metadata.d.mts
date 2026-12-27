@@ -1,3 +1,4 @@
+export const glRoot: string;
 export const jpRelease: string;
 export const jpInfo: string;
 export const jpSnapshot: { resourceBaseUrl: string; version: string };

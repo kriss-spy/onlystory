@@ -1,3 +1,4 @@
+import { migrateContinuationProgress } from './downloads/ba-continuation-progress';
 import { PjskSourceChangedError } from './downloads/pjsk-recipe';
 import {
   createContext,
@@ -44,7 +45,10 @@ import {
 } from './downloads/startup-sync';
 import type { BaRegion } from './downloads/ba-config';
 import { loadEpisode, episodeById } from './content';
-import { verifyBaInstallation } from './downloads/ba/completeness';
+import {
+  verifyBaInstallation,
+  verifyBaReader,
+} from './downloads/ba/completeness';
 import { canRepairBa } from './downloads/ba/repair';
 import {
   HISTORY_KEY,
@@ -91,6 +95,9 @@ export const isInstalled = (data: AppData, episode: Episode) => {
   return (
     data.installed[episode.id] === true &&
     !!installation &&
+    installation.baIntegrity !== 'failed' &&
+    (!episode.content?.continuation ||
+      installation.files.includes(episode.content.url)) &&
     installation.voices.includes(p.voice) &&
     (!installation.variants ||
       installation.variants.includes(`${p.textVariant}:${p.voice}`))
@@ -183,6 +190,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     getCatalogSyncSnapshot,
   );
   const [data, setData] = useState<AppData>(load);
+  useEffect(() => {
+    setData((old) => migrateContinuationProgress(old, userCatalog.episodes));
+  }, [userCatalog.episodes]);
   const latestData = useRef(data);
   latestData.current = data;
   const [notice, setNotice] = useState<Notice | null>(() =>
@@ -374,10 +384,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
             )
               continue;
             installed[id] = false;
-            if (repair)
+            if (repair || episodeById(id)?.content?.format === 'ba-text-v1')
               installations[id] = {
                 ...(installations[id] ?? { files: [], voices: [] }),
-                repairPending: true,
+                baIntegrity: 'failed',
+                repairPending: repair,
               };
           }
           return { ...old, installed, installations };
@@ -519,6 +530,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           releaseLibrary = await acquireLibraryLock(controller.signal);
           const cache = await caches.open(CACHE_NAME);
           let directFiles: string[] | undefined;
+          let baIntegrity: 'verified' | 'warning' | undefined;
           if (isDynamicBa(episode)) {
             const { importDynamicBaChapter } =
               await import('./downloads/ba-live');
@@ -605,14 +617,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           const directBa =
             directFiles && episode.content?.format === 'ba-text-v1';
-          if (directBa && directFiles) {
-            bytes = total = await verifyBaInstallation(
-              cache,
-              catalogEpisode,
-              directFiles,
-              controller.signal,
-            );
-          }
           if (
             directBa ||
             episode.content?.format === 'pjsk-text-v1' ||
@@ -812,6 +816,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
           for (const res of workerResults)
             if (res.status === 'rejected') throw res.reason;
           controller.signal.throwIfAborted();
+          if (
+            episode.content?.format === 'ba-text-v1' &&
+            episode.content.sceneUrl
+          ) {
+            setTransfers((old) => ({
+              ...old,
+              [episode.id]: {
+                ...old[episode.id],
+                message: 'Checking story integrity',
+                fraction: 0.99,
+              },
+            }));
+            baIntegrity = 'verified';
+            bytes = total = await verifyBaReader(
+              cache,
+              episodeById(catalogEpisode.id) ?? catalogEpisode,
+              paths,
+              controller.signal,
+              (warnings) => {
+                if (warnings.length) baIntegrity = 'warning';
+              },
+            );
+            controller.signal.throwIfAborted();
+          }
           const compactInventory =
             episode.game === 'pjsk' && !!episode.acquisition;
           const installationPaths = compactInventory
@@ -826,6 +854,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 installations: {
                   ...old.installations,
                   [episode.id]: {
+                    ...(baIntegrity ? { baIntegrity } : {}),
                     files: [
                       ...new Set([
                         ...(compactInventory ||
@@ -1095,7 +1124,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           'This backup is too large. Choose a file smaller than 10 MB.',
         );
       const imported = parseData(JSON.parse(await file.text()));
-      setData((old) => mergeData(old, imported));
+      setData((old) =>
+        mergeData(
+          old,
+          migrateContinuationProgress(
+            imported,
+            getUserCatalogSnapshot().episodes,
+          ),
+        ),
+      );
       notify('Backup merged. Newer progress and device downloads were kept.');
     },
     [notify],

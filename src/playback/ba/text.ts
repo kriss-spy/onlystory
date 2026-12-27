@@ -25,6 +25,9 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
   const ids = new Set<string>();
   const group = episode.id.replace(/^ba-(?:jp|gl)-/, '');
   const liveMedia = episode.id.startsWith('ba-gl-') ? 'ba-gl' : 'ba-live';
+  const liveVideo = new RegExp(
+    `^/private/${liveMedia}/(\\d+)/media/videos/[A-Za-z0-9_-]+\\.mp4$`,
+  );
   const liveVoice = new RegExp(
     `^/private/${liveMedia}/(\\d+)/media/voice_[A-Za-z0-9_-]+\\.ogg$`,
   );
@@ -48,9 +51,12 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
       node.scene.actors.length ||
       (node.kind === 'video'
         ? !node.video ||
-          !/^\/private\/ba-jp\/(?:\d+|shared)\/media\/videos?\/[A-Za-z0-9_-]+\.mp4$/.test(
-            node.video,
-          )
+          !(live
+            ? episode.content?.sceneUrl &&
+              liveVideo.exec(node.video)?.[1] === group
+            : /^\/private\/ba-jp\/(?:\d+|shared)\/media\/videos?\/[A-Za-z0-9_-]+\.mp4$/.test(
+                node.video,
+              ))
         : node.video) ||
       (node.voice &&
         (!episode.content?.sceneUrl ||
@@ -106,6 +112,17 @@ export function decodeBaChapter(input: unknown, episode: Episode): Episode {
   const reachable = new Set<string>();
   const byId = new Map(value.nodes.map((n) => [n.id, n]));
   const visit = (id: string, active: Set<string>) => {
+    // A localized quiz can return to its manual choice after a wrong answer.
+    // Continue checking every exit, including the path to the ending.
+    const targetNode = byId.get(id)!;
+    if (
+      active.has(id) &&
+      targetNode.kind === 'choice' &&
+      targetNode.text.ja?.trim() &&
+      !targetNode.scene.autoAdvance &&
+      targetNode.choices!.some((choice) => !active.has(choice.next))
+    )
+      return;
     if (active.has(id))
       throw new Error('The BA chapter contains a control-flow cycle.');
     if (reachable.has(id)) return;

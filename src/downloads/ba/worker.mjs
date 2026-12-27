@@ -27,9 +27,23 @@ import {
   sha256 as sha,
 } from './output-cache.mjs';
 import { encodePng } from './png.mjs';
-import { extractLiveSpine } from './live-spine.ts';
+import { extractLiveSpine, backgroundAnimation } from './live-spine.ts';
 
 configure({ useWebWorkers: false });
+
+// Nexon lists raw Unity bundles. Expose that one verified file under its
+// original name to the same pooled and serial extraction paths as JP ZIPs.
+function openBundle(input, bytes) {
+  if (input.md5 && input.filename.endsWith('.bundle')) {
+    return {
+      getEntries: async () => [
+        { filename: input.filename, getData: async () => bytes.slice() },
+      ],
+      close: async () => {},
+    };
+  }
+  return new ZipReader(new Uint8ArrayReader(bytes));
+}
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
@@ -85,6 +99,7 @@ async function nativeConvert(output, inputs, jobId) {
         jobId,
         id,
         output: output.url,
+        visualOnly: output.visualOnly,
         kind: output.kind === 'audio' ? 'concat-audio' : output.kind,
         inputs: inputs.map((bytes, i) => ({
           bytes,
@@ -178,6 +193,12 @@ export async function processBundle({
 
     const env = load(payload);
     const decoded = new Map();
+    // Read the current NGUI atlas layout. Only the pinned member may fall
+    // back to published crop rectangles if its type tree is unavailable.
+    const sprites = targets.some((o) => o.sprite)
+      ? [...env.assets('MonoBehaviour')].find((a) => a.name === 'Emoji')?.data
+          .fields?.mSprites
+      : undefined;
     const textureJobs = [];
 
     for (const output of targets) {
@@ -249,8 +270,29 @@ export async function processBundle({
         let rgba = image.rgba,
           width = image.width,
           height = image.height;
-        if (output.crop) {
-          const c = output.crop;
+        const c = output.sprite
+          ? (sprites?.find((s) => s.name === output.sprite) ?? output.crop)
+          : output.crop;
+        if (output.sprite && !c) {
+          if (!tolerant)
+            throw Error('Missing emotion sprite: ' + output.sprite);
+          diagnostics.push({
+            code: 'missing-emotion-sprite',
+            detail: 'Missing BA emotion sprite: ' + output.sprite,
+          });
+          continue;
+        }
+        if (c) {
+          if (
+            ![c.x, c.y, c.width, c.height].every(Number.isSafeInteger) ||
+            c.x < 0 ||
+            c.y < 0 ||
+            c.width <= 0 ||
+            c.height <= 0 ||
+            c.x + c.width > image.width ||
+            c.y + c.height > image.height
+          )
+            throw Error('Invalid texture crop: ' + output.url);
           width = c.width;
           height = c.height;
           rgba = new Uint8Array(width * height * 4);
@@ -501,7 +543,10 @@ export async function run({
     const raw = originals.get(part.input);
     if (!raw) throw Error(`Missing original input ${part.input}`);
     if (!part.member) return raw.slice();
-    const zip = new ZipReader(new Uint8ArrayReader(raw));
+    const zip = openBundle(
+      recipe.inputs.find((i) => i.id === part.input),
+      raw,
+    );
     try {
       const entry = (await zip.getEntries()).find(
         (e) => e.filename === part.member,
@@ -649,7 +694,7 @@ export async function run({
           }
           throw Error(`Missing original input ${input.id}`);
         }
-        const zip = new ZipReader(new Uint8ArrayReader(rawArchive));
+        const zip = openBundle(input, rawArchive);
         try {
           const entries = await zip.getEntries();
           const entryByName = new Map(entries.map((e) => [e.filename, e]));
@@ -705,7 +750,7 @@ export async function run({
           }
           throw Error(`Missing original input ${input.id}`);
         }
-        const zip = new ZipReader(new Uint8ArrayReader(rawArchive));
+        const zip = openBundle(input, rawArchive);
         try {
           const entries = await zip.getEntries();
           const entryByName = new Map(entries.map((e) => [e.filename, e]));
@@ -801,8 +846,12 @@ export async function run({
     const assets = structuredClone(recipe.assets);
     if (recipe.inlineSource && tolerant && !recipe.requireComplete) {
       const available = new Set(produced.map((file) => file.url));
+      for (const collection of [assets.emotions, assets.effects, assets.popups])
+        for (const [name, url] of Object.entries(collection ?? {}))
+          if (!available.has(url)) delete collection[name];
       for (const [id, background] of Object.entries(assets.backgrounds)) {
-        if (!available.has(background.url)) delete assets.backgrounds[id];
+        if (background.renderer !== 'spine' && !available.has(background.url))
+          delete assets.backgrounds[id];
       }
     }
     for (const [index, plan] of models.entries()) {
@@ -812,16 +861,28 @@ export async function run({
         liveTotal,
       );
       const actors = plan.actors.map((name) => assets.characters[name]);
-      const base = actors[0];
+      const backgrounds = (plan.backgrounds ?? []).map(
+        (id) => assets.backgrounds[id],
+      );
+      const base = actors[0] ?? backgrounds[0];
       let model;
       try {
         model = await extractLiveSpine(plan, originalBytes, ensureTextureInit);
+        for (const bg of backgrounds)
+          bg.animation = backgroundAnimation(
+            bg.name,
+            bg.animation,
+            model.expressionNames,
+          );
       } catch (error) {
         if (!tolerant || recipe.requireComplete) throw error;
         diagnostics.push({
-          code: 'missing-character-model',
+          code: backgrounds.length
+            ? 'missing-background'
+            : 'missing-character-model',
           detail: plan.model + ': ' + error.message,
         });
+        for (const id of plan.backgrounds ?? []) delete assets.backgrounds[id];
         for (const actor of actors) {
           actor.invisible = true;
           actor.skeleton = actor.atlas = '';
@@ -845,6 +906,7 @@ export async function run({
       );
       for (const [i, page] of model.pages.entries())
         await write(pages[i], page.bytes, 'image/png');
+      for (const bg of backgrounds) bg.pages = pages;
       for (const actor of actors) {
         actor.pages = pages;
         actor.expressionNames = model.expressionNames;

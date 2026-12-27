@@ -272,7 +272,14 @@ export default function BaScene({
           .find((line) => line.startsWith('#timelineNS;'))
           ?.split(';')[1];
         if (timeline) {
-          const asset = program.assets.cutscenes?.[timeline];
+          const notice = program.warnings?.find(
+            (w) => w.type === 'unsupported-cutscene' && w.path === timeline,
+          );
+          const asset =
+            program.assets.cutscenes?.[timeline] ??
+            (notice?.reason
+              ? { supported: false, reason: notice.reason }
+              : undefined);
           if (!asset || asset.supported !== false)
             throw new Error(`Missing cutscene declaration: ${timeline}`);
           await new Promise<void>((resolve, reject) => {

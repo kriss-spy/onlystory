@@ -57,6 +57,9 @@ export function mainAtmospherePlan(id: number) {
   for (const name of names) {
     let filter = '';
     if (/^Shader_Gray/.test(name)) filter = 'grayscale(1)';
+    else if (name === 'Shader_Night_Vision')
+      filter =
+        'grayscale(1) sepia(1) saturate(4) hue-rotate(65deg) contrast(1.2)';
     else if (/^Shader_Sepia_brown/.test(name)) filter = 'sepia(1)';
     else if (/^BG_Filter_Flashback/.test(name))
       filter = 'saturate(.55) sepia(.18) contrast(.9) brightness(1.08)';
@@ -72,7 +75,7 @@ export function mainAtmospherePlan(id: number) {
     backgroundFilter: backgroundFilters.join(' '),
     characterFilter: characterFilters.join(' '),
     finite: names.some((name) =>
-      /Flash(?:_Sound)?$|Eye(?:Open|Close)$|TVTurnOff|GrowupLight|WaveShort|UnderFire/.test(
+      /Flash(?:_Sound)?$|Eye(?:Open|Close)$|TVTurnOff|GrowupLight|Wave|Teleport|Ricochet|UnderFire/.test(
         name,
       ),
     ),
@@ -174,7 +177,7 @@ function particles(
   reduced: boolean,
 ) {
   const snow = /Snow/.test(name);
-  const rain = /Rain/.test(name);
+  const rain = /rain/i.test(name);
   const ash = /Ash/.test(name);
   const cherry = /Cherry/.test(name);
   const fire = /Fire|Scatter/.test(name);
@@ -192,7 +195,9 @@ function particles(
         : ash
           ? name.includes('Red')
             ? '#f56936'
-            : '#242229'
+            : name.includes('Gray')
+              ? '#91959b'
+              : '#242229'
           : fire
             ? '#ffb74a'
             : '#e4efff';
@@ -388,7 +393,49 @@ export function mainAtmosphere(
       }
       continue;
     }
-    if (/WaveShort/.test(name)) {
+    if (
+      ['BG_Binocular', 'BG_Telescope', 'BG_Periscopic_Sight'].includes(name)
+    ) {
+      target.style.backgroundColor = '#080b10';
+      target.style.maskImage =
+        name === 'BG_Binocular'
+          ? 'radial-gradient(circle at 33% 50%, transparent 27%, black 30%), radial-gradient(circle at 67% 50%, transparent 27%, black 30%)'
+          : 'radial-gradient(circle, transparent 36%, black 39%)';
+      target.style.maskComposite = 'intersect';
+      if (name === 'BG_Periscopic_Sight') {
+        const reticle = layer(host, name + '-reticle');
+        reticle.style.background =
+          'linear-gradient(transparent calc(50% - 1px), #171a1b 50%, transparent calc(50% + 1px)), linear-gradient(90deg,transparent calc(50% - 1px),#171a1b 50%,transparent calc(50% + 1px))';
+      }
+      continue;
+    }
+    if (name === 'BG_Ricochet' || name === 'BG_Teleport') {
+      const teleport = name === 'BG_Teleport';
+      target.style.background = teleport
+        ? 'repeating-linear-gradient(90deg,transparent 0 2%,#83f8ff77 2.1% 2.25%,transparent 2.45% 4%), radial-gradient(ellipse,#cdfbffcc,transparent 70%)'
+        : 'linear-gradient(155deg, transparent 49%,#ffc562 49.8%,white 50%,transparent 50.3%)';
+      target.style.opacity = '0';
+      if (!instant)
+        animate(
+          host,
+          target,
+          [
+            {
+              transform: teleport ? 'scaleY(.05)' : 'translateX(-80%)',
+              opacity: 0,
+            },
+            { opacity: 0.85, offset: 0.38 },
+            {
+              transform: teleport ? 'scaleY(1.5)' : 'translateX(80%)',
+              opacity: 0,
+            },
+          ],
+          { duration: teleport ? 750 : 320, fill: 'both' },
+          reduced,
+        );
+      continue;
+    }
+    if (/Wave/.test(name)) {
       target.style.background =
         'radial-gradient(ellipse,transparent 40%,#fff9 49%,transparent 57%)';
       target.style.opacity = '0';
@@ -400,7 +447,7 @@ export function mainAtmosphere(
             { transform: 'scale(.05)', opacity: 0.6 },
             { transform: 'scale(2)', opacity: 0 },
           ],
-          { duration: 900, fill: 'both' },
+          { duration: name === 'BG_Wave_F' ? 1600 : 900, fill: 'both' },
           reduced,
         );
       continue;

@@ -287,6 +287,83 @@ describe('fast BA PNG encoder', () => {
 });
 
 describe('persistent BA worker pool', () => {
+  it('drains multiple waiting chapters one at a time on a single worker', async () => {
+    const worker: WorkerLike = {
+      onmessage: null,
+      onerror: null,
+      terminate: vi.fn(),
+      postMessage({ jobId, chapterId }: { jobId: string; chapterId: number }) {
+        queueMicrotask(() =>
+          worker.onmessage?.({
+            data: { type: 'complete', jobId, result: chapterId },
+          }),
+        );
+      },
+    };
+    const pool = new BaWorkerPool({
+      maxWorkers: 1,
+      idleMs: 0,
+      createWorker: () => worker,
+    });
+    const batch = [1, 2, 3].map((chapterId) =>
+      pool.runChapter(
+        { chapterId },
+        [],
+        { onProgress: vi.fn(), onConvert: vi.fn() },
+        new AbortController().signal,
+      ),
+    );
+    expect(await Promise.all(batch)).toEqual([1, 2, 3]);
+    expect(pool.stats.active).toBe(0);
+    pool.dispose();
+  });
+
+  it('evicts a stalled importer after inactivity and lets the next chapter run', async () => {
+    vi.useFakeTimers();
+    const workers: WorkerLike[] = [];
+    const pool = new BaWorkerPool({
+      maxWorkers: 1,
+      idleMs: 0,
+      chapterInactivityMs: 100,
+      createWorker: () => {
+        const worker = {
+          onmessage: null,
+          onerror: null,
+          terminate: vi.fn(),
+          postMessage: vi.fn(),
+        };
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const run = () =>
+      pool.runChapter(
+        {},
+        [],
+        { onProgress: vi.fn(), onConvert: vi.fn() },
+        new AbortController().signal,
+      );
+    try {
+      const first = expect(run()).rejects.toThrow('stopped responding');
+      await vi.advanceTimersByTimeAsync(90);
+      workers[0].onmessage?.({ data: { type: 'progress', done: 1, total: 2 } });
+      await vi.advanceTimersByTimeAsync(90);
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10);
+      await first;
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+      const retry = run();
+      await vi.advanceTimersByTimeAsync(0);
+      workers[1].onmessage?.({
+        data: { type: 'complete', result: 'installed' },
+      });
+      expect(await retry).toBe('installed');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reuses persistent workers across chapters and parallelizes texture tasks', async () => {
     let inFlight = 0;
     let peak = 0;
@@ -753,15 +830,22 @@ describe('direct BA media cache writes, rollback, and desktop skip-rehash', () =
         if (extract.mock.calls.length === 1) throw Error('Extraction failed');
         return { installationFiles: ['/installed'] };
       });
+    const report = vi.fn();
     const batch = Array.from({ length: BA_PIPELINE_CHAPTERS + 2 }, () =>
       importBaChapter(
         recipe.episode,
         files,
         new AbortController().signal,
-        () => {},
+        report,
       ),
     );
     await vi.waitFor(() => expect(extract).toHaveBeenCalledOnce());
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Waiting for another story to finish importing',
+        fraction: 0.6,
+      }),
+    );
     const prepared = load.mock.calls.length;
     release();
     const results = await Promise.allSettled(batch);

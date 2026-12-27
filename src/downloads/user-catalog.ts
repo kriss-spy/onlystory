@@ -1,3 +1,4 @@
+import { joinEventChapters, removeEmptyBaGroups } from './ba-event-chapters';
 import type { CompilerDiagnostic, Episode, GameId } from '../model';
 import type { CoverArt } from '../covers';
 
@@ -60,6 +61,7 @@ export interface BaLiveRecipe {
     DataList: Record<string, unknown>[];
   };
   cachedTables?: {
+    videos?: Record<string, unknown>[];
     backgrounds?: Record<string, unknown>[];
     bgm?: Record<string, unknown>[];
     transitions?: Record<string, unknown>[];
@@ -471,8 +473,11 @@ export async function hydrateUserCatalog(): Promise<UserCatalogSnapshot> {
     const idbData = await readIdb();
     const localData = readLocalFallback();
     const loaded = idbData ?? localData;
-    hydrated = true;
     if (loaded) {
+      // Finish asynchronous checks before sampling the in-memory catalog.
+      // Any additions made while the compiler loads must survive hydration.
+      const skipped: string[] = [];
+      await removeEmptyBaGroups(loaded.episodes, loaded.recipes, skipped);
       // Merge anything added in-memory before hydration finished
       const mergedEpisodes = new Map<string, Episode>();
       for (const ep of loaded.episodes) mergedEpisodes.set(ep.id, ep);
@@ -486,9 +491,26 @@ export async function hydrateUserCatalog(): Promise<UserCatalogSnapshot> {
         recipes: { ...snapshot.recipes, ...loaded.recipes },
         syncState: { ...loaded.syncState, ...snapshot.syncState },
       };
+      // The localStorage fallback can contain copies of the same empty cards.
+      for (const id of skipped) {
+        mergedEpisodes.delete(id);
+        delete merged.recipes[id];
+      }
+      if (skipped.length) merged.episodes = [...mergedEpisodes.values()];
+      // IndexedDB stores BA rows in separate records. Join only once all
+      // parts have loaded, before exposing the catalog to the reader.
+      const joined = joinEventChapters(merged.episodes, merged.recipes);
+      if (skipped.length || joined !== merged.episodes) {
+        merged.episodes = joined;
+        if (merged.syncState.ba)
+          merged.syncState.ba.discoveredCount = joined.filter(
+            (e) => e.game === 'ba',
+          ).length;
+      }
       snapshot = merged;
       notifyListeners();
     }
+    hydrated = true;
     return snapshot;
   })().finally(() => {
     hydratingPromise = null;

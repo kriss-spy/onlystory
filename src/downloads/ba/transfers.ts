@@ -43,7 +43,7 @@ async function retrieve(
       return await prepare({
         url: input.url,
         bytes: input.bytes,
-        crc: input.crc,
+        ...(input.md5 ? { md5: input.md5 } : { crc: input.crc }),
         filename: input.filename,
       });
     if (pinnedId !== undefined && desktop?.readOriginal && !('role' in input))
@@ -68,7 +68,13 @@ async function sharedTransfer(
   // same URL and verification constraints, then bind each chapter's own ID.
   const key =
     'role' in input
-      ? JSON.stringify([input.url, input.bytes, input.crc, input.pinnedId])
+      ? JSON.stringify([
+          input.url,
+          input.bytes,
+          input.crc,
+          input.md5,
+          input.pinnedId,
+        ])
       : JSON.stringify([input.id, input.sha256]);
   let job = pending.get(key);
   if (!job) {

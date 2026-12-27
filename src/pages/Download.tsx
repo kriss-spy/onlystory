@@ -71,6 +71,7 @@ export default function DownloadPage() {
   const ba = isBaImport(episode),
     desktop = !!window.onlystoryDesktop;
   const installed = isInstalled(store.data, episode);
+  const integrity = ba && store.data.installations?.[episode.id]?.baIntegrity;
   const href = readerUrl(
     episode,
     store.data.saves[episode.id],
@@ -147,6 +148,13 @@ export default function DownloadPage() {
                 <Check size={16} />
                 {t('Available offline on this device')}
               </p>
+              {integrity && (
+                <p>
+                  {integrity === 'verified'
+                    ? t('Story integrity verified')
+                    : t('Playback warnings')}
+                </p>
+              )}
               <Link className="button primary-button" to={href}>
                 {t('Read story')}
               </Link>

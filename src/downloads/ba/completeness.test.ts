@@ -1,6 +1,11 @@
+import { planBaChapterAssets } from '../ba-live';
 import { expect, it, vi, afterEach } from 'vitest';
 import type { Episode } from '../../model';
-import { verifyBaInstallation, assertBaAssets } from './completeness';
+import {
+  verifyBaInstallation,
+  verifyBaReader,
+  assertBaAssets,
+} from './completeness';
 import { BaWorkerPool, type WorkerLike } from './worker-pool';
 import type { BaAssets } from '../../playback/ba/types';
 
@@ -20,6 +25,13 @@ const url = prefix + 'media/bg_1.jpg';
 const file = { url, bytes: 2, sha256: 'a'.repeat(64) };
 const assets = {
   files: [file],
+  music: {},
+  sounds: {},
+  voices: {},
+  effects: {},
+  emotions: {},
+  characters: {},
+  transitions: {},
   backgrounds: { 1: { url, name: 'test' } },
 } as unknown as BaAssets;
 const scene = { version: 1, id, steps: [{ id: 'start' }], assets };
@@ -270,3 +282,228 @@ it.each(['failure', 'abort'])(
     expect(finished).toBe(started - (mode === 'failure' ? 1 : 0));
   },
 );
+
+function readerFixture() {
+  const { cache, data } = fixture();
+  const text = { ja: 'test', en: 'test', 'zh-CN': 'test' };
+  const entryNodeId = '990097:0';
+  const passage = {
+    id: entryNodeId,
+    speaker: '',
+    kind: 'text',
+    text,
+    scene: { background: 'platform', actors: [] },
+    source: { script: '990097', contentId: 990097, row: 0, index: 0 },
+    next: '990097:end',
+  };
+  const story = {
+    ...chapter,
+    entryNodeId,
+    format: 'ba-text-v1',
+    nodes: [
+      passage,
+      {
+        id: passage.next,
+        kind: 'end',
+        text,
+        speaker: '',
+        scene: passage.scene,
+      },
+    ],
+  };
+  const row = { row: 0, TextJp: 'test', ScriptKr: '#na;test', BGName: 1 };
+  const program = {
+    ...scene,
+    steps: [
+      { id: entryNodeId, rows: [row] },
+      { id: passage.next, rows: [] },
+    ],
+    assets: {
+      ...assets,
+      files: [
+        {
+          ...file,
+          sha256:
+            '2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df',
+        },
+      ],
+    },
+  };
+  const live = { ...episode, acquisition: 'ba-live-v1' } as Episode;
+  data.set(content.url, Response.json(story));
+  data.set(content.sceneUrl, Response.json(program));
+  return { cache, data, live, story, program, row };
+}
+
+it('hashes each installed file before reading, including files with unchanged sizes', async () => {
+  const { cache, data, live } = readerFixture();
+  vi.stubGlobal('fetch', vi.fn());
+  expect(await verifyBaReader(cache, live, inventory)).toBe(2);
+  data.set(url, new Response('no'));
+  await verifyBaInstallation(cache, live, inventory);
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'damaged file',
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('rejects broken graph targets and missing or misaligned cues on later steps', async () => {
+  const { cache, data, live, story, program, row } = readerFixture();
+  data.set(
+    content.url,
+    Response.json({
+      ...story,
+      nodes: [{ ...story.nodes[0], next: 'missing' }, story.nodes[1]],
+    }),
+  );
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'passage target',
+  );
+  data.set(content.url, Response.json(story));
+  program.steps[1].rows.push({ ...row, row: 1, BGName: 12 });
+  data.set(content.sceneUrl, Response.json(program));
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'BGName 12',
+  );
+  program.steps[0].rows.length = 0;
+  data.set(content.sceneUrl, Response.json(program));
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'scene rows',
+  );
+});
+
+it('surfaces declared limitations before playback of local partial chapters', async () => {
+  const { cache, data, live, program } = readerFixture();
+  const warn = vi.fn();
+  data.set(
+    content.sceneUrl,
+    Response.json({
+      ...program,
+      localImport: true,
+      diagnostics: [{ code: 'missing-bgname', detail: 'No background' }],
+    }),
+  );
+  await verifyBaReader(cache, live, inventory, undefined, warn);
+  expect(warn).toHaveBeenCalledWith(['No background']);
+});
+
+it('checks preview media on the same origin and refuses unsafe file paths', async () => {
+  const { live, story, program } = readerFixture();
+  const loaded = {
+    ...live,
+    nodes: story.nodes,
+    entryNodeId: story.entryNodeId,
+    renderer: { id: 'ba-scene', payload: program },
+  } as Episode;
+  const request = vi.fn(async () => new Response('ok'));
+  vi.stubGlobal('fetch', request);
+  await verifyBaReader(null, loaded, live.assets);
+  expect(request).toHaveBeenCalledWith(
+    url,
+    expect.objectContaining({ mode: 'same-origin', redirect: 'error' }),
+  );
+  program.assets.files.push({ ...file, url: prefix + 'media/../bad.png' });
+  await expect(verifyBaReader(null, loaded, live.assets)).rejects.toThrow(
+    'invalid media location',
+  );
+  expect(request).not.toHaveBeenCalledWith(
+    expect.stringContaining('bad.png'),
+    expect.anything(),
+  );
+});
+
+it('cancels a preflight in the middle of hashing a streamed file', async () => {
+  const { cache, live } = readerFixture();
+  const controller = new AbortController();
+  const response = new Response(
+    new ReadableStream({
+      pull() {
+        controller.abort();
+      },
+    }),
+  );
+  const match = cache.match.bind(cache);
+  cache.match = async (key) => (key === url ? response : match(key));
+  await expect(
+    verifyBaReader(cache, live, inventory, controller.signal),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('blocks missing background names and missing renderer dictionaries', async () => {
+  const { cache, data, live, program } = readerFixture();
+  data.set(
+    content.sceneUrl,
+    Response.json({
+      ...program,
+      assets: { ...program.assets, backgrounds: { 1: { url } } },
+    }),
+  );
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'invalid background metadata: 1',
+  );
+  data.set(
+    content.sceneUrl,
+    Response.json({ ...program, assets: { ...program.assets, music: null } }),
+  );
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'invalid asset map: music',
+  );
+});
+
+it('plans corrected actor aliases before download on JP and Global', () => {
+  const rows = [{ ScriptKr: '' }, { ScriptKr: '4;토키;00' }];
+  for (const region of ['jp', 'gl'] as const) {
+    const { assets } = planBaChapterAssets({
+      region,
+      group: 22250,
+      rows,
+      characters: [],
+      mediaCatalog: [],
+      bundleCatalog: [],
+    });
+    expect(assets.characters['토키 모드 1']).toBeDefined();
+    expect(assets.characters['토키']).toBeUndefined();
+    expect(rows[1].ScriptKr).toEqual('4;토키;00');
+  }
+});
+
+it('requires all declared command rows and actor references even after the final passage', async () => {
+  const { cache, data, live, story, program, row } = readerFixture();
+  data.set(
+    content.url,
+    Response.json({ ...story, coverage: { sourceRows: 2 } }),
+  );
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'scene rows are missing',
+  );
+  program.steps[1].rows.push({ ...row, row: 1, ScriptKr: '1;missing;00' });
+  data.set(content.sceneUrl, Response.json(program));
+  await expect(verifyBaReader(cache, live, inventory)).rejects.toThrow(
+    'Character missing',
+  );
+});
+
+it('reports the same missing cue once across planning, compilation and preflight', async () => {
+  const { cache, data, live, program } = readerFixture();
+  const warn = vi.fn();
+  Object.assign(program.steps[0].rows[0], { Sound: 'SE_Test' });
+  data.set(
+    content.sceneUrl,
+    Response.json({
+      ...program,
+      diagnostics: [
+        { code: 'missing-sound', row: 0, detail: 'Missing BA Sound: SE_Test' },
+        { code: 'missing-sound', detail: 'Unresolved sound: SE_Test' },
+        { code: 'unknown-expression', row: 0, detail: 'Unknown expression 06' },
+      ],
+      warnings: [
+        { row: 0, expression: '06', reason: 'Keeping previous expression' },
+      ],
+    }),
+  );
+  await verifyBaReader(cache, live, inventory, undefined, warn);
+  expect(warn).toHaveBeenCalledWith([
+    'Missing BA Sound: SE_Test',
+    'Unknown expression 06',
+  ]);
+});

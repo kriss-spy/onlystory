@@ -162,6 +162,7 @@ export interface Episode {
     count: number;
     format: 'gfl2-text-v1' | 'pjsk-text-v1' | 'gfl1-story-v1' | 'ba-text-v1';
     sceneUrl?: string;
+    continuation?: { group: number; offset: number };
   };
 }
 export interface Frame {
@@ -242,6 +243,7 @@ export interface AppData {
       voices: VoiceLanguage[];
       variants?: string[];
       repairPending?: boolean;
+      baIntegrity?: 'verified' | 'warning' | 'failed';
     }
   >;
 }
@@ -662,6 +664,15 @@ function replayLookup(episode: Episode) {
   };
 }
 
+// Some readers previously opened a standalone continuation without ever
+// answering the opening chapter's choices. Keep that path independently usable.
+function continuationEntry(episode: Episode) {
+  const part = episode.content?.continuation;
+  if (part)
+    return episode.nodes.find((node) => (node.source?.row ?? -1) >= part.offset)
+      ?.id;
+}
+
 export function restorePassage(
   episode: Episode,
   line: string,
@@ -692,7 +703,7 @@ export function restorePassage(
       throw new Error('The branch information in this link is invalid.');
     answers = value as Record<string, string | string[]>;
   }
-  const save = startSave(episode);
+  let save = startSave(episode);
   const lookup = replayLookup(episode);
   const seen = new Set<string>();
   const consumed = new Map<string, number>();
@@ -716,7 +727,25 @@ export function restorePassage(
     const selected = Array.isArray(answer) ? answer[offset] : answer;
     const frame = save.frames.at(-1)!;
     const next = step(node, frame, selected, lookup);
-    if (!next) break;
+    if (!next) {
+      const entry = continuationEntry(episode);
+      const offset = episode.content?.continuation?.offset;
+      const target = lookup(line);
+      if (
+        entry &&
+        offset !== undefined &&
+        answer === undefined &&
+        node.kind === 'choice' &&
+        (node.source?.row ?? Infinity) < offset &&
+        (target?.kind === 'end' || (target?.source?.row ?? -1) >= offset)
+      ) {
+        save = startSave({ ...episode, entryNodeId: entry });
+        node = lookup(entry)!;
+        seen.clear();
+        continue;
+      }
+      break;
+    }
     if (Array.isArray(answer) && node.kind === 'choice') {
       consumed.set(answerKey, offset + 1);
       remaining--;
@@ -737,7 +766,13 @@ export function resumeSave(episode: Episode, save: ReadingSave): ReadingSave {
   const lookup = replayLookup(episode);
   if (save.frames.some((frame) => !lookup(frame.node)))
     throw new Error('This passage is unavailable in the current story.');
-  let frame = startSave(episode).frames[0];
+  const entry = continuationEntry(episode);
+  const restored = startSave(
+    entry && save.frames[0]?.node === entry
+      ? { ...episode, entryNodeId: entry }
+      : episode,
+  );
+  let frame = restored.frames[0];
   let valid = JSON.stringify(frame) === JSON.stringify(save.frames[0]);
   for (let i = 1; valid && i < save.frames.length; i++) {
     const original = save.frames[i];
@@ -1042,6 +1077,11 @@ export function parseData(input: unknown): AppData {
       )
         data.installations[id] = {
           files: value.files as string[],
+          ...(value.baIntegrity === 'verified' ||
+          value.baIntegrity === 'warning' ||
+          value.baIntegrity === 'failed'
+            ? { baIntegrity: value.baIntegrity }
+            : {}),
           ...(value.repairPending === true ? { repairPending: true } : {}),
           voices: value.voices.filter(
             (voice): voice is VoiceLanguage =>
