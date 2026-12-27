@@ -447,6 +447,17 @@ export function readingPath(
   return frames;
 }
 
+export function matchesRememberedFrame(
+  frame: Frame,
+  remembered: Frame | undefined,
+) {
+  return (
+    frame === remembered ||
+    (frame.node === remembered?.node &&
+      JSON.stringify(frame.answers) === JSON.stringify(remembered.answers))
+  );
+}
+
 // Preserve actual visits, including quiz retries. Only the chosen continuation
 // is seekable; the remaining graph supplies a locked scale beyond the next gate.
 export function readingTimeline(
@@ -456,11 +467,8 @@ export function readingTimeline(
 ) {
   const nodes = new Map(episode.nodes.map((node) => [node.id, node]));
   const frames = [...save.frames];
-  let followsRemembered = frames.every(
-    (frame, index) =>
-      frame.node === remembered[index]?.node &&
-      JSON.stringify(frame.answers) ===
-        JSON.stringify(remembered[index]?.answers),
+  let followsRemembered = frames.every((frame, index) =>
+    matchesRememberedFrame(frame, remembered[index]),
   );
   const visited = new Set<string>();
   let frame = frames.at(-1)!;
@@ -487,9 +495,7 @@ export function readingTimeline(
     frames.push(frame);
     followsRemembered =
       followsRemembered &&
-      frame.node === remembered[frames.length - 1]?.node &&
-      JSON.stringify(frame.answers) ===
-        JSON.stringify(remembered[frames.length - 1]?.answers);
+      matchesRememberedFrame(frame, remembered[frames.length - 1]);
   }
   const boundary = nodes.get(frames.at(-1)!.node);
   // Iterative postorder avoids recursion limits on long imported chapters.

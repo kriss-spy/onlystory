@@ -63,6 +63,7 @@ import {
   canFastForward,
   isRead,
   markSeen,
+  matchesRememberedFrame,
   nodeOf,
   passageUrl,
   restorePassage,
@@ -556,11 +557,8 @@ function Reader({
   const textReady = episode.renderer?.id !== 'ba-scene' || sceneReady;
   const rememberedPath = useRef(save.frames);
   if (
-    !save.frames.every(
-      (frame, index) =>
-        frame.node === rememberedPath.current[index]?.node &&
-        JSON.stringify(frame.answers) ===
-          JSON.stringify(rememberedPath.current[index]?.answers),
+    !save.frames.every((frame, index) =>
+      matchesRememberedFrame(frame, rememberedPath.current[index]),
     )
   )
     rememberedPath.current = save.frames;
