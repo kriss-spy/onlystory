@@ -1,5 +1,5 @@
 import { _electron, expect } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -36,7 +36,15 @@ export async function verifyRestart({
   beforeRestart,
   offline,
 }) {
-  const profile = await mkdtemp(path.join(tmpdir(), 'onlystory-qa-'));
+  // Store Linux Electron QA profiles on disk by default so parallel checks do
+  // not exhaust RAM-backed /tmp tmpfs mounts.
+  const profileBase = process.env.ONLYSTORY_QA_TMPDIR
+    ? path.resolve(process.env.ONLYSTORY_QA_TMPDIR)
+    : process.platform === 'linux'
+      ? path.resolve('.cache', 'qa-profiles')
+      : tmpdir();
+  await mkdir(profileBase, { recursive: true });
+  const profile = await mkdtemp(path.join(profileBase, 'onlystory-qa-'));
   let app;
   const errors = [];
   async function start(restart) {
@@ -49,7 +57,9 @@ export async function verifyRestart({
         ...(executablePath ? [] : ['desktop']),
         ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
         // Mesa under Xvfb is blocklisted by default. Exercise actual WebGL.
-        ...(process.platform === 'linux' ? ['--ignore-gpu-blocklist'] : []),
+        ...(process.platform === 'linux'
+          ? ['--ignore-gpu-blocklist', '--disable-dev-shm-usage']
+          : []),
         '--onlystory-profile=' + profile,
       ],
       timeout: 60000,

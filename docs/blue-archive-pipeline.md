@@ -65,6 +65,30 @@ to the original audio hashes in `public/library.json`. It also preserves the ori
 filenames of unlisted clips from `src/downloads/ba/sources.json` so renamed
 ambient sounds stay hidden. The snapshot includes only metadata. See the [upstream license](../public/vendor/blue-musphere/LICENSE).
 
+## Inspect a local snapshot
+
+After syncing the pinned JP or Global catalog, run `node scripts/inspect-ba.mjs jp`
+or `node scripts/inspect-ba.mjs gl` from the repository root. Keep this Node
+REPL open for related queries. It checks the SHA-256, authenticates and opens
+the cached database once in memory. It writes no decoded database to disk.
+
+```js
+rows('ScenarioScript', 11000).length;
+rows('ScenarioMode').filter((mode) => mode.Open && !mode.Hide).length;
+Object.keys(schema.types);
+```
+
+Use the table name without the `Excel` suffix. Script queries require a group ID
+and return all source rows in order, including any TeenMode variants. For
+other queries the shell exposes the read-only sql.js `db`, `decodeRow` and the
+region's bundled `schema`. Enter `.exit` to release the database.
+
+To inspect another synced version, append both its cache filename from
+`.cache/ba-sync/dynamic/` and the expected SHA-256 of the file contents.
+The filename can be a hash of the download metadata. The shell uses bundled
+keys and schemas only. Check schema compatibility before relying on results
+from a newer database.
+
 ## Script provenance and coverage
 
 ### Main-story release order

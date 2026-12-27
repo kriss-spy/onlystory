@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const destination = resolve(root, 'public/vendor/live2dcubismcore.min.js');
+const provenancePath = resolve(root, 'public/vendor/live2d-provenance.json');
 const source =
   'https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js';
 if (!existsSync(destination)) {
@@ -18,8 +19,7 @@ if (!existsSync(destination)) {
   writeFileSync(destination, bytes);
 }
 const bytes = readFileSync(destination);
-writeFileSync(
-  resolve(root, 'public/vendor/live2d-provenance.json'),
+const provenance =
   JSON.stringify(
     {
       source,
@@ -30,6 +30,11 @@ writeFileSync(
     },
     null,
     2,
-  ) + '\n',
-);
+  ) + '\n';
+// Avoid touching the watched vendor file when the verified bytes are unchanged.
+if (
+  !existsSync(provenancePath) ||
+  readFileSync(provenancePath, 'utf8') !== provenance
+)
+  writeFileSync(provenancePath, provenance);
 console.log(`Local Live2D Core ready (${bytes.length} bytes).`);

@@ -19,10 +19,17 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
   webServer: {
+    // With an explicit candidate, the server snapshots that directory. A
+    // second build in dist would be unused and could overwrite another run.
     command:
-      'npm run build -- --mode browser-test && node scripts/browser-test-server.mjs',
+      process.env.ONLYSTORY_BROWSER_DIST ||
+      process.env.ONLYSTORY_SKIP_BROWSER_BUILD === '1'
+        ? 'node scripts/browser-test-server.mjs'
+        : 'node scripts/setup-live2d.mjs && npx vite build --mode browser-test && node scripts/browser-test-server.mjs',
     timeout: 120000,
     url: baseURL,
     reuseExistingServer: false,
+    // Let the server remove its own temporary snapshot before Playwright exits.
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 },
   },
 });
