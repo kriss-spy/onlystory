@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import {
+import { syncBuiltinESMExports } from 'node:module';
+import fs, {
   mkdtemp,
   mkdir,
   writeFile,
   readFile,
+  rename,
   rm,
   stat,
+  utimes,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -263,6 +266,113 @@ test('the shared development/production middleware serves HEAD, ranges and clear
     await new Promise((done) => server.close(done));
     await rm(f.root, { recursive: true, force: true });
   }
+});
+
+async function manifestServer(t, onRead) {
+  const f = await fixture();
+  await mkdir(resolve(f.root, 'private/pjsk/remote'));
+  await writeFile(resolve(f.root, '.' + f.record.url), f.bytes);
+  const server = createServer(
+    libraryMiddleware(f.root, null, [], {
+      deferredFetcher: async () => {
+        throw new Error('network forbidden');
+      },
+    }),
+  );
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const original = fs.readFile;
+  const reader = t.mock.method(fs, 'readFile', (path, ...args) =>
+    path === f.manifestPath
+      ? onRead(() => original(path, ...args))
+      : original(path, ...args),
+  );
+  syncBuiltinESMExports();
+  t.after(async () => {
+    reader.mock.restore();
+    syncBuiltinESMExports();
+    await new Promise((done) => server.close(done));
+    await rm(f.root, { recursive: true, force: true });
+  });
+  const head = async (url = f.record.url) =>
+    (
+      await fetch(base + url, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(10000),
+      })
+    ).status;
+  return { ...f, head };
+}
+
+test('cold voice requests share a manifest read and retry failures on an unchanged file', async (t) => {
+  let reads = 0;
+  const f = await manifestServer(t, async (read) => {
+    if (++reads === 1) throw new Error('transient read failure');
+    return read();
+  });
+  assert.equal(await f.head(), 503);
+  const missing = '/private/pjsk/remote/' + 'a'.repeat(64) + '.mp3';
+  const batch = () =>
+    Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        f.head(i % 2 ? missing : f.record.url),
+      ),
+    );
+  const expected = Array.from({ length: 12 }, (_, i) => (i % 2 ? 404 : 200));
+  assert.deepEqual(await batch(), expected);
+  assert.equal(reads, 2);
+  assert.deepEqual(await batch(), expected);
+  assert.equal(reads, 2);
+  await writeFile(f.manifestPath, '{broken');
+  assert.equal(await f.head(), 503);
+  assert.equal(await f.head(), 503);
+  assert.equal(reads, 4);
+  await writeFile(f.manifestPath, JSON.stringify({ [f.key]: f.record }));
+  assert.equal(await f.head(), 200);
+});
+
+test('a late manifest read cannot restore revoked access or evict its replacement', async (t) => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let reads = 0;
+  const f = await manifestServer(t, async (read) => {
+    const contents = await read();
+    if (++reads === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return contents;
+  });
+  const timestamp = new Date('2025-01-01');
+  await utimes(f.manifestPath, timestamp, timestamp);
+  const first = f.head();
+  try {
+    await started.promise;
+    const replacement = f.manifestPath + '.new';
+    const size = (await stat(f.manifestPath)).size;
+    await writeFile(replacement, '{}'.padEnd(size));
+    await utimes(replacement, timestamp, timestamp);
+    await rename(replacement, f.manifestPath);
+    assert.equal(await f.head(), 404);
+  } finally {
+    release.resolve();
+  }
+  assert.equal(await first, 404);
+  assert.equal(await f.head(), 404);
+  assert.equal(reads, 2);
+  await writeFile(f.manifestPath, JSON.stringify({ [f.key]: f.record }));
+  assert.equal(await f.head(), 200);
+  await rm(f.manifestPath);
+  assert.equal(await f.head(), 404);
+});
+
+test('deletion during a cold read denies the clip even without another lookup', async (t) => {
+  const f = await manifestServer(t, async (read) => {
+    const contents = await read();
+    await rm(f.manifestPath);
+    return contents;
+  });
+  assert.equal(await f.head(), 404);
 });
 
 test('abandoned HTTP voice requests leave the queue so the current passage can download immediately', async () => {
