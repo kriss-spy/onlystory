@@ -298,12 +298,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     let active = true;
+    const scan = new AbortController();
     void (async () => {
       if (!('caches' in window)) return;
       await Promise.all([
         migrateMediaCache().catch(() => {}),
         hydrateUserCatalog(),
       ]);
+      const verifiedBaSizes = new Map<string, number>();
       const cache = await caches.open(CACHE_NAME);
       const missing = new Map<string, boolean>();
       const checked = new Map<string, boolean>();
@@ -323,7 +325,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         try {
           if (ba) {
-            await verifyBaInstallation(cache, ba, installation.files);
+            await verifyBaInstallation(
+              cache,
+              ba,
+              installation.files,
+              scan.signal,
+              verifiedBaSizes,
+            );
             continue;
           }
           for (const url of await installationFiles(
@@ -366,6 +374,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     })().catch(() => {});
     return () => {
       active = false;
+      scan.abort();
     };
   }, []);
   useEffect(() => {
