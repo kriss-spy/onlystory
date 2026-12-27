@@ -12,7 +12,7 @@ import { decodeTextSection } from './playback/gfl2/text';
 import { decodePjskText } from './playback/pjsk/text';
 import type { FullEvent } from './playback/gfl2/text';
 import { episodes as examples } from './fixtures';
-import type { Episode } from './model';
+import type { AppData, Episode, ReadingSave } from './model';
 import type { Opening } from './playback/gfl2/types';
 import { eventIdFor, groupStoryEvents } from './catalog';
 import { gameArtwork } from './covers';
@@ -234,6 +234,29 @@ export const episodeById = (id: string | undefined) => {
   syncMergedCatalog();
   return cachedMergedById.get(id);
 };
+
+export function recentLibrarySaves(
+  saves: AppData['saves'],
+  available: Episode[],
+) {
+  if (!available.length) return [];
+  const sorted = Object.values(saves).sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  if (!sorted.length) return [];
+
+  const availableIds = new Set(available.map((episode) => episode.id));
+  const recent: { save: ReadingSave; episode: Episode }[] = [];
+  for (const save of sorted) {
+    if (!availableIds.has(save.episodeId)) continue;
+    const episode = episodeById(save.episodeId);
+    if (episode?.origin !== 'game' || episode.preview) continue;
+    recent.push({ save, episode });
+    if (recent.length === 3) break;
+  }
+  return recent;
+}
+
 export const storyEvents = groupStoryEvents(episodes);
 export const allStoryEvents = () => {
   syncMergedCatalog();
@@ -249,6 +272,11 @@ export const eventById = (game: string | undefined, id: string | undefined) => {
 export const eventForEpisode = (episode: Episode) =>
   eventById(episode.game, eventIdFor(episode)) ??
   groupStoryEvents([episode])[0];
+
+// Bulk installs use the reader's loader too. Keep only recent decodes, while
+// pending loads stay shareable regardless of how many other chapters finish.
+const decodedEpisodeLimit = 8;
+const loading = new Map<string, Promise<Episode>>();
 const loaded = new Map<string, Promise<Episode>>();
 export function loadEpisode(
   episode: Episode,
@@ -258,8 +286,16 @@ export function loadEpisode(
   const url = episode.content.url;
   const key = `${episode.id}:${episode.content.format}:${episode.content.count}:${episode.entryNodeId}:${url}`;
   if (refresh) loaded.delete(key);
-  const pending = loaded.get(key);
-  if (pending) return pending;
+  else {
+    const pending = loading.get(key);
+    if (pending) return pending;
+    const recent = loaded.get(key);
+    if (recent) {
+      loaded.delete(key);
+      loaded.set(key, recent);
+      return recent;
+    }
+  }
   const result = (async () => {
     const cache =
       'caches' in window
@@ -429,8 +465,20 @@ export function loadEpisode(
       ],
     };
   })();
-  loaded.set(key, result);
-  void result.catch(() => loaded.delete(key));
+  loading.set(key, result);
+  // A refresh may have replaced this request before it settled.
+  void result.then(
+    () => {
+      if (loading.get(key) !== result) return;
+      loading.delete(key);
+      loaded.set(key, result);
+      if (loaded.size > decodedEpisodeLimit)
+        loaded.delete(loaded.keys().next().value!);
+    },
+    () => {
+      if (loading.get(key) === result) loading.delete(key);
+    },
+  );
   return result;
 }
 

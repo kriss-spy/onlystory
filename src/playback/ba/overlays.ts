@@ -11,6 +11,7 @@ import { underFire } from './under-fire';
 import { emotionComposition } from './emotion-composition';
 import { combatEffects, positionCombatEffect } from './combat-effects';
 import { layoutBaCaptions } from './caption-layout';
+import { observeBaResize } from './resize';
 
 const positions = [-0.5, -7 / 24, -1 / 6, 0, 1 / 6, 7 / 24];
 
@@ -99,7 +100,7 @@ export class BaOverlays {
   private animations: Animation[] = [];
   private disposed = false;
   private captionEntries: Parameters<typeof layoutBaCaptions>[1] = [];
-  private captionResize = new ResizeObserver(() => this.layoutCaptions());
+  private stopCaptionResize: () => void;
   private layoutCaptions() {
     layoutBaCaptions(this.host, this.captionEntries);
   }
@@ -120,11 +121,14 @@ export class BaOverlays {
       this.popup,
       this.caption,
     );
-    this.captionResize.observe(host);
     const dialogue = host
       .closest('.scene-reader')
       ?.querySelector('.dialogue-window');
-    if (dialogue) this.captionResize.observe(dialogue);
+    this.stopCaptionResize = observeBaResize(
+      host,
+      () => this.layoutCaptions(),
+      dialogue,
+    );
   }
   async prepare() {
     await Promise.all(
@@ -412,7 +416,7 @@ export class BaOverlays {
   }
   dispose() {
     this.disposed = true;
-    this.captionResize.disconnect();
+    this.stopCaptionResize();
     this.finish();
     for (const animation of this.particles.getAnimations({ subtree: true }))
       animation.cancel();

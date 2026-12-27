@@ -98,3 +98,87 @@ test('search preserves manual ordering, filters, table layout and URL state', as
   await expect(page.getByLabel('Search events')).toHaveValue('');
   await expect(page.getByLabel('Event order')).toHaveValue('title');
 });
+
+test('continue reading follows save, language and read status changes in place', async ({
+  page,
+}) => {
+  await page.goto('/games/ba?q=summer');
+  const resume = page.locator('.catalog-resume');
+  const routes = page.getByRole('link', { name: 'Reading routes' });
+  await expect(routes).toHaveAttribute('href', '/games/ba/routes/chronology');
+  await expect(resume).toHaveCount(0);
+  await page.evaluate(() => {
+    const key = 'onlystory.v1';
+    const data = JSON.parse(localStorage.getItem(key)!);
+    for (const [index, episodeId] of [
+      'ba-jp-41010',
+      'ba-jp-10003005',
+    ].entries()) {
+      data.saves[episodeId] = {
+        episodeId,
+        updatedAt: new Date(index).toISOString(),
+        frames: [{ node: 'saved:2', answers: {} }],
+        seen: [],
+        route: index ? 'main' : 'chronology',
+      };
+    }
+    const newValue = JSON.stringify(data);
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(
+      new StorageEvent('storage', { key, newValue, storageArea: localStorage }),
+    );
+  });
+  const latest = '/read/ba/ba-jp-10003005?route=main&line=saved%3A2';
+  await expect(resume).toHaveAttribute('href', latest);
+  await expect(routes).toHaveAttribute('href', '/games/ba/routes/main');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Language', exact: true }).click();
+  await page.getByLabel('Catalog language', { exact: true }).selectOption('en');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(resume).toContainText('The Head Prefect Needs a Break');
+  const actions = page
+    .locator('.event-row')
+    .filter({ has: page.locator('a[href*="ba-jp-event-804"]') })
+    .locator('.actions-trigger');
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Mark read' }).click();
+  await expect(resume).toHaveAttribute(
+    'href',
+    '/read/ba/ba-jp-41010?route=chronology&line=saved%3A2',
+  );
+  await expect(routes).toHaveAttribute('href', '/games/ba/routes/chronology');
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Mark unread' }).click();
+  await expect(resume).toHaveAttribute('href', latest);
+});
+
+test('school totals span filters and refresh across catalog routes', async ({
+  page,
+}) => {
+  await page.goto('/games/ba?school=gehenna');
+  const school = page.getByRole('combobox', { name: 'School', exact: true });
+  const option = school.locator('option[value="gehenna"]');
+  const status = page.locator('.catalog-content-heading [role=status]');
+  await expect(status).toHaveText(/^[1-9]/);
+  const total = await status.innerText();
+  await expect(option).toHaveText(`Gehenna (${total})`);
+  await school.selectOption('srt');
+  await expect(
+    page.locator('a[href*="ba-jp-main-series1-v4-c1"]').first(),
+  ).toBeVisible();
+  await expect(option).toHaveText(`Gehenna (${total})`);
+  const navigate = (url: string) =>
+    page.evaluate((url) => {
+      history.pushState(null, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, url);
+  await navigate('/games/ba?examples=1&school=gehenna');
+  await expect(option).toHaveText('Gehenna (0)');
+  await expect(
+    page.getByText('No imported stories for this school', { exact: true }),
+  ).toBeVisible();
+  await navigate('/games/unknown');
+  await expect(page.getByText('Game not found', { exact: true })).toBeVisible();
+  await navigate('/games/ba');
+  await expect(option).toHaveText(`Gehenna (${total})`);
+});

@@ -22,6 +22,7 @@ import {
   upsertUserCatalog,
   type PjskLiveRecipe,
 } from './user-catalog';
+import { sharePendingPjskRequest } from './pjsk-pending';
 import { PJSK_MAX_CONCURRENT_FILES, type DownloadProgress } from './pjsk';
 
 export type PjskLiveRegion = 'cn' | 'jp' | 'en' | 'tc' | 'kr';
@@ -442,6 +443,28 @@ async function mapBounded<T, R>(
   return results;
 }
 
+async function fetchAsset(
+  url: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal,
+) {
+  const response = await fetchImpl(url, { credentials: 'omit', signal });
+  if (!response.ok || response.status === 206) {
+    throw Object.assign(new Error(`HTTP ${response.status}: ${url}`), {
+      status: response.status,
+    });
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  signal.throwIfAborted();
+  return { bytes, sha256: await sha256Hex(bytes) };
+}
+
+const fetchCharacters = sharePendingPjskRequest(fetchJson<RawCharacter2d[]>);
+const fetchModelList = sharePendingPjskRequest(
+  fetchJson<RawLive2dModelEntry[]>,
+);
+const fetchModelAsset = sharePendingPjskRequest(fetchAsset);
+
 export interface DynamicPjskDownloadOptions {
   fetchImpl?: typeof fetch;
   maxConcurrentFiles?: number;
@@ -482,6 +505,7 @@ export async function downloadDynamicPjskChapter(
     string,
     { url: string; sourceUrl?: string; sha256: string; bytes: number }
   >();
+  // Keep deduplication for the full chapter without pinning completed downloads.
   const urlCache = new Map<
     string,
     Promise<{
@@ -489,7 +513,6 @@ export async function downloadDynamicPjskChapter(
       sourceUrl: string;
       sha256: string;
       bytes: number;
-      data: Uint8Array<ArrayBuffer>;
     }>
   >();
 
@@ -500,6 +523,7 @@ export async function downloadDynamicPjskChapter(
     sourceUrl?: string,
   ) => {
     const sha256 = await sha256Hex(bytes);
+    signal.throwIfAborted();
     await cache.put(
       url,
       new Response(bytes, {
@@ -510,7 +534,6 @@ export async function downloadDynamicPjskChapter(
       }),
     );
     storedFiles.set(url, { url, sourceUrl, sha256, bytes: bytes.byteLength });
-    return { url, sha256, bytes: bytes.byteLength, data: bytes };
   };
 
   const fetchAndStore = (sourceUrl: string) => {
@@ -518,22 +541,11 @@ export async function downloadDynamicPjskChapter(
     if (existing) return existing;
     const job = (async () => {
       signal.throwIfAborted();
-      const response = await fetchImpl(sourceUrl, {
-        credentials: 'omit',
-        signal,
-      });
-      if (!response.ok) {
-        const error = new Error(
-          `HTTP ${response.status}: ${sourceUrl}`,
-        ) as Error & {
-          status?: number;
-        };
-        error.status = response.status;
-        throw error;
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const { bytes, sha256 } = sourceUrl.startsWith(PJSK_LIVE2D_BASE)
+        ? await fetchModelAsset(recipe, sourceUrl, fetchImpl, signal)
+        : await fetchAsset(sourceUrl, fetchImpl, signal);
+      signal.throwIfAborted();
       const ext = extensionOf(sourceUrl);
-      const sha256 = await sha256Hex(bytes);
       const localUrl = `/private/pjsk/assets/${sha256}${ext}`;
       await cache.put(
         localUrl,
@@ -544,6 +556,7 @@ export async function downloadDynamicPjskChapter(
           },
         }),
       );
+      signal.throwIfAborted();
       state.bytes += bytes.byteLength;
       state.total += bytes.byteLength;
       state.filesDone++;
@@ -555,11 +568,18 @@ export async function downloadDynamicPjskChapter(
         bytes: bytes.byteLength,
       };
       storedFiles.set(localUrl, record);
-      return { ...record, data: bytes };
+      return record;
     })();
     urlCache.set(sourceUrl, job);
     void job.catch(() => urlCache.delete(sourceUrl));
     return job;
+  };
+
+  // Each model rewrite needs its own mutable copy, even for a shared URL.
+  const readStoredJson = async (url: string) => {
+    const response = await cache.match(url);
+    if (!response) throw new Error(`Missing cached JSON: ${url}`);
+    return response.json();
   };
 
   const fetchFirstAvailable = async (candidates: string[]) => {
@@ -578,27 +598,31 @@ export async function downloadDynamicPjskChapter(
 
   // 1. Fetch scenario JSON
   const scenarioFile = await fetchAndStore(recipe.scenarioUrl);
-  const source = JSON.parse(
-    new TextDecoder().decode(scenarioFile.data),
-  ) as Record<string, any>;
+  const source = (await readStoredJson(scenarioFile.url)) as Record<
+    string,
+    any
+  >;
   const decoded = decodeScenario(source, recipe.scenarioId);
 
   // 2. Fetch character metadata and Live2D model index (best-effort)
   state.message = 'Resolving scene assets and models';
   progress({ ...state });
   const [characters, modelList] = await Promise.all([
-    fetchJson<RawCharacter2d[]>(
+    fetchCharacters(
+      recipe,
       `${pjskMasterBase(recipe.region)}character2ds.json`,
       fetchImpl,
       signal,
     ).catch(() => [] as RawCharacter2d[]),
-    fetchJson<RawLive2dModelEntry[]>(
+    fetchModelList(
+      recipe,
       `${PJSK_LIVE2D_BASE}live2d/model_list.json`,
       fetchImpl,
       signal,
     ).catch(() => [] as RawLive2dModelEntry[]),
   ]);
 
+  signal.throwIfAborted();
   const mediaBase = assetBase(recipe.mediaRegion);
   const media: Program['media'] = {
     region: recipe.mediaRegion,
@@ -716,7 +740,7 @@ export async function downloadDynamicPjskChapter(
     try {
       const modelBase = `${PJSK_LIVE2D_BASE}live2d/model/${modelEntry.modelPath}/`;
       const modelFile = await fetchAndStore(modelBase + modelEntry.modelFile);
-      const settings = JSON.parse(new TextDecoder().decode(modelFile.data)) as {
+      const settings = (await readStoredJson(modelFile.url)) as {
         FileReferences: {
           Textures: string[];
           Motions?: Record<string, { File: string }[]>;
@@ -848,6 +872,7 @@ export async function downloadDynamicPjskChapter(
   });
 
   // 6. Compile chapter on-client in tolerant mode and persist program + text
+  signal.throwIfAborted();
   state.message = 'Compiling chapter';
   progress({ ...state });
   media.files = [...storedFiles.values()];
@@ -878,6 +903,7 @@ export async function downloadDynamicPjskChapter(
     storeBytes(recipe.textUrl, textBytes, 'application/json'),
   ]);
 
+  signal.throwIfAborted();
   await updateEpisodeDiagnostics(episode.id, allDiagnostics);
 
   return [

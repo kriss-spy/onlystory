@@ -11,6 +11,7 @@
     "preload.cjs",
     "source-downloader.cjs",
     "media-converter.cjs",
+    "ba-database.cjs",
     "package.json",
     "sources.json",
     "native-transforms.json",

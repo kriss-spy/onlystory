@@ -14,6 +14,7 @@ import { run as runBaWorker } from './ba/worker.mjs';
 import {
   getBaWorkerPool,
   importBaChapter,
+  selectedOriginals,
   resetBaWorkerPool,
   BA_DOWNLOAD_CONCURRENCY,
   BA_PIPELINE_CHAPTERS,
@@ -470,6 +471,101 @@ describe('persistent BA worker pool', () => {
     } finally {
       pool.dispose();
     }
+  });
+});
+
+describe('pinned BA original selection', () => {
+  it('reads unrelated file sizes once per preview, regardless of recipe length', () => {
+    const { recipe } = makeMinimalBaRecipe(9010);
+    const unrelated = new File([], 'unrelated');
+    const size = vi.spyOn(unrelated, 'size', 'get');
+    const files = [
+      unrelated,
+      ...Array.from({ length: 64 }, (_, i) => new File([], String(i))),
+    ];
+    expect(selectedOriginals(files, recipe)).toEqual([]);
+    expect(size).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, 64])('keeps exact matching with %i unrelated files', (count) => {
+    const { recipe, storyBytes, charBytes, copyBytes } =
+      makeMinimalBaRecipe(9010);
+    recipe.inputs[2].url = 'https://example.test/voice%20JP.ogg?version=1';
+    const files = Array.from(
+      { length: count },
+      (_, i) => new File([], String(i)),
+    );
+    files.push(
+      new File([copyBytes], 'voice JP (12).ogg'),
+      new File([charBytes], 'Characters.json'),
+      new File([charBytes], 'characters (1) (2).json'),
+      new File([storyBytes], 'source (1).json'),
+      new File([charBytes, '!'], 'characters.json'),
+    );
+    expect(selectedOriginals(files, recipe)).toEqual([
+      recipe.inputs[0],
+      recipe.inputs[2],
+    ]);
+    files[files.length - 1] = new File([charBytes], 'characters.json');
+    expect(selectedOriginals(files, recipe)).toEqual(recipe.inputs);
+    files.pop();
+    expect(selectedOriginals(files, recipe)).toHaveLength(2);
+  });
+
+  it('uses the first matching File in the current selection, including aliases', async () => {
+    vi.stubGlobal('caches', createCachesMock().mock);
+    vi.stubGlobal('navigator', {});
+    const { recipe, storyBytes, charBytes, copyBytes } =
+      makeMinimalBaRecipe(9011);
+    vi.spyOn(baCatalog, 'loadBaRecipe').mockResolvedValue(recipe);
+    const extract = vi
+      .spyOn(getBaWorkerPool(), 'runChapter')
+      .mockResolvedValue({ installationFiles: [] });
+    const first = new File([storyBytes], 'source.json');
+    const second = new File([storyBytes], 'source.json');
+    const voice = new File([copyBytes], 'voice.ogg');
+    const files = [
+      first,
+      second,
+      new File([charBytes], 'characters.json'),
+      new File([new Uint8Array(copyBytes.length)], 'voice (1).ogg'),
+      voice,
+      ...Array.from({ length: 64 }, (_, i) => new File([], String(i))),
+    ];
+    const run = () =>
+      importBaChapter(
+        recipe.episode,
+        files,
+        new AbortController().signal,
+        () => {},
+      );
+    await run();
+    const sent = extract.mock.calls[0][0].files as File[];
+    expect(sent[0]).toBe(first);
+    expect(sent[2].name).toBe('voice.ogg');
+    expect(await sent[2].bytes()).toEqual(new Uint8Array(copyBytes.length));
+    [files[0], files[1]] = [second, first];
+    files[3] = new File([copyBytes], 'other.ogg');
+    await run();
+    const reordered = extract.mock.calls[1][0].files as File[];
+    expect(reordered[0]).toBe(second);
+    expect(reordered[2]).toBe(voice);
+    files[4] = new File([], 'voice.ogg');
+    await expect(run()).rejects.toThrow('missing or have the wrong size');
+    files.splice(4, 1);
+    await expect(run()).rejects.toThrow('missing or have the wrong size');
+    expect(extract).toHaveBeenCalledTimes(2);
+
+    // The selection can change while the asynchronous preflight is pending.
+    vi.stubGlobal('navigator', {
+      storage: {
+        estimate: async () => {
+          files.push(voice);
+        },
+      },
+    });
+    await run();
+    expect((extract.mock.calls[2][0].files as File[])[2]).toBe(voice);
   });
 });
 

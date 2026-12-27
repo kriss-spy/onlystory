@@ -35,18 +35,22 @@ const story = {
   content: { url: chapter, count: 2, format: 'gfl1-story-v1' },
 };
 await verifyRestart({
+  executablePath: process.env.ONLYSTORY_EXE,
   async setup(app) {
-    // PJSK uses the renderer network stack. BA and GFL1 use native fetch.
-    await app
-      .context()
-      .route('https://**', (route) =>
-        route
-          .request()
-          .url()
-          .startsWith('https://raw.githubusercontent.com/Sekai-World/')
-          ? route.fulfill({ json: [] })
-          : route.abort(),
-      );
+    // Stub PJSK at its renderer fetch boundary, before service-worker control
+    // or cross-origin request interception can affect the simulated response.
+    await app.context().route('https://**', (route) => route.abort());
+    await app.context().addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.startsWith('https://raw.githubusercontent.com/Sekai-World/')) {
+          init?.signal?.throwIfAborted();
+          return Response.json([]);
+        }
+        return fetch(input, init);
+      };
+    });
     await app.evaluate(({ shell, session }) => {
       // An unrelated shell asset must never hold up desktop media playback.
       session.defaultSession.webRequest.onBeforeRequest(
@@ -90,8 +94,17 @@ await verifyRestart({
     await expect
       .poll(() => app.evaluate(() => globalThis.openedExternal))
       .toBe(external);
+    // Leave the app before seeding the temporary QA profile. Otherwise a
+    // deferred first-launch sync can overwrite the supplied catalog mid-test.
+    await page.goto(origin + '/manifest.webmanifest');
     await page.evaluate(
-      ({ story, version }) => {
+      async ({ story, version }) => {
+        await new Promise((resolve, reject) => {
+          const request = indexedDB.deleteDatabase('onlystory.user-catalog.v1');
+          request.onsuccess = () => resolve();
+          request.onerror = () => reject(request.error);
+          request.onblocked = () => reject(Error('QA catalog is still in use'));
+        });
         localStorage.setItem(
           'onlystory.v1',
           JSON.stringify({
@@ -122,6 +135,7 @@ await verifyRestart({
       .click();
     await expect(page.locator('.sync-status-summary')).toContainText(
       'JP snapshot ' + version,
+      { timeout: 15000 },
     );
     await expect(page.locator('.sync-status-button')).toHaveAttribute(
       'data-sync-status',

@@ -1,6 +1,7 @@
 import { useI18n } from '../../i18n';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMediaUrl } from '../../hooks';
+import { playMontage } from './montage';
 import type { Gfl1Frame, Gfl1Program } from './story';
 import type { CSSProperties } from 'react';
 
@@ -35,6 +36,34 @@ function OriginalImage({
     />
   ) : null;
 }
+
+function TransmissionOverlay({
+  communication,
+}: {
+  communication: Gfl1Program['communication'];
+}) {
+  const frameUrl = useMediaUrl(communication?.frameUrl);
+  const markerUrl = useMediaUrl(communication?.markerUrl);
+  return (
+    <>
+      <span
+        className="gfl1-transmission-border"
+        aria-hidden="true"
+        style={
+          frameUrl ? { borderImageSource: `url("${frameUrl}")` } : undefined
+        }
+      />
+      <span
+        className="gfl1-transmission-marker"
+        aria-hidden="true"
+        style={
+          markerUrl ? { backgroundImage: `url("${markerUrl}")` } : undefined
+        }
+      />
+    </>
+  );
+}
+
 function Portrait({
   actor,
   communication,
@@ -44,8 +73,6 @@ function Portrait({
   communication: Gfl1Program['communication'];
   still?: boolean;
 }) {
-  const frameUrl = useMediaUrl(communication?.frameUrl);
-  const markerUrl = useMediaUrl(communication?.markerUrl);
   const fadeClass =
     actor.fade && !still ? ` gfl1-actor-fade-${actor.fade.kind}` : '';
   const actorStyle = {
@@ -73,20 +100,7 @@ function Portrait({
             />
             <span className="gfl1-transmission-scan" aria-hidden="true" />
           </div>
-          <span
-            className="gfl1-transmission-border"
-            aria-hidden="true"
-            style={
-              frameUrl ? { borderImageSource: `url("${frameUrl}")` } : undefined
-            }
-          />
-          <span
-            className="gfl1-transmission-marker"
-            aria-hidden="true"
-            style={
-              markerUrl ? { backgroundImage: `url("${markerUrl}")` } : undefined
-            }
-          />
+          <TransmissionOverlay communication={communication} />
         </div>
       </div>
     );
@@ -114,31 +128,16 @@ function Montage({
   reducedMotion: boolean;
 }) {
   const [step, setStep] = useState(-1);
-  const [finished, setFinished] = useState(false);
+  const playback = useRef<ReturnType<typeof playMontage> | null>(null);
   useEffect(() => {
-    let cycle: number | undefined;
-    const start = window.setTimeout(
-      () => {
-        setStep(0);
-        if (!reducedMotion)
-          cycle = window.setInterval(
-            () => setStep((value) => value + 1),
-            1000 / Math.max(1, Math.min(8, flash.rate)),
-          );
-      },
-      Math.max(0, flash.delay) * 1000,
-    );
-    const end = window.setTimeout(
-      () => setFinished(true),
-      Math.max(0.1, flash.duration + flash.delay) * 1000,
-    );
-    return () => {
-      clearTimeout(start);
-      clearInterval(cycle);
-      clearTimeout(end);
-    };
+    const montage = playMontage(flash, setStep);
+    playback.current = montage;
+    return montage.stop;
+  }, [flash]);
+  useEffect(() => {
+    playback.current?.setReducedMotion(reducedMotion);
   }, [flash, reducedMotion]);
-  if (finished || step < 0) return null;
+  if (step < 0) return null;
   if (!flash.backgrounds.length && !flash.portraits.length)
     return reducedMotion ? null : (
       <span className="gfl1-flash" aria-hidden="true" />
@@ -273,7 +272,7 @@ export function Gfl1Scene({
       </div>
       {frame.flash ? (
         <Montage
-          key={nodeId}
+          key={`${nodeId}:${seekVersion}`}
           flash={frame.flash}
           communication={program.communication}
           reducedMotion={still}

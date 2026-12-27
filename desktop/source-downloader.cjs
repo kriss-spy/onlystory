@@ -3,6 +3,7 @@ const { createReadStream } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { crc32 } = require('node:zlib');
 
 const GFL1_CDN_HOSTS = new Set([
   'gfus-cdn.sunborngame.com',
@@ -62,26 +63,21 @@ function activeBaJpMaintenance(notice, now = Date.now()) {
   return { startMs, endMs, endLabel };
 }
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[i] = c >>> 0;
+async function writeAll(handle, chunk) {
+  let offset = 0;
+  while (offset < chunk.byteLength) {
+    const { bytesWritten } = await handle.write(
+      chunk,
+      offset,
+      chunk.byteLength - offset,
+    );
+    if (bytesWritten <= 0) throw Error('Short write while saving source file.');
+    offset += bytesWritten;
   }
-  return table;
-})();
-
-function crc32Update(crc, chunk) {
-  let c = (crc ^ 0xffffffff) >>> 0;
-  for (let i = 0; i < chunk.length; i++) {
-    c = CRC_TABLE[(c ^ chunk[i]) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
 }
 
 function computeCrc32(bytes) {
-  return crc32Update(0, bytes);
+  return crc32(bytes);
 }
 
 function isIpOrLocalHostname(hostname) {
@@ -231,8 +227,8 @@ async function fetchAllowlistedResponse(
   throw Error('Upstream redirect limit exceeded.');
 }
 
-async function hashAndCrcFile(file, signal, verifySha1 = false) {
-  const sha1 = verifySha1 ? createHash('sha1') : null;
+async function hashFile(file, signal, catalogSpec) {
+  const sha1 = catalogSpec?.sha1 ? createHash('sha1') : null;
   const hash = createHash('sha256');
   let crc = 0;
   let bytes = 0;
@@ -243,17 +239,14 @@ async function hashAndCrcFile(file, signal, verifySha1 = false) {
       bytes += chunk.byteLength;
       hash.update(chunk);
       sha1?.update(chunk);
-      crc = crc32Update(crc, chunk);
+      if (catalogSpec) crc = crc32(chunk, crc);
     }
   } finally {
     stream.destroy();
   }
-  return { bytes, sha256: hash.digest('hex'), sha1: sha1?.digest('hex'), crc };
-}
-
-async function hashFile(file, signal) {
-  const checked = await hashAndCrcFile(file, signal);
-  return { bytes: checked.bytes, sha256: checked.sha256 };
+  const sha256 = hash.digest('hex');
+  if (!catalogSpec) return { bytes, sha256 };
+  return { bytes, sha256, sha1: sha1?.digest('hex'), crc };
 }
 
 function parseExpectedCrc(value) {
@@ -274,6 +267,44 @@ function matchesCatalogChecksums(spec, actual) {
     (spec.crc === null || actual.crc === spec.crc) &&
     (!spec.sha256 || actual.sha256 === spec.sha256) &&
     (!spec.sha1 || actual.sha1 === spec.sha1)
+  );
+}
+
+function isIdentityResponse(response) {
+  const encoding = response.headers.get('content-encoding');
+  return encoding === null || encoding.toLowerCase() === 'identity';
+}
+
+function pinnedResumeTag(response, total) {
+  const etag = response.headers.get('etag');
+  // Only a strong entity tag for a complete, untransformed representation can
+  // identify a prefix. Never forward a redirect target's tag to another URL.
+  if (
+    response.status === 200 &&
+    !response.redirected &&
+    isIdentityResponse(response) &&
+    !response.headers.has('content-range') &&
+    response.headers.get('content-length') === String(total) &&
+    /^"[!#-~\x80-\xff]*"$/.test(etag)
+  )
+    return etag;
+  return null;
+}
+
+function validPinnedResponse(response, resume, total) {
+  if (!resume) return response.status === 200;
+  if (response.redirected || !isIdentityResponse(response)) return false;
+  const length = response.headers.get('content-length');
+  if (response.status === 200)
+    return (
+      !response.headers.has('content-range') &&
+      (length === null || length === String(total))
+    );
+  return (
+    response.headers.get('etag') === resume.etag &&
+    length === String(total - resume.bytes) &&
+    response.headers.get('content-range') ===
+      `bytes ${resume.bytes}-${total - 1}/${total}`
   );
 }
 
@@ -575,7 +606,7 @@ class SourceDownloader {
             verified: true,
           };
         }
-        const checked = await hashAndCrcFile(file, signal, !!spec.sha1);
+        const checked = await hashFile(file, signal, spec);
         if (
           checked.bytes === spec.bytes &&
           matchesCatalogChecksums(spec, checked)
@@ -636,8 +667,8 @@ class SourceDownloader {
             if (bytes > spec.bytes) throw Error('Catalog checksum mismatch');
             hash.update(chunk);
             sha1?.update(chunk);
-            crc = crc32Update(crc, chunk);
-            await handle.writeFile(chunk);
+            crc = crc32(chunk, crc);
+            await writeAll(handle, chunk);
           }
         } finally {
           await handle.close();
@@ -734,36 +765,74 @@ class SourceDownloader {
     }
     let last;
     let lastStatus = 0;
+    let resume;
     for (let attempt = 0; attempt < 2; attempt++) {
-      signal.throwIfAborted();
-      const partial = file + '.' + randomUUID() + '.part';
+      const partial = resume?.partial ?? file + '.' + randomUUID() + '.part';
+      let handle = resume?.handle;
       lastStatus = 0;
       try {
+        signal.throwIfAborted();
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
         const response = await fetch(input.url, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(180000)]),
+          signal: deadline,
+          redirect: resume ? 'error' : 'follow',
+          // Fetch sets Accept-Encoding to identity for Range requests.
+          headers: resume
+            ? { Range: `bytes=${resume.bytes}-`, 'If-Range': resume.etag }
+            : { 'Accept-Encoding': 'identity' },
         });
-        if (!response.ok) {
+        if (response.status !== 200 && response.status !== 206) {
           lastStatus = response.status;
+          await response.body?.cancel();
           throw Error(`Source returned HTTP ${response.status}`);
         }
         if (!response.body) throw Error('Source returned an empty body');
+        if (!validPinnedResponse(response, resume, input.bytes)) {
+          await response.body.cancel();
+          throw Error('Invalid original source range');
+        }
+        if (resume && response.status === 200) {
+          // If-Range missed or Range was ignored. A 200 starts a new file
+          // and hash at byte zero, still using only the second request.
+          await handle.close();
+          await fs.rm(partial);
+          handle = undefined;
+          resume = undefined;
+        }
         // Large shared Unity packs go straight to disk. Bound untrusted source
         // responses by the pinned length and publish only after hashing them.
-        const handle = await fs.open(partial, 'wx');
-        const hash = createHash('sha256');
-        let bytes = 0;
+        handle ??= await fs.open(partial, 'wx');
+        const hash = resume?.hash ?? createHash('sha256');
+        let bytes = resume?.bytes ?? 0;
         try {
           for await (const chunk of response.body) {
-            signal.throwIfAborted();
+            deadline.throwIfAborted();
             bytes += chunk.byteLength;
             if (bytes > input.bytes) throw Error('Original checksum mismatch');
             hash.update(chunk);
-            await handle.writeFile(chunk);
+            await writeAll(handle, chunk);
           }
-        } finally {
-          await handle.close();
+        } catch (error) {
+          // Keep the open writer and digest only for a transport interruption.
+          // A failed disk write, timeout or verification never reuses a prefix.
+          if (
+            attempt === 0 &&
+            !deadline.aborted &&
+            bytes > 0 &&
+            bytes < input.bytes &&
+            ['UND_ERR_SOCKET', 'ECONNRESET'].includes(error.cause?.code)
+          ) {
+            const etag = pinnedResumeTag(response, input.bytes);
+            if (etag) {
+              resume = { partial, handle, hash, bytes, etag };
+              continue;
+            }
+          }
+          throw error;
         }
-        signal.throwIfAborted();
+        await handle.close();
+        handle = undefined;
+        deadline.throwIfAborted();
         if (bytes !== input.bytes || hash.digest('hex') !== input.sha256)
           throw Error('Original checksum mismatch');
         signal.throwIfAborted();
@@ -782,7 +851,11 @@ class SourceDownloader {
         };
       } catch (error) {
         last = error;
-        await fs.rm(partial, { force: true });
+        try {
+          await handle?.close();
+        } finally {
+          await fs.rm(partial, { force: true });
+        }
         signal.throwIfAborted();
         if (lastStatus === 403 || lastStatus === 404) break;
       }

@@ -176,9 +176,29 @@ function readLocalFallback(): UserCatalogSnapshot | null {
   }
 }
 
-function writeLocalFallback(value: UserCatalogSnapshot) {
+// Replay metadata edits on each store's latest header so a stale tab cannot
+// discard other discoveries or pair its recipes with another tab's source rows.
+type MetadataEdit = (current: UserCatalogSnapshot) => UserCatalogSnapshot;
+type PendingEdits = MetadataEdit[] | null;
+
+// Keep pending changes until the latest transaction commits. A failed or
+// overlapping full write requires retrying the entire in-memory snapshot.
+let pendingEdits: PendingEdits = [];
+// localStorage can keep accepting edits even if IndexedDB is disabled.
+let pendingLocal: PendingEdits = [];
+
+function writeLocalFallback(value: UserCatalogSnapshot, changes: PendingEdits) {
   try {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined') {
+      pendingLocal = null;
+      return;
+    }
+    // Another tab may have discovered stories since this tab hydrated.
+    if (changes) {
+      const current = readLocalFallback();
+      if (current)
+        value = changes.reduce((stored, edit) => edit(stored), current);
+    }
     // Strip heavy cached tables from localStorage fallback to avoid 5 MB quota blowups;
     // full recipes live in IndexedDB when available.
     const slimRecipes: Record<string, DynamicRecipeRecord> = {};
@@ -198,15 +218,17 @@ function writeLocalFallback(value: UserCatalogSnapshot) {
       USER_CATALOG_STORAGE_KEY,
       JSON.stringify({ ...value, recipes: slimRecipes }),
     );
+    pendingLocal = [];
   } catch {
+    pendingLocal = null;
     // Ignore storage quota / disabled localStorage errors; IDB or memory stays active.
   }
 }
 
 function openIdb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
       const request = indexedDB.open(USER_CATALOG_DB, 1);
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -222,6 +244,20 @@ function openIdb(): Promise<IDBDatabase | null> {
   });
 }
 
+// A quota failure can leave discoveries in just one of the two stores.
+function hasAdditions(value: UserCatalogSnapshot, stored: UserCatalogSnapshot) {
+  const ids = new Set(stored.episodes.map((episode) => episode.id));
+  return (
+    value.episodes.some((episode) => !ids.has(episode.id)) ||
+    Object.keys(value.recipes).some((id) => !stored.recipes[id]) ||
+    Object.keys(value.covers).some((id) => !stored.covers[id]) ||
+    Object.entries(value.syncState).some(
+      ([game, state]) =>
+        state?.lastSyncedAt !== stored.syncState[game as GameId]?.lastSyncedAt,
+    )
+  );
+}
+
 async function readIdb(): Promise<UserCatalogSnapshot | null> {
   const db = await openIdb();
   if (!db) return null;
@@ -235,8 +271,9 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
         req.onsuccess = () => {
           if (!req.result) return;
           loaded = normalizeSnapshot(req.result);
+          const partCount = req.result.sourceParts ?? 0;
           // Older snapshots already contain the source rows inline.
-          for (let part = 0; part < (req.result.sourceParts ?? 0); part++) {
+          for (let part = 0; part < partCount; part++) {
             const read = store.get(['ba-source', part]);
             read.onsuccess = () => {
               for (const [id, source] of read.result ?? []) {
@@ -247,7 +284,13 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
             };
           }
         };
-        tx.oncomplete = () => resolve(loaded);
+        tx.oncomplete = () => {
+          if (loaded) {
+            if (hasAdditions(snapshot, loaded)) pendingEdits = null;
+            if (hasAdditions(loaded, snapshot)) pendingLocal = null;
+          }
+          resolve(loaded);
+        };
         tx.onabort = () => resolve(null);
       } catch {
         resolve(null);
@@ -258,38 +301,125 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
   }
 }
 
-async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
+const sourceRange = () =>
+  IDBKeyRange.bound(['ba-source', 0], ['ba-source', Infinity]);
+
+function putSnapshot(store: IDBObjectStore, value: UserCatalogSnapshot) {
+  // A full Global catalog exceeds Chromium's per-record limit. Keep
+  // shared character tables together and partition only the story rows.
+  const recipes = { ...value.recipes };
+  const sources: [string, BaLiveRecipe['cachedSource']][] = [];
+  for (const [id, recipe] of Object.entries(recipes)) {
+    if (
+      (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+      recipe.cachedSource
+    ) {
+      sources.push([id, recipe.cachedSource]);
+      recipes[id] = { ...recipe, cachedSource: undefined };
+    }
+  }
+  store.delete(sourceRange());
+  let sourceParts = 0;
+  const batchSize = 128;
+  for (let start = 0; start < sources.length; start += batchSize)
+    store.put(sources.slice(start, start + batchSize), [
+      'ba-source',
+      sourceParts++,
+    ]);
+  store.put({ ...value, recipes, sourceParts }, USER_CATALOG_KEY);
+}
+
+// Recover missing batches from matching in-memory recipes when possible.
+// Surviving batches in the store take precedence.
+function repartitionSources(
+  store: IDBObjectStore,
+  current: UserCatalogSnapshot,
+  value: UserCatalogSnapshot,
+) {
+  for (const [id, recipe] of Object.entries(current.recipes)) {
+    const known = value.recipes[id];
+    if (
+      (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+      known?.kind === recipe.kind &&
+      known.gameVersion === recipe.gameVersion &&
+      known.group === recipe.group &&
+      known.region === recipe.region
+    )
+      recipe.cachedSource ??= known.cachedSource;
+  }
+  const rows = store.openCursor(sourceRange());
+  rows.onsuccess = () => {
+    const cursor = rows.result;
+    if (!cursor) {
+      try {
+        putSnapshot(store, current);
+      } catch {
+        store.transaction.abort();
+      }
+      return;
+    }
+    for (const [id, source] of cursor.value) {
+      const recipe = current.recipes[id];
+      if (recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local')
+        recipe.cachedSource = source;
+    }
+    cursor.continue();
+  };
+}
+
+function putMetadata(
+  store: IDBObjectStore,
+  value: UserCatalogSnapshot,
+  changes: MetadataEdit[],
+) {
+  // Read and patch in the same transaction. A stale tab must not pair its
+  // recipes with a newer tab's rows, or undo a sync for another game.
+  const parts = store.getAllKeys(sourceRange());
+  const header = store.get(USER_CATALOG_KEY);
+  header.onsuccess = () => {
+    try {
+      const raw = header.result;
+      if (raw?.version !== 1) return putSnapshot(store, value);
+      const current = changes.reduce(
+        (stored, edit) => edit(stored),
+        normalizeSnapshot(raw),
+      );
+      const sourceParts = raw.sourceParts ?? 0;
+      if (
+        parts.result.length === sourceParts &&
+        parts.result.every((key, i) => Array.isArray(key) && key[1] === i) &&
+        !Object.values(current.recipes).some(
+          (recipe) =>
+            (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+            recipe.cachedSource,
+        )
+      ) {
+        store.put({ ...current, sourceParts }, USER_CATALOG_KEY);
+        return;
+      }
+
+      // Older catalogs store all sources inline.
+      if (!sourceParts) putSnapshot(store, current);
+      else repartitionSources(store, current, value);
+    } catch {
+      store.transaction.abort();
+    }
+  };
+}
+
+async function writeIdb(
+  value: UserCatalogSnapshot,
+  changes: PendingEdits,
+): Promise<boolean> {
   const db = await openIdb();
   if (!db) return false;
   try {
     return await new Promise<boolean>((resolve) => {
       const tx = db.transaction(USER_CATALOG_STORE, 'readwrite');
       try {
-        // A full Global catalog exceeds Chromium's per-record limit. Keep
-        // shared character tables together and partition only the story rows.
         const store = tx.objectStore(USER_CATALOG_STORE);
-        const recipes = { ...value.recipes };
-        const sources: [string, BaLiveRecipe['cachedSource']][] = [];
-        for (const [id, recipe] of Object.entries(recipes)) {
-          if (
-            (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
-            recipe.cachedSource
-          ) {
-            sources.push([id, recipe.cachedSource]);
-            recipes[id] = { ...recipe, cachedSource: undefined };
-          }
-        }
-        store.delete(
-          IDBKeyRange.bound(['ba-source', 0], ['ba-source', Infinity]),
-        );
-        let sourceParts = 0;
-        const batchSize = 128;
-        for (let start = 0; start < sources.length; start += batchSize)
-          store.put(sources.slice(start, start + batchSize), [
-            'ba-source',
-            sourceParts++,
-          ]);
-        store.put({ ...value, recipes, sourceParts }, USER_CATALOG_KEY);
+        if (changes) putMetadata(store, value, changes);
+        else putSnapshot(store, value);
         tx.oncomplete = () => resolve(true);
         tx.onerror = () => resolve(false);
         tx.onabort = () => resolve(false);
@@ -298,16 +428,27 @@ async function writeIdb(value: UserCatalogSnapshot): Promise<boolean> {
         resolve(false);
       }
     });
+  } catch {
+    return false;
   } finally {
     db.close();
   }
 }
 
-async function persistSnapshot(next: UserCatalogSnapshot): Promise<void> {
+async function persistSnapshot(
+  next: UserCatalogSnapshot,
+  edit?: MetadataEdit,
+): Promise<void> {
+  pendingEdits = edit && pendingEdits ? [...pendingEdits, edit] : null;
+  pendingLocal = edit && pendingLocal ? [...pendingLocal, edit] : null;
   snapshot = next;
   notifyListeners();
-  writeLocalFallback(next);
-  await writeIdb(next);
+  // A listener may already have published a newer snapshot.
+  if (snapshot !== next) return;
+  writeLocalFallback(next, pendingLocal);
+  const saved = await writeIdb(next, pendingEdits);
+  // Do not accumulate edits indefinitely if IndexedDB is unavailable.
+  if (snapshot === next) pendingEdits = saved ? [] : null;
 }
 
 export function subscribeUserCatalog(listener: () => void): () => void {
@@ -385,10 +526,17 @@ export interface UpsertUserCatalogInput {
   builtInIds?: ReadonlySet<string>;
 }
 
-export async function upsertUserCatalog(
+function isBaRecipe(
+  recipe: DynamicRecipeRecord | undefined,
+): recipe is BaLiveRecipe {
+  return recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local';
+}
+
+function applyUpsert(
+  current: UserCatalogSnapshot,
   input: UpsertUserCatalogInput,
-): Promise<{ added: number; updated: number; snapshot: UserCatalogSnapshot }> {
-  const byId = new Map(snapshot.episodes.map((ep) => [ep.id, ep]));
+) {
+  const byId = new Map(current.episodes.map((ep) => [ep.id, ep]));
   let added = 0;
   let updated = 0;
   for (const raw of input.episodes ?? []) {
@@ -398,19 +546,35 @@ export async function upsertUserCatalog(
     else added++;
     byId.set(ep.id, ep);
   }
-  const nextRecipes = { ...snapshot.recipes };
+  const nextRecipes = { ...current.recipes };
+  let baSourcesChanged = false;
   for (const [id, recipe] of Object.entries(input.recipes ?? {})) {
     if (input.builtInIds?.has(id)) continue;
+    if (isBaRecipe(recipe) || isBaRecipe(current.recipes[id]))
+      baSourcesChanged = true;
     nextRecipes[id] = recipe;
   }
   const next: UserCatalogSnapshot = {
     version: 1,
     episodes: [...byId.values()],
-    covers: { ...snapshot.covers, ...(input.covers ?? {}) },
+    covers: { ...current.covers, ...(input.covers ?? {}) },
     recipes: nextRecipes,
-    syncState: { ...snapshot.syncState, ...(input.syncState ?? {}) },
+    syncState: { ...current.syncState, ...(input.syncState ?? {}) },
   };
-  await persistSnapshot(next);
+  return { added, updated, next, baSourcesChanged };
+}
+
+export async function upsertUserCatalog(
+  input: UpsertUserCatalogInput,
+): Promise<{ added: number; updated: number; snapshot: UserCatalogSnapshot }> {
+  const { added, updated, next, baSourcesChanged } = applyUpsert(
+    snapshot,
+    input,
+  );
+  await persistSnapshot(
+    next,
+    baSourcesChanged ? undefined : (stored) => applyUpsert(stored, input).next,
+  );
   return { added, updated, snapshot: next };
 }
 
@@ -418,14 +582,12 @@ export async function setGameSyncState(
   game: GameId,
   state: GameSyncState,
 ): Promise<UserCatalogSnapshot> {
-  const next: UserCatalogSnapshot = {
-    ...snapshot,
-    syncState: {
-      ...snapshot.syncState,
-      [game]: state,
-    },
-  };
-  await persistSnapshot(next);
+  const edit: MetadataEdit = (current) => ({
+    ...current,
+    syncState: { ...current.syncState, [game]: state },
+  });
+  const next = edit(snapshot);
+  await persistSnapshot(next, edit);
   return next;
 }
 
@@ -433,24 +595,43 @@ export async function updateEpisodeDiagnostics(
   episodeId: string,
   diagnostics: CompilerDiagnostic[],
 ): Promise<void> {
-  const idx = snapshot.episodes.findIndex((ep) => ep.id === episodeId);
-  if (idx < 0) return;
-  const current = snapshot.episodes[idx];
-  const updated: Episode = {
-    ...current,
-    dynamicSource: {
-      kind:
-        current.dynamicSource?.kind ??
-        (current.game === 'ba' ? 'ba-live' : 'pjsk-live'),
-      discoveredAt:
-        current.dynamicSource?.discoveredAt ?? new Date().toISOString(),
-      ...current.dynamicSource,
-      diagnostics: diagnostics.length ? diagnostics : undefined,
-    },
+  const current = snapshot.episodes.find((ep) => ep.id === episodeId);
+  if (!current) return;
+  const source = current.dynamicSource;
+  const previous = source?.diagnostics ?? [];
+  // Skip both storage writes and listener notifications for unchanged warnings.
+  if (
+    source?.kind &&
+    source.discoveredAt &&
+    previous.length === diagnostics.length &&
+    diagnostics.every(({ code, row, detail }, i) => {
+      const prior = previous[i];
+      return (
+        prior?.code === code && prior.row === row && prior.detail === detail
+      );
+    })
+  )
+    return;
+
+  const discoveredAt = source?.discoveredAt ?? new Date().toISOString();
+  const edit: MetadataEdit = (stored) => {
+    const index = stored.episodes.findIndex((ep) => ep.id === episodeId);
+    if (index < 0) return stored;
+    const episodes = [...stored.episodes];
+    const episode = episodes[index];
+    const prior = episode.dynamicSource;
+    episodes[index] = {
+      ...episode,
+      dynamicSource: {
+        ...prior,
+        kind: prior?.kind ?? (episode.game === 'ba' ? 'ba-live' : 'pjsk-live'),
+        discoveredAt: prior?.discoveredAt ?? discoveredAt,
+        diagnostics: diagnostics.length ? diagnostics : undefined,
+      },
+    };
+    return { ...stored, episodes };
   };
-  const episodes = [...snapshot.episodes];
-  episodes[idx] = updated;
-  await persistSnapshot({ ...snapshot, episodes });
+  await persistSnapshot(edit(snapshot), edit);
 }
 
 export function getDynamicRecipe(
@@ -464,6 +645,34 @@ export function getUserCover(
   collectionId: string,
 ): CoverArt | undefined {
   return snapshot.covers[`${game}:${collectionId}`];
+}
+
+// Cache matching ignores fragments but preserves the origin and query.
+function cacheKey(request: Request) {
+  return request.url.split('#', 1)[0];
+}
+
+async function skipUncachedUrls(media: Cache, urls: Set<string>) {
+  // A full cache scan isn't worth it for a few individual deletions.
+  if (urls.size < 256) return;
+  try {
+    const keys = await media.keys();
+    if (!keys.length) {
+      urls.clear();
+      return;
+    }
+    // keys() already materializes every Request. Index only the candidates
+    // and release the snapshot before awaiting any deletes.
+    const candidates = new Map<string, string>();
+    for (const url of urls) candidates.set(url, cacheKey(new Request(url)));
+    const missing = new Set(candidates.values());
+    for (const key of keys) missing.delete(cacheKey(key));
+    for (const [url, key] of candidates) {
+      if (missing.has(key)) urls.delete(url);
+    }
+  } catch {
+    // Enumeration or Request construction failed. Try the original deletes.
+  }
 }
 
 async function cleanupCachedAssets(
@@ -495,7 +704,10 @@ async function cleanupCachedAssets(
   try {
     const media = await caches.open('onlystory.media.v1');
     for (const url of urls) {
-      if (keepUrls.has(url)) continue;
+      if (keepUrls.has(url)) urls.delete(url);
+    }
+    await skipUncachedUrls(media, urls);
+    for (const url of urls) {
       if (await media.delete(url)) deleted++;
     }
   } catch {
@@ -510,22 +722,15 @@ export interface RemoveUserEpisodesOptions {
   keepUrls?: ReadonlySet<string>;
 }
 
-export async function removeUserEpisodes(
-  episodeIds: readonly string[],
-  options: RemoveUserEpisodesOptions = {},
-): Promise<{ removedIds: string[]; deletedCacheEntries: number }> {
-  const removeSet = new Set(episodeIds);
-  const removedEpisodes = snapshot.episodes.filter((ep) =>
-    removeSet.has(ep.id),
-  );
-  if (!removedEpisodes.length)
-    return { removedIds: [], deletedCacheEntries: 0 };
-
-  const remainingEpisodes = snapshot.episodes.filter(
+function applyRemoval(
+  current: UserCatalogSnapshot,
+  removeSet: ReadonlySet<string>,
+) {
+  const remainingEpisodes = current.episodes.filter(
     (ep) => !removeSet.has(ep.id),
   );
   const removedRecipes: DynamicRecipeRecord[] = [];
-  const nextRecipes = { ...snapshot.recipes };
+  const nextRecipes = { ...current.recipes };
   for (const id of removeSet) {
     if (nextRecipes[id]) {
       removedRecipes.push(nextRecipes[id]);
@@ -538,24 +743,45 @@ export async function removeUserEpisodes(
     remainingEpisodes.map((ep) => `${ep.game}:${ep.collectionId ?? ep.story}`),
   );
   const nextCovers: Record<string, CoverArt> = {};
-  for (const [key, cover] of Object.entries(snapshot.covers)) {
+  for (const [key, cover] of Object.entries(current.covers)) {
     if (activeCollections.has(key)) nextCovers[key] = cover;
   }
 
+  const next = {
+    ...current,
+    episodes: remainingEpisodes,
+    covers: nextCovers,
+    recipes: nextRecipes,
+  };
+  return { next, removedRecipes };
+}
+
+export async function removeUserEpisodes(
+  episodeIds: readonly string[],
+  options: RemoveUserEpisodesOptions = {},
+): Promise<{ removedIds: string[]; deletedCacheEntries: number }> {
+  const removeSet = new Set(episodeIds);
+  const removedEpisodes = snapshot.episodes.filter((ep) =>
+    removeSet.has(ep.id),
+  );
+  if (!removedEpisodes.length)
+    return { removedIds: [], deletedCacheEntries: 0 };
+
+  const { next, removedRecipes } = applyRemoval(snapshot, removeSet);
   // Build keep set including remaining dynamic episodes' assets
   const keepUrls = new Set(options.keepUrls ?? []);
-  for (const ep of remainingEpisodes) {
+  for (const ep of next.episodes) {
     for (const asset of ep.assets) keepUrls.add(asset);
     if (ep.content?.url) keepUrls.add(ep.content.url);
     if (ep.content?.sceneUrl) keepUrls.add(ep.content.sceneUrl);
   }
 
-  await persistSnapshot({
-    ...snapshot,
-    episodes: remainingEpisodes,
-    covers: nextCovers,
-    recipes: nextRecipes,
-  });
+  await persistSnapshot(
+    next,
+    removedRecipes.some(isBaRecipe)
+      ? undefined
+      : (stored) => applyRemoval(stored, removeSet).next,
+  );
 
   const deletedCacheEntries =
     options.cleanupCache === false
@@ -598,6 +824,8 @@ export async function clearUserCatalog(
 export async function resetUserCatalogForTests(): Promise<void> {
   snapshot = emptySnapshot();
   hydrated = false;
+  pendingEdits = [];
+  pendingLocal = [];
   hydratingPromise = null;
   notifyListeners();
   try {

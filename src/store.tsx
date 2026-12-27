@@ -53,6 +53,7 @@ import {
   persistTransfer,
 } from './download-status';
 import { useLocalLibrary } from './hooks';
+import { missingPjskInstallations } from './downloads/pjsk-startup';
 import {
   savePjskInventory,
   installationFiles,
@@ -74,7 +75,9 @@ import {
 } from './media-storage';
 import { acquireLibraryLock, withMediaLock } from './media-lock';
 import {
+  cancelRemoval,
   reclaimRemovedMedia,
+  requestRemovalScan,
   retainRemovedMedia,
   REMOVAL_RETENTION_MS,
   restoreRemovedInstallations,
@@ -298,15 +301,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     let active = true;
+    const scan = new AbortController();
     void (async () => {
       if (!('caches' in window)) return;
       await Promise.all([
         migrateMediaCache().catch(() => {}),
         hydrateUserCatalog(),
       ]);
+      const verifiedBaSizes = new Map<string, number>();
       const cache = await caches.open(CACHE_NAME);
       const missing = new Map<string, boolean>();
       const checked = new Map<string, boolean>();
+      const pjskFiles = new Map<string, string[]>();
       const scanned = latestData.current;
       for (const id of Object.keys(scanned.installed)) {
         const installation = scanned.installations?.[id];
@@ -323,14 +329,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         try {
           if (ba) {
-            await verifyBaInstallation(cache, ba, installation.files);
+            await verifyBaInstallation(
+              cache,
+              ba,
+              installation.files,
+              scan.signal,
+              verifiedBaSizes,
+            );
             continue;
           }
-          for (const url of await installationFiles(
-            cache,
-            id,
-            installation.files,
-          )) {
+          const files = await installationFiles(cache, id, installation.files);
+          if (episode?.content?.format === 'pjsk-text-v1') {
+            pjskFiles.set(id, files);
+            continue;
+          }
+          for (const url of files) {
             if (!active) return;
             if (!checked.has(url))
               checked.set(url, !!(await matchMedia(cache, url)));
@@ -343,6 +356,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           missing.set(id, !!ba && canRepairBa(ba));
         }
       }
+      for (const id of await missingPjskInstallations(
+        cache,
+        pjskFiles,
+        () => active,
+      ))
+        missing.set(id, false);
       if (active && missing.size)
         setData((old) => {
           const installed = { ...old.installed };
@@ -366,10 +385,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     })().catch(() => {});
     return () => {
       active = false;
+      scan.abort();
     };
   }, []);
+  // React can batch several storage events with a local edit. Only the exact
+  // snapshots received from other tabs are already persisted.
+  const remoteSnapshots = useRef(new WeakSet<AppData>());
   useEffect(() => {
-    if (preserveUnreadableStorage) return;
+    if (preserveUnreadableStorage || remoteSnapshots.current.has(data)) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
@@ -382,7 +405,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const sync = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       try {
-        setData(parseData(JSON.parse(event.newValue)));
+        // A newer write may have superseded this queued event.
+        if (
+          event.storageArea !== localStorage ||
+          localStorage.getItem(STORAGE_KEY) !== event.newValue
+        )
+          return;
+        const next = parseData(JSON.parse(event.newValue));
+        // A removal from an older tab may have no cache marker.
+        for (const id in next.installed) {
+          if (
+            !next.installed[id] &&
+            latestData.current.installed[id] !== false
+          ) {
+            requestRemovalScan();
+            break;
+          }
+        }
+        remoteSnapshots.current.add(next);
+        setData(next);
       } catch {
         notify(
           'Another tab wrote unreadable progress. This tab has kept its current state.',
@@ -949,13 +990,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
               'onlystory:media-library',
               undefined,
               async () => {
-                if (!(await cache.match(removal))) {
+                if (!(await cancelRemoval(cache, removal))) {
                   notify(
                     'Undo has expired. Download the story again to restore it.',
                   );
                   return;
                 }
-                await cache.delete(removal);
                 await new Promise<void>((resolve) =>
                   setData((old) => {
                     const next = restoreRemovedInstallations(

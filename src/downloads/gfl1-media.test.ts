@@ -21,18 +21,22 @@ vi.mock('unity-asset-reader', () => ({
   }),
 }));
 
-it('passes the compressed GFL1 checksums and resolves a binary template to a per-track bank across restarts', async () => {
-  const story = {
-    ...episodes.find((e) => e.game === 'gfl1')!,
-    id: 'gfl1-install-test',
-  };
+function createMemoryCache(): Cache {
   const files = new Map<string, Response>();
-  const cache = {
+  return {
     match: async (url: string) => files.get(url)?.clone(),
     put: async (url: string, body: Response) => {
       files.set(url, body);
     },
   } as unknown as Cache;
+}
+
+it('passes the compressed GFL1 checksums and resolves a binary template to a per-track bank across restarts', async () => {
+  const story = {
+    ...episodes.find((e) => e.game === 'gfl1')!,
+    id: 'gfl1-install-test',
+  };
+  const cache = createMemoryCache();
   const hash = (digit: string) => Array(20).fill(digit.repeat(2)).join('-');
   const manifest = {
     BaseAssetBundles: [
@@ -93,6 +97,82 @@ it('passes the compressed GFL1 checksums and resolves a binary template to a per
       url.endsWith('resdata_no_hash.json'),
     ),
   ).toHaveLength(1);
+});
+
+it('caches only the resolved GFL1 bundles and reuses them after a restart', async () => {
+  const story = {
+    ...episodes.find((e) => e.game === 'gfl1')!,
+    id: 'gfl1-index',
+  };
+  const cache = createMemoryCache();
+  const bg = {
+    assetBundleName: 'Resource_AvgTexture_1',
+    resname: 'bg',
+    sizeCompress: 10,
+    fileHashs: ['bg-hash'],
+  };
+  const prefab = {
+    assetBundleName: 'AvgPicPrefabs_2',
+    resname: 'portrait',
+    sizeCompress: 20,
+  };
+  const manifest = {
+    resVison: '42',
+    resUrl: 'http://cdn.test',
+    BaseAssetBundles: [
+      {
+        ...bg,
+        assetAllRes: [{ resName: 'Hall.png' }, { resName: 'Yard.jpg' }],
+      },
+      // Irrelevant bundles can have unusable asset lists.
+      { assetBundleName: 'other', resname: 'unused', assetAllRes: [null] },
+    ],
+    AddAssetBundles: [
+      { ...bg, resname: 'new', assetAllRes: [{ resName: 'HALL.jpg' }] },
+      { ...prefab, assetAllRes: [{ resName: 'M4A1.prefab' }] },
+    ],
+  };
+  const requested: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('resdata_no_hash.json')) {
+      requested.push('manifest');
+      return Response.json(manifest);
+    }
+    if (url.endsWith('profiles.txt')) return new Response('Hall');
+    if (url.endsWith('.txt'))
+      return new Response('M4A1(0)||<BIN>0</BIN>:Hi!\n');
+    requested.push(url);
+    return new Response(new Uint8Array(10));
+  };
+  for (let i = 0; i < 2; i++) {
+    clearGfl1SessionCaches();
+    await downloadDynamicGfl1Chapter(
+      story,
+      cache,
+      new AbortController().signal,
+      undefined,
+      { fetchImpl },
+    );
+  }
+  const urls = ['https://cdn.test/new.ab', 'https://cdn.test/portrait.ab'];
+  expect(requested).toEqual(['manifest', ...urls, ...urls]);
+  const saved = await cache.match(
+    '/private/gfl1/meta/resdata-index-us.v3.json',
+  );
+  expect(await saved?.text()).toBe(
+    JSON.stringify({
+      v: 1,
+      version: '42',
+      cdnBase: 'https://cdn.test/',
+      bg: [
+        ['hall', { ...bg, resname: 'new' }],
+        ['yard', bg],
+      ],
+      prefab: [['m4a1', prefab]],
+      acb: [],
+    }),
+  );
 });
 
 function browserDownload() {

@@ -40,7 +40,90 @@ function cacheWith(entries: Record<string, unknown>) {
     }),
   );
 }
+function cacheChapters(chapters: Episode[]) {
+  cacheWith(
+    Object.fromEntries(
+      chapters.map((episode) => [episode.content!.url, chapterText(episode)]),
+    ),
+  );
+}
+
+function deferNextFetch() {
+  let finish!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(fetch).mockReturnValueOnce(response);
+  return finish;
+}
+
 afterEach(() => vi.unstubAllGlobals());
+
+it('evicts the least recently used of eight decoded chapters and rereads it offline', async () => {
+  const chapters = pjskDownloads.slice(0, 9).map(({ episode }) => episode);
+  cacheChapters(chapters);
+  const recent = [];
+  for (const episode of chapters.slice(0, 8))
+    recent.push(await loadEpisode(episode, true));
+
+  expect(await loadEpisode(chapters[0])).toBe(recent[0]);
+  const last = await loadEpisode(chapters[8], true);
+  expect(await loadEpisode(chapters[8])).toBe(last);
+  expect(await loadEpisode(chapters[0])).toBe(recent[0]);
+  const reloaded = await loadEpisode(chapters[1]);
+  expect(reloaded).not.toBe(recent[1]);
+  expect(reloaded).toEqual(recent[1]);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('shares a pending read even as other chapters fill the cache', async () => {
+  const [first, ...others] = pjskDownloads
+    .slice(0, 10)
+    .map(({ episode }) => episode);
+  cacheChapters(others);
+  const finish = deferNextFetch();
+  const pending = loadEpisode(first, true);
+  for (const episode of others) await loadEpisode(episode, true);
+  expect(loadEpisode(first)).toBe(pending);
+  finish(Response.json(chapterText(first)));
+  expect(await loadEpisode(first)).toBe(await pending);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each(['succeeds', 'fails'])(
+  'keeps a refresh when an older load %s later',
+  async (outcome) => {
+    const { episode } = pjskDownloads[0];
+    cacheWith({});
+    const finish = deferNextFetch();
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(chapterText(episode)));
+    const older = loadEpisode(episode, true);
+    const refresh = loadEpisode(episode, true);
+    expect(loadEpisode(episode)).toBe(refresh);
+    const latest = await refresh;
+    if (outcome === 'fails') {
+      finish(Response.error());
+      await expect(older).rejects.toThrow('unavailable');
+    } else {
+      finish(Response.json(chapterText(episode)));
+      expect(await older).not.toBe(latest);
+    }
+    expect(await loadEpisode(episode)).toBe(latest);
+  },
+);
+
+it('retries a failed refresh instead of returning stale chapter text', async () => {
+  const { episode } = pjskDownloads[0];
+  cacheChapters([episode]);
+  const original = await loadEpisode(episode, true);
+  cacheWith({});
+  await expect(loadEpisode(episode, true)).rejects.toThrow(
+    'Unexpected network request',
+  );
+  cacheChapters([episode]);
+  expect(await loadEpisode(episode)).not.toBe(original);
+});
+
 it('reads the selected cached chapter when an older PJSK download is also present', async () => {
   const episode = pjskDownloads.find(
     (c) => c.episode.id !== legacy.entry.id,

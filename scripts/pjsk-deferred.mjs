@@ -134,8 +134,39 @@ export function validateDeferredAudio(record, pathname) {
 export function createPjskDeferred({ libraryDir, fetcher = fetch }) {
   const root = resolve(libraryDir);
   const manifestPath = resolve(root, 'private/pjsk/deferred.json');
-  let manifest = {},
-    manifestStamp = '';
+  let cachedManifest;
+  async function manifestStamp() {
+    const { dev, ino, size, mtimeNs, ctimeNs } = await stat(manifestPath, {
+      bigint: true,
+    });
+    return `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+  }
+  async function readManifest(stamp) {
+    const records = JSON.parse(await readFile(manifestPath, 'utf8'));
+    // A replacement during the read or parse can revoke a cached clip.
+    if ((await manifestStamp()) === stamp) return records;
+  }
+  async function getManifest() {
+    // Share the parse as well as the read. Retry once if publication races us.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let current = cachedManifest;
+      try {
+        const stamp = await manifestStamp();
+        if (cachedManifest?.stamp !== stamp)
+          cachedManifest = { stamp, load: readManifest(stamp) };
+        current = cachedManifest;
+        const records = await current.load;
+        if (current !== cachedManifest) continue;
+        if (records !== undefined) return records;
+        cachedManifest = undefined;
+      } catch (error) {
+        if (current === cachedManifest) cachedManifest = undefined;
+        if (error.code === 'ENOENT') return;
+        throw error;
+      }
+    }
+    throw failure('Deferred audio manifest changed during lookup', 503);
+  }
   async function store(record, path, bytes, writeAudio = true) {
     const sha256 = digest('sha256', bytes);
     await mkdir(resolve(root, 'private/pjsk/remote'), { recursive: true });
@@ -172,18 +203,8 @@ export function createPjskDeferred({ libraryDir, fetcher = fetch }) {
     return path;
   }
   async function descriptor(pathname) {
-    let info;
-    try {
-      info = await stat(manifestPath);
-    } catch (error) {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    }
-    const stamp = `${info.mtimeMs}:${info.size}`;
-    if (stamp !== manifestStamp) {
-      manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-      manifestStamp = stamp;
-    }
+    const manifest = await getManifest();
+    if (manifest === undefined) return null;
     const hash = /^\/private\/pjsk\/remote\/([a-f0-9]{64})\.mp3$/.exec(
       pathname,
     )?.[1];

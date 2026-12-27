@@ -1,6 +1,7 @@
 import { BlobReader, ZipReader } from '@zip.js/zip.js';
 import { scriptNameHash } from '../../../scripts/ba-script-name.mjs';
 import type { BaActorAsset } from '../../playback/ba/types';
+import { catalogIndex } from './catalog-batch';
 import type { BaCatalogEntry } from '../ba-live';
 
 export interface LiveCharacterModel {
@@ -40,7 +41,7 @@ interface BundlePart {
   rank: string;
 }
 
-function indexBundles(catalog: BaCatalogEntry[]) {
+const indexBundles = catalogIndex((catalog) => {
   const index = new Map<
     string,
     { textassets?: BundlePart; textures?: BundlePart; combined: BundlePart[] }
@@ -71,6 +72,35 @@ function indexBundles(catalog: BaCatalogEntry[]) {
       }
     }
   }
+  for (const parts of index.values()) {
+    if (parts.combined.length > 1)
+      parts.combined.sort((a, b) => a.rank.localeCompare(b.rank));
+  }
+  return index;
+});
+
+const characterLookupCache = new WeakMap<
+  Record<string, unknown>[],
+  {
+    byHash: Map<unknown, Record<string, unknown>>;
+    byName: Map<unknown, Record<string, unknown>>;
+  }
+>();
+
+function indexCharacters(
+  characters: Record<string, unknown>[],
+  reuseTableIndexes: boolean,
+) {
+  const cached = reuseTableIndexes && characterLookupCache.get(characters);
+  if (cached) return cached;
+  const byHash = new Map<unknown, Record<string, unknown>>();
+  const byName = new Map<unknown, Record<string, unknown>>();
+  for (const c of characters) {
+    byHash.set(c.CharacterName, c);
+    byName.set(c.NameKR, c);
+  }
+  const index = { byHash, byName };
+  if (reuseTableIndexes) characterLookupCache.set(characters, index);
   return index;
 }
 
@@ -81,9 +111,9 @@ export function planCharacters(
   prefix: string,
   addInput: (entry: BaCatalogEntry) => number,
   missing: { kind: string; reference: string }[],
+  reuseTableIndexes = false,
 ) {
-  const byHash = new Map(characters.map((c) => [c.CharacterName, c]));
-  const byName = new Map(characters.map((c) => [c.NameKR, c]));
+  const { byHash, byName } = indexCharacters(characters, reuseTableIndexes);
   const bundles = indexBundles(catalog);
   const models = new Map<string, LiveCharacterModel>();
   const assets: Record<string, BaActorAsset> = Object.create(null);
@@ -131,9 +161,7 @@ export function planCharacters(
         continue;
       }
       const selected =
-        match.textassets && match.textures
-          ? []
-          : match.combined.sort((a, b) => a.rank.localeCompare(b.rank));
+        match.textassets && match.textures ? [] : [...match.combined];
       if (match.textassets) selected.push(match.textassets);
       if (match.textures) selected.push(match.textures);
       plan = {

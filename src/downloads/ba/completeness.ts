@@ -48,12 +48,25 @@ export function assertBaAssets(assets: BaAssets) {
   return urls;
 }
 
+// Cache reads can't be canceled. Drain each batch before reporting a failure
+// so the next chapter (or a repair) never inherits outstanding reads.
+async function readBatch<T>(reads: Promise<T>[]) {
+  const results = await Promise.allSettled(reads);
+  return results.map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
+}
+
 export async function verifyBaInstallation(
   cache: Cache,
   episode: Episode,
   files: string[],
   signal?: AbortSignal,
+  // Only the sequential startup scan shares successful checks across chapters.
+  startupSizes?: Map<string, number>,
 ) {
+  signal?.throwIfAborted();
   const content = episode.content!;
   const inventory = new Set(files);
   const read = async (url: string) => {
@@ -62,7 +75,7 @@ export async function verifyBaInstallation(
     if (!response?.ok) incomplete(url);
     return response.json();
   };
-  const [chapter, scene] = (await Promise.all([
+  const [chapter, scene] = (await readBatch([
     read(content.url),
     read(content.sceneUrl!),
   ])) as [
@@ -73,6 +86,7 @@ export async function verifyBaInstallation(
     },
     BaProgram & { localImport?: boolean },
   ];
+  signal?.throwIfAborted();
   if (
     chapter.version !== 1 ||
     chapter.id !== episode.id ||
@@ -117,25 +131,39 @@ export async function verifyBaInstallation(
   for (const url of [...episode.assets, ...expected.keys()])
     if (!inventory.has(url)) incomplete(url);
   let bytes = 0;
+  const pending: string[] = [];
   for (const url of inventory) {
-    signal?.throwIfAborted();
     if (url === content.url || url === content.sceneUrl) continue;
-    const response = await matchMedia(cache, url);
-    if (
-      !response?.ok ||
-      response.headers.get('content-type')?.includes('text/html')
-    )
-      incomplete(url);
     const size = expected.get(url);
     bytes += size ?? 0;
-    if (
-      size !== undefined &&
-      Number(
+    if (size !== undefined && startupSizes?.get(url) === size) continue;
+    startupSizes?.delete(url);
+    pending.push(url);
+  }
+  const limit = startupSizes ? 8 : 1;
+  for (let i = 0; i < pending.length; i += limit) {
+    const batch = pending.slice(i, i + limit);
+    const responses = await readBatch(
+      batch.map((url) => matchMedia(cache, url)),
+    );
+    // Keep full-body reads serial even when every length header is absent.
+    for (const [index, url] of batch.entries()) {
+      signal?.throwIfAborted();
+      const response = responses[index];
+      if (
+        !response?.ok ||
+        response.headers.get('content-type')?.includes('text/html')
+      )
+        incomplete(url);
+      const size = expected.get(url);
+      if (size === undefined) continue;
+      const length =
         response.headers.get('content-length') ??
-          (await response.arrayBuffer()).byteLength,
-      ) !== size
-    )
-      incomplete(url);
+        (await response.arrayBuffer()).byteLength;
+      signal?.throwIfAborted();
+      if (Number(length) !== size) incomplete(url);
+      startupSizes?.set(url, size);
+    }
   }
   return bytes;
 }

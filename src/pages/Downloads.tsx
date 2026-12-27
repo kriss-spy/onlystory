@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   BookOpen,
@@ -14,16 +23,20 @@ import { useDownloadSelection } from '../components/DownloadSelection';
 import { DynamicLibrarySettings } from '../components/DynamicLibrarySettings';
 import { EmptyState, formatBytes } from '../components/Primitives';
 import { episodeById, eventForEpisode, gameById } from '../content';
-import { transferFraction } from '../download-status';
+import {
+  HISTORY_KEY,
+  restoreTransfers,
+  transferFraction,
+} from '../download-status';
 import { useI18n } from '../i18n';
 import {
   collectionTitle,
   episodeTitle,
   titleSearchValues,
 } from '../localized-titles';
-import { matchesSearch } from '../search';
+import { normalizeSearch } from '../search';
 import { MEDIA_CACHE, responseBytes } from '../media-storage';
-import { gamePreferences, passageUrl, startSave } from '../model';
+import { gamePreferences, passageUrl, startSave, type Episode } from '../model';
 import { isInstalled, useStore, type Transfer } from '../store';
 import { ManagePage } from './Manage';
 import '../downloads-hub.css';
@@ -36,9 +49,8 @@ export function DownloadsPage() {
   const pathname = location.pathname.replace(/\/+$/, '');
   const { episode } = useParams();
   const { transfers, data } = useStore();
-  const active = Object.values(transfers).filter(
-    (job) => job.status === 'downloading',
-  );
+  const jobs = Object.values(transfers);
+  const active = jobs.filter((job) => job.status === 'downloading');
   const installed = Object.values(data.installed).filter(Boolean).length;
   if (pathname === '/manage') {
     const params = new URLSearchParams(location.search);
@@ -95,35 +107,56 @@ export function DownloadsPage() {
         ) : tab === 'installed' ? (
           <ManagePage />
         ) : (
-          <Queue active={active} />
+          <Queue
+            active={active}
+            history={jobs.filter((job) => job.status !== 'downloading')}
+          />
         )}
       </div>
     </main>
   );
 }
 
-function Queue({ active }: { active: Transfer[] }) {
+function Queue({
+  active,
+  history,
+}: {
+  active: Transfer[];
+  history: Transfer[];
+}) {
   const { t } = useI18n();
-  const { transfers, cancel } = useStore();
-  const [query, setQuery] = useState('');
-  const history = Object.values(transfers)
-    .filter((job) => job.status !== 'downloading')
-    .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
-  if (!active.length && !history.length)
-    return (
-      <EmptyState
-        title={t('No downloads yet')}
-        action={
-          <Link className="button primary-button" to="/">
-            {t('Browse catalog')}
-          </Link>
-        }
-      >
-        {t('Choose Download on an event or story to see its progress here.')}
-      </EmptyState>
-    );
+  const { data, cancel, userCatalog } = useStore();
+  const { supported, start } = useDownloadSelection();
+  // Retry must use the current selection's eligibility check, even when
+  // progress elsewhere in the queue didn't change the rendered history.
+  const latestStart = useRef(start);
+  useLayoutEffect(() => {
+    latestStart.current = start;
+  }, [start]);
+  const options = useMemo(
+    () => ({
+      data,
+      cancel,
+      userCatalog,
+      supported,
+      start: (episodes: Episode[]) => latestStart.current(episodes),
+    }),
+    [data, cancel, userCatalog, supported],
+  );
   return (
     <>
+      {!active.length && !history.length && (
+        <EmptyState
+          title={t('No downloads yet')}
+          action={
+            <Link className="button primary-button" to="/">
+              {t('Browse catalog')}
+            </Link>
+          }
+        >
+          {t('Choose Download on an event or story to see its progress here.')}
+        </EmptyState>
+      )}
       {active.length > 0 && (
         <section>
           <header className="queue-heading">
@@ -139,184 +172,247 @@ function Queue({ active }: { active: Transfer[] }) {
               </button>
             )}
           </header>
-          <TransferGroups jobs={active} />
+          <TransferGroups jobs={active} options={options} />
         </section>
       )}
-      {history.length > 0 && (
-        <section>
-          <header className="queue-heading">
-            <h2>{t('Download history')}</h2>
-            {(history.length > 8 || query) && (
-              <label className="search-field">
-                <Search size={16} />
-                <input
-                  type="search"
-                  aria-label={t('Search downloads')}
-                  placeholder={t('Find an episode or game…')}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </label>
-            )}
-          </header>
-          <TransferGroups jobs={history} query={query} />
-        </section>
-      )}
+      <History jobs={history} options={options} />
     </>
   );
 }
 
+type QueueOptions = Pick<
+  ReturnType<typeof useStore>,
+  'data' | 'cancel' | 'userCatalog'
+> &
+  Pick<ReturnType<typeof useDownloadSelection>, 'supported' | 'start'>;
+type GroupProps<T = Transfer> = { jobs: T[]; options: QueueOptions };
+
+// The store replaces changed transfers. Order matters for jobs with equal
+// finish times, and a search can keep a whole group's rows unchanged.
+function sameJobs<T>(prev: GroupProps<T>, next: GroupProps<T>) {
+  return (
+    prev.options === next.options &&
+    prev.jobs.length === next.jobs.length &&
+    prev.jobs.every((job, i) => job === next.jobs[i])
+  );
+}
+
+const History = memo(function History({ jobs, options }: GroupProps) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const history = useMemo(
+    () => [...jobs].sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)),
+    [jobs],
+  );
+  if (!history.length) return null;
+  return (
+    <section>
+      <header className="queue-heading">
+        <h2>{t('Download history')}</h2>
+        {(history.length > 8 || query) && (
+          <label className="search-field">
+            <Search size={16} />
+            <input
+              type="search"
+              aria-label={t('Search downloads')}
+              placeholder={t('Find an episode or game…')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+        )}
+      </header>
+      <TransferGroups jobs={history} query={query} options={options} />
+    </section>
+  );
+}, sameJobs);
+
 function TransferGroups({
   jobs,
+  options,
   query = '',
-}: {
-  jobs: Transfer[];
-  query?: string;
-}) {
+}: GroupProps & { query?: string }) {
   const { t } = useI18n();
-  const { data, cancel } = useStore();
-  const { eligible, start } = useDownloadSelection();
-  const groups = new Map<
-    string,
-    { title: string; jobs: { job: Transfer; title: string }[] }
-  >();
-  for (const job of jobs) {
-    const episode = episodeById(job.episodeId);
-    const event = episode && eventForEpisode(episode);
-    const key = event ? `${event.game}:${event.id}` : 'other';
-    const locale = episode
-      ? gamePreferences(data.preferences, episode.game).catalogLocale
-      : data.preferences.catalogLocale;
-    const groupTitle = event
-      ? `${gameById(event.game)?.shortName} · ${collectionTitle(event, locale)}`
-      : t('Other stories');
-    const title = episode ? episodeTitle(episode, locale) : job.episodeId;
-    if (
-      query &&
-      !matchesSearch(query, [
-        groupTitle,
-        title,
-        ...(episode
-          ? [gameById(episode.game)?.name, ...titleSearchValues(episode)]
-          : []),
-      ])
-    )
-      continue;
-    if (!groups.has(key)) groups.set(key, { title: groupTitle, jobs: [] });
-    groups.get(key)!.jobs.push({ job, title });
-  }
+  const { data, userCatalog } = options;
+  const rows = useMemo(
+    () =>
+      jobs.map((job) => {
+        const episode = episodeById(job.episodeId);
+        const event = episode && eventForEpisode(episode);
+        const key = event ? `${event.game}:${event.id}` : 'other';
+        const locale = episode
+          ? gamePreferences(data.preferences, episode.game).catalogLocale
+          : data.preferences.catalogLocale;
+        const groupTitle = event
+          ? `${gameById(event.game)?.shortName} · ${collectionTitle(event, locale)}`
+          : t('Other stories');
+        const title = episode ? episodeTitle(episode, locale) : job.episodeId;
+        return { key, groupTitle, episode, job, title };
+      }),
+    [jobs, data.preferences, userCatalog, t],
+  );
+  const searching = !!query;
+  const searchText = useMemo(() => {
+    if (!searching) return null;
+    return rows.map(({ groupTitle, title, episode }) => {
+      const values = [groupTitle, title];
+      if (episode)
+        values.push(
+          gameById(episode.game)?.name ?? '',
+          ...titleSearchValues(episode),
+        );
+      return normalizeSearch(values.filter(Boolean).join(' '));
+    });
+  }, [rows, searching]);
+  const terms = normalizeSearch(query).split(' ');
+  // Filter before grouping: the newest matching job sets each group's order.
+  const groups = new Map<string, typeof rows>();
+  rows.forEach((row, i) => {
+    if (searchText && !terms.every((term) => searchText[i].includes(term)))
+      return;
+    const group = groups.get(row.key);
+    if (group) group.push(row);
+    else groups.set(row.key, [row]);
+  });
   if (!groups.size) return <EmptyState title={t('No matching episodes')} />;
   return (
     <div className="download-queue">
       {[...groups].map(([key, group]) => (
-        <details key={key} open>
-          <summary>
-            <ChevronRight size={16} aria-hidden="true" />
-            <span>{group.title}</span>
-            <small>
-              {group.jobs.length === 1
-                ? t('1 story')
-                : t('{count} stories', { count: group.jobs.length })}
-            </small>
-          </summary>
-          <ul>
-            {group.jobs.map(({ job, title }) => {
-              const episode = episodeById(job.episodeId);
-              const busy = job.status === 'downloading';
-              const installed = episode && isInstalled(data, episode);
-              const status =
-                job.status === 'complete'
-                  ? t('Downloaded')
-                  : job.status === 'failed'
-                    ? t('Failed')
-                    : job.status === 'canceled'
-                      ? t('Canceled')
-                      : t('Downloading');
-              const known = job.fraction != null || !!job.filesTotal;
-              return (
-                <li key={job.episodeId}>
-                  <strong>{title}</strong>
-                  <div className="download-queue-status">
-                    <span
-                      className={job.status === 'failed' ? 'error-text' : ''}
-                    >
-                      {status}
-                      {busy &&
-                        known &&
-                        t(' · {value0}%', {
-                          value0: Math.round(transferFraction(job) * 100),
-                        })}
-                    </span>
-                    {busy ? (
-                      <button
-                        aria-label={t('Cancel download')}
-                        onClick={() => cancel(job.episodeId)}
-                      >
-                        <X size={14} />
-                        {t('Cancel')}
-                      </button>
-                    ) : episode && installed ? (
-                      <Link
-                        className="button"
-                        to={passageUrl(
-                          episode,
-                          data.saves[episode.id] ?? startSave(episode),
-                        )}
-                      >
-                        <BookOpen size={14} />
-                        {t('Read story')}
-                      </Link>
-                    ) : episode && eligible(episode) ? (
-                      <button onClick={() => start([episode])}>
-                        {job.status === 'complete' ? (
-                          <Download size={14} />
-                        ) : (
-                          <RotateCw size={14} />
-                        )}
-                        {job.status === 'complete' ? t('Download') : t('Retry')}
-                      </button>
-                    ) : null}
-                  </div>
-                  {busy && (
-                    <>
-                      <progress
-                        aria-label={t('Download progress for {title}', {
-                          title,
-                        })}
-                        max={1}
-                        value={known ? transferFraction(job) : undefined}
-                      />
-                      <small>
-                        {job.message && job.message !== 'Downloading'
-                          ? `${t(job.message)} · `
-                          : null}
-                        {formatBytes(job.bytes)}
-                        {job.filesTotal
-                          ? t(' · {done} / {total} files', {
-                              done: job.filesDone ?? 0,
-                              total: job.filesTotal,
-                            })
-                          : ''}
-                      </small>
-                    </>
-                  )}
-                  {job.error && job.status === 'failed' && (
-                    <p className="error-text">{job.error}</p>
-                  )}
-                  {job.status === 'complete' && !installed && (
-                    <small>
-                      {t(
-                        'Files removed or unavailable for the current voice settings.',
-                      )}
-                    </small>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </details>
+        <TransferGroup key={key} jobs={group} options={options} />
       ))}
     </div>
+  );
+}
+
+type QueueRow = {
+  groupTitle: string;
+  job: Transfer;
+  episode?: Episode;
+  title: string;
+};
+
+const TransferGroup = memo(function TransferGroup({
+  jobs,
+  options,
+}: GroupProps<QueueRow>) {
+  const { t } = useI18n();
+  return (
+    <details open>
+      <summary>
+        <ChevronRight size={16} aria-hidden="true" />
+        <span>{jobs[0].groupTitle}</span>
+        <small>
+          {jobs.length === 1
+            ? t('1 story')
+            : t('{count} stories', { count: jobs.length })}
+        </small>
+      </summary>
+      <ul>
+        {jobs.map((row) => (
+          <TransferRow key={row.job.episodeId} row={row} options={options} />
+        ))}
+      </ul>
+    </details>
+  );
+}, sameJobs);
+
+function TransferRow({
+  row,
+  options,
+}: {
+  row: QueueRow;
+  options: QueueOptions;
+}) {
+  const { job, episode, title } = row;
+  const { t } = useI18n();
+  const { data, cancel, supported, start } = options;
+  // These first two branches already exclude active and installed jobs.
+  // For remaining rows, source support is the last eligibility condition.
+  const busy = job.status === 'downloading';
+  const installed = episode && isInstalled(data, episode);
+  const status =
+    job.status === 'complete'
+      ? t('Downloaded')
+      : job.status === 'failed'
+        ? t('Failed')
+        : job.status === 'canceled'
+          ? t('Canceled')
+          : t('Downloading');
+  const known = job.fraction != null || !!job.filesTotal;
+  return (
+    <li>
+      <strong>{title}</strong>
+      <div className="download-queue-status">
+        <span className={job.status === 'failed' ? 'error-text' : ''}>
+          {status}
+          {busy &&
+            known &&
+            t(' · {value0}%', {
+              value0: Math.round(transferFraction(job) * 100),
+            })}
+        </span>
+        {busy ? (
+          <button
+            aria-label={t('Cancel download')}
+            onClick={() => cancel(job.episodeId)}
+          >
+            <X size={14} />
+            {t('Cancel')}
+          </button>
+        ) : episode && installed ? (
+          <Link
+            className="button"
+            to={passageUrl(
+              episode,
+              data.saves[episode.id] ?? startSave(episode),
+            )}
+          >
+            <BookOpen size={14} />
+            {t('Read story')}
+          </Link>
+        ) : episode && supported(episode) ? (
+          <button onClick={() => start([episode])}>
+            {job.status === 'complete' ? (
+              <Download size={14} />
+            ) : (
+              <RotateCw size={14} />
+            )}
+            {job.status === 'complete' ? t('Download') : t('Retry')}
+          </button>
+        ) : null}
+      </div>
+      {busy && (
+        <>
+          <progress
+            aria-label={t('Download progress for {title}', {
+              title,
+            })}
+            max={1}
+            value={known ? transferFraction(job) : undefined}
+          />
+          <small>
+            {job.message && job.message !== 'Downloading'
+              ? `${t(job.message)} · `
+              : null}
+            {formatBytes(job.bytes)}
+            {job.filesTotal
+              ? t(' · {done} / {total} files', {
+                  done: job.filesDone ?? 0,
+                  total: job.filesTotal,
+                })
+              : ''}
+          </small>
+        </>
+      )}
+      {job.error && job.status === 'failed' && (
+        <p className="error-text">{job.error}</p>
+      )}
+      {job.status === 'complete' && !installed && (
+        <small>
+          {t('Files removed or unavailable for the current voice settings.')}
+        </small>
+      )}
+    </li>
   );
 }
 
@@ -337,14 +433,51 @@ function StorageUsage() {
     usage?: number;
   } | null>();
   const [revision, setRevision] = useState(0);
+  const { installed, installations } = data;
+  const [inventory, setInventory] = useState({ installed, installations });
+  // Other tabs send the entire profile with every save. Compare just the
+  // inventory when its references change. Keep the latest references so we
+  // can release the old profile and leave an unchanged scan in flight.
+  if (
+    inventory.installed !== installed ||
+    inventory.installations !== installations
+  ) {
+    setInventory({ installed, installations });
+    // Let the next snapshot retry a failed check even if the inventory matches.
+    if (
+      storage === null ||
+      !sameEntries(inventory.installed, installed) ||
+      !sameEntries(
+        inventory.installations,
+        installations,
+        (a, b) =>
+          a.repairPending === b.repairPending &&
+          sameList(a.files, b.files) &&
+          sameList(a.voices, b.voices) &&
+          sameList(a.variants, b.variants),
+      )
+    )
+      setRevision((old) => old + 1);
+  }
   const downloading = Object.values(transfers).some(
     (job) => job.status === 'downloading',
   );
   useEffect(() => {
     const refresh = () => setRevision((old) => old + 1);
+    // A remote repair or partial download can replace bytes in place.
+    const transferFinished = (event: StorageEvent) => {
+      if (
+        event.key?.startsWith(`${HISTORY_KEY}:`) &&
+        Object.keys(restoreTransfers(event.newValue)).length
+      )
+        refresh();
+    };
     window.addEventListener('onlystory:storage-changed', refresh);
-    return () =>
+    window.addEventListener('storage', transferFinished);
+    return () => {
       window.removeEventListener('onlystory:storage-changed', refresh);
+      window.removeEventListener('storage', transferFinished);
+    };
   }, []);
   useEffect(() => {
     let active = true;
@@ -365,7 +498,7 @@ function StorageUsage() {
     return () => {
       active = false;
     };
-  }, [data.installed, downloading, revision]);
+  }, [downloading, revision]);
   return (
     <section className="storage-usage">
       <HardDrive size={22} />
@@ -393,5 +526,28 @@ function StorageUsage() {
         {t('Manage episode downloads')}
       </Link>
     </section>
+  );
+}
+
+function sameEntries<T>(
+  previous: Record<string, T> = {},
+  next: Record<string, T> = {},
+  equal: (a: T, b: T) => boolean = Object.is,
+) {
+  if (previous === next) return true;
+  const ids = Object.keys(previous);
+  return (
+    ids.length === Object.keys(next).length &&
+    ids.every((id) => Object.hasOwn(next, id) && equal(previous[id], next[id]))
+  );
+}
+
+function sameList(a?: string[], b?: string[]) {
+  return (
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.length === b.length &&
+      a.every((item, i) => item === b[i]))
   );
 }

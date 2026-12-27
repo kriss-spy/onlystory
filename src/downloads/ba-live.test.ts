@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   checkBaCatalogVersion,
+  importDynamicBaChapter,
   discoverAndImportBaLocalFolder,
   discoverBaStoriesFromDatabase,
   parseBaBundleCatalog,
@@ -13,6 +14,7 @@ import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
   resetUserCatalogForTests,
+  upsertUserCatalog,
 } from './user-catalog';
 import {
   catalogSyncSummary,
@@ -407,6 +409,125 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(sync2.skipped).toBe(true);
     expect(sync2.upToDate).toBe(true);
     expect(mockReadAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses desktop native extractBaCatalog fast-path without transferring ExcelDB.db bytes to the renderer', async () => {
+    const serverInfo = {
+      ConnectionGroups: [
+        {
+          OverrideConnectionGroups: [
+            {
+              Name: 'r101_native_build',
+              AddressablesCatalogUrlRoot:
+                'https://prod-clientpatch.bluearchiveyostar.com/r101_native_build',
+            },
+          ],
+        },
+      ],
+    };
+    const tableCatalog = {
+      Table: {
+        'ExcelDB.db': {
+          Name: 'ExcelDB.db',
+          Size: 220_000_000,
+          Crc: 987654,
+        },
+      },
+    };
+
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('yostar-serverinfo')) {
+        return new Response(JSON.stringify(serverInfo));
+      }
+      if (url.includes('TableCatalog.json')) {
+        return new Response(JSON.stringify(tableCatalog));
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const mockReadAsset = vi.fn(async () => {
+      throw new Error('readCatalogAsset must not be called on native path');
+    });
+    const mockExtract = vi.fn(async (req) => {
+      expect(req.region).toBe('jp');
+      expect(req.allowRemoteKey).toBe(true);
+      expect(req.allowShiftProbe).toBe(true);
+      expect(req.spec.bytes).toBe(220_000_000);
+      expect(req.spec.crc).toBe('987654');
+      expect(Array.isArray(req.existingGroups)).toBe(true);
+      return {
+        groupRows: [
+          [
+            990502,
+            [
+              {
+                GroupId: 990502,
+                ScriptKr: '#title;Native Ep 2',
+                TextJp: 'ネイティブ抽出テスト',
+              },
+            ],
+          ],
+        ] as [number, Record<string, any>[]][],
+        // Includes an existing episode (990501) so event ordering stays at 2!
+        allGroupIds: [990501, 990502],
+        characters: [{ NameKR: '아로나', NameJP: 'アロナ' }],
+        localizeEntries: [
+          [scriptNameHash('Event_Name_900'), 'テストイベント'],
+        ] as [number, string][],
+        modes: [],
+        eventSeasons: [{ EventContentId: 900, Name: 'Event_Name_900' }],
+        eventScenarios: [
+          { Id: 1, EventContentId: 900, ScenarioGroupId: [990501, 990502] },
+        ],
+        backgrounds: [],
+        bgm: [],
+        transitions: [],
+        totalGroupsInDb: 2,
+      };
+    });
+
+    const synced = await syncBaLiveCatalog({
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      readCatalogAsset: mockReadAsset,
+      extractBaCatalog: mockExtract,
+    });
+    expect(synced.skipped).toBe(false);
+    expect(synced.discoveredEpisodes).toBe(1);
+    expect(mockExtract).toHaveBeenCalledTimes(1);
+    expect(mockReadAsset).not.toHaveBeenCalled();
+
+    const ep = getUserCatalogSnapshot().episodes.find(
+      (e) => e.id === 'ba-jp-990502',
+    );
+    expect(ep).toBeDefined();
+    expect(ep?.story).toBe('テストイベント');
+    expect(ep?.title).toBe('ネイティブ抽出テスト');
+    expect(ep?.order).toBe(2);
+    expect(getDynamicRecipe('ba-jp-990502')?.kind).toBe('ba-live');
+
+    // A subsequent sync forwards already-discovered group IDs in existingGroups so
+    // the main process skips decoding and transferring known chapters.
+    mockExtract.mockClear();
+    await syncBaLiveCatalog({
+      force: true,
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      extractBaCatalog: mockExtract,
+    });
+    expect(mockExtract).toHaveBeenCalledTimes(1);
+    expect(mockExtract.mock.calls[0][0].existingGroups).toContain(990502);
+
+    // Verify key-rotation error message matches the JS fallback path.
+    mockExtract.mockRejectedValueOnce(
+      new Error('BA database authentication failed at page 1'),
+    );
+    await expect(
+      syncBaLiveCatalog({
+        force: true,
+        fetchImpl: mockFetch as unknown as typeof fetch,
+        extractBaCatalog: mockExtract,
+      }),
+    ).rejects.toThrow(
+      /Blue Archive updated its database encryption key for r101_native_build/,
+    );
   });
 
   it('syncs through a library server after manual initiation and checks only the version on subsequent startup', async () => {
@@ -1155,4 +1276,182 @@ it('selects the current JP sound archive by bundle name and extracts clips by na
       }),
     ),
   );
+  // The public planner also accepts mutable catalogs supplied by callers.
+  bundleCatalog.length = 0;
+  expect(liveSoundPacks(bundleCatalog).size).toBe(0);
+});
+
+it('reuses immutable recipe indexes and re-reads caller-owned tables', () => {
+  const readName = vi.fn(() => 1);
+  const readActor = vi.fn(() => 'Actor');
+  const table = [
+    {
+      get Name() {
+        return readName();
+      },
+      Id: 2,
+      BGFileName: 'Campus',
+      Path: 'Theme',
+    },
+  ];
+  const characters = [
+    {
+      get NameKR() {
+        return readActor();
+      },
+      NameJP: 'Alice',
+    },
+  ];
+  const params = {
+    group: 990001,
+    rows: [{ BGName: 1, BGMId: 2, ScriptKr: '1;Actor;01' }],
+    characters,
+    tables: { backgrounds: table, bgm: table },
+    mediaCatalog: [],
+    bundleCatalog: [],
+  };
+  for (const group of [990001, 990002]) {
+    const plan = planBaChapterAssets({
+      ...params,
+      group,
+      reuseTableIndexes: true,
+    });
+    expect(plan.missing).toEqual([
+      { kind: 'background', reference: 'Campus' },
+      { kind: 'bgm', reference: 'Theme' },
+    ]);
+    expect(plan.assets.characters.Actor.name).toBe('Alice');
+  }
+  expect(readName).toHaveBeenCalledOnce();
+  expect(readActor).toHaveBeenCalledOnce();
+
+  table[0] = { Name: 3, Id: 4, BGFileName: 'Other', Path: 'Other' };
+  characters[0] = { NameKR: 'Other', NameJP: 'Other' };
+  const refreshed = planBaChapterAssets(params);
+  expect(refreshed.assets.characters.Actor.name).toBe('Actor');
+  expect(refreshed.missing).toContainEqual({
+    kind: 'background',
+    reference: '1',
+  });
+});
+
+it('shares both catalogs when queued chapters fail during asset planning', async () => {
+  await resetUserCatalogForTests();
+  try {
+    const root = 'https://prod-clientpatch.bluearchiveyostar.com/test-cache';
+    const mediaUrl = `${root}/MediaResources/Catalog/MediaCatalog.json`;
+    const bundleUrl = `${root}/Android_PatchPack/BundlePackingInfo.json`;
+    const makeEp = (group: number) => ({
+      id: `ba-jp-${group}`,
+      game: 'ba' as const,
+      story: 'Cache Test',
+      title: `Episode ${group}`,
+      description: 'Test',
+      category: 'Event' as const,
+      order: group,
+      date: '2026-12-01',
+      minutes: 1,
+      availability: 'remote' as const,
+      capabilities: [],
+      origin: 'game' as const,
+      acquisition: 'ba-live-v1' as const,
+      userDiscovered: true,
+      collectionId: 'ba-jp-event-cache',
+      textLocales: ['ja' as const],
+      entryNodeId: `${group}:0`,
+      content: {
+        url: `/private/ba-live/${group}/chapter.json`,
+        count: 1,
+        format: 'ba-text-v1' as const,
+        sceneUrl: `/private/ba-live/${group}/scene.json`,
+      },
+      renderer: { id: 'ba-scene' as const, payload: null },
+      assets: [],
+      nodes: [],
+    });
+    const ep1 = makeEp(990101);
+    const ep2 = makeEp(990102);
+    const sharedChars = { DataList: [] };
+    const sharedTables = {
+      backgrounds: [{ Name: 1001, BGFileName: 'BG_Missing' }],
+      bgm: [],
+      transitions: [],
+    };
+    const makeRecipe = (episode: typeof ep1) => ({
+      kind: 'ba-live' as const,
+      episodeId: episode.id,
+      group: episode.order,
+      region: 'jp' as const,
+      gameVersion: '1',
+      resourceBaseUrl: root,
+      mediaCatalogUrl: mediaUrl,
+      bundleCatalogUrl: bundleUrl,
+      contentUrl: episode.content.url,
+      sceneUrl: episode.content.sceneUrl,
+      cachedSource: {
+        GroupId: episode.order,
+        content: [{ BGName: 1001, TextJp: episode.title }],
+      },
+      cachedCharacters: sharedChars,
+      cachedTables: sharedTables,
+    });
+    await upsertUserCatalog({
+      episodes: [ep1, ep2],
+      recipes: {
+        [ep1.id]: makeRecipe(ep1),
+        [ep2.id]: makeRecipe(ep2),
+      },
+    });
+    let mediaFetches = 0;
+    let bundleFetches = 0;
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target === mediaUrl) {
+        mediaFetches++;
+        return Response.json({
+          Table: {
+            other: {
+              path: 'MediaResources/BG_Other.jpg',
+              FileName: 'BG_Other.jpg',
+              Bytes: 10,
+              Crc: 123,
+            },
+          },
+        });
+      }
+      if (target === bundleUrl) {
+        bundleFetches++;
+        return Response.json({
+          FullPatchPacks: [
+            {
+              PackName: 'test.zip',
+              PackSize: 123,
+              Crc: 45,
+              BundleFiles: [{ Name: 'test.bundle' }],
+            },
+          ],
+        });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    await Promise.all(
+      [ep1, ep2].map((episode) =>
+        expect(
+          importDynamicBaChapter(
+            episode,
+            undefined,
+            new AbortController().signal,
+            () => {},
+            { fetchImpl },
+          ),
+        ).rejects.toThrow(/Missing Blue Archive background/),
+      ),
+    );
+
+    expect(mediaFetches).toBe(1);
+    expect(bundleFetches).toBe(1);
+  } finally {
+    await resetUserCatalogForTests();
+  }
 });

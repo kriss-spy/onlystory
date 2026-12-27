@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Music, Volume2 } from 'lucide-react';
 import { useStore, usePlaybackPreferences } from '../../store';
 import { BaStage } from './stage';
+import { observeBaResize } from './resize';
 import { BaAudio } from './audio';
 import { baRecording } from './soundtrack';
-import { applyBaRow, initialBaState, rowDelay } from './state';
+import { rowDelay } from './state';
+import { prepareBaStep, type BaPlayback } from './replay';
 import type { BaProgram } from './types';
 import { baTouchRegion } from './touch';
 import { canonicalBaScriptLine } from './script';
@@ -62,19 +64,19 @@ export default function BaScene({
   const resolveTouch = useRef<(() => void) | null>(null);
   const store = useStore();
   const p = usePlaybackPreferences();
-  const sceneRow = (row: import('./types').BaRow) =>
-    p.textLocale === 'en' && program.rowLocales?.en?.[row.row] !== undefined
-      ? { ...row, TextJp: program.rowLocales.en[row.row] }
-      : row;
   const reduced =
     p.reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const previous = useRef({
+  const start: BaPlayback = {
+    program,
+    textLocale: p.textLocale,
+    playerName: p.playerName,
     node: '',
     seek: seekVersion,
     finish: finishVersion,
     replay: 0,
-    path: '',
-  });
+    path: [],
+  };
+  const previous = useRef(start);
   const currentNode = useRef(nodeId);
   currentNode.current = nodeId;
   const pathKey = path.join('|');
@@ -83,18 +85,16 @@ export default function BaScene({
 
   useEffect(() => {
     if (!host.current) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
+    return observeBaResize(host.current, ({ width, height }) => {
       if (width > 0 && height > 0) {
         setViewport({ width, height });
       }
     });
-    observer.observe(host.current);
-    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
     if (!host.current) return;
+    previous.current = start;
     setLoaded(false);
     setError('');
     setAudioError('');
@@ -148,13 +148,6 @@ export default function BaScene({
       .catch((e) => {
         if (active) setError(e instanceof Error ? e.message : String(e));
       });
-    previous.current = {
-      node: '',
-      seek: seekVersion,
-      finish: finishVersion,
-      replay: 0,
-      path: '',
-    };
     return () => {
       active = false;
       players.current = null;
@@ -178,7 +171,22 @@ export default function BaScene({
     if (!loaded || !player) return;
     const controller = new AbortController();
     const before = previous.current;
-    const advancing = before.node && pathKey === `${before.path}|${nodeId}`;
+    const playback: BaPlayback = {
+      ...start,
+      node: nodeId,
+      path: path.slice(),
+      replay: replayVersion,
+    };
+    // Retire the old result now. An interrupted or failed run has no state
+    // to reuse, and its async work can only publish to its own record.
+    previous.current = playback;
+    const step = prepareBaStep(before, playback);
+    if (!step) {
+      setError('This scene does not match the current passage.');
+      return;
+    }
+    const { advancing, current, leaving, apply } = step;
+    let state = step.state;
     const replaying = replayVersion > 0 && before.replay !== replayVersion;
     const silent =
       !replaying &&
@@ -187,30 +195,6 @@ export default function BaScene({
         before.finish !== finishVersion ||
         (!advancing && (before.node !== '' || program.steps[0].id !== nodeId)));
     const instant = silent || reduced || isBaScreenTextStep(program, nodeId);
-    previous.current = {
-      node: nodeId,
-      path: pathKey,
-      seek: seekVersion,
-      finish: finishVersion,
-      replay: replayVersion,
-    };
-    const byId = new Map(program.steps.map((s) => [s.id, s]));
-    const current = byId.get(nodeId);
-    if (!current) {
-      setError('This scene does not match the current passage.');
-      return;
-    }
-    let state = initialBaState();
-    const previousPath = path.slice(0, -1);
-    const leaving = advancing ? (byId.get(before.node)?.afterRows ?? []) : [];
-    for (const id of previousPath) {
-      const step = byId.get(id);
-      for (const row of step?.rows ?? [])
-        state = applyBaRow(state, sceneRow(row), program.assets);
-      if (id !== before.node || !advancing)
-        for (const row of step?.afterRows ?? [])
-          state = applyBaRow(state, sceneRow(row), program.assets);
-    }
     player.stage.finish();
     if (!advancing || silent) player.audio?.stopSounds();
     setBusy(true);
@@ -253,8 +237,8 @@ export default function BaScene({
           const fade = player.stage.fadeOut(row, instant);
           if (fade) await wait(fade);
         }
-        state = applyBaRow(state, sceneRow(row), program.assets);
-        player.stage.show(baSceneText(state, p), instant);
+        state = apply(state, row);
+        player.stage.show(baSceneText(state, p), instant, row);
         player.stage.moveCamera(row, instant);
         if (!silent) {
           player.audio?.setMusic(state.music);
@@ -319,6 +303,7 @@ export default function BaScene({
       if (!controller.signal.aborted) {
         setBusy(false);
         readyCallback.current(nodeId, true);
+        playback.completed = state;
       }
     })().catch((e) => {
       if (!controller.signal.aborted)

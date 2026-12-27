@@ -555,7 +555,6 @@ export async function downloadPjskChapter(
   await slot(signal);
   try {
     const recipe = await loadPjskRecipe(episode, signal);
-    await hydratePjskVerifiedIndex(cache);
     const refresh = createMediaRefresh();
     const revisions = new Map<string, File>();
     const alternate = await scenarioRevision(recipe);
@@ -574,6 +573,7 @@ export async function downloadPjskChapter(
     if (alternate && alternate.recipe !== recipe) {
       if (!isPjskSourceFile(script))
         throw new Error('Invalid chapter script source.');
+      await hydratePjskVerifiedIndex(cache, [script]);
       const selected = await fetchAndCachePjskFile(
         cache,
         script,
@@ -611,6 +611,7 @@ export async function downloadPjskChapter(
       }
     };
 
+    await hydratePjskVerifiedIndex(cache, files);
     const cached = new Array<File | undefined>(files.length);
     let checkCursor = 0;
     await Promise.all(

@@ -13,6 +13,13 @@ const utf8Fatal = new TextDecoder('utf-8', { fatal: true });
 const emptyBytes = new Uint8Array(0);
 let sqlJsPromise;
 
+function getNodeCrypto() {
+  return typeof process !== 'undefined' &&
+    typeof process.getBuiltinModule === 'function'
+    ? process.getBuiltinModule('node:crypto')
+    : null;
+}
+
 export function loadSqlJs() {
   if (!sqlJsPromise) {
     const hasLocation = typeof self !== 'undefined' && !!self.location?.href;
@@ -88,6 +95,54 @@ export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
   if (!/^[a-f0-9]{64}$/i.test(keyHex) || !bytes.length || bytes.length % 4096)
     throw Error('Invalid pinned BA database or decryption key');
   const rawKey = Uint8Array.from(keyHex.match(/../g), (s) => parseInt(s, 16));
+  const pages = bytes.length / 4096;
+
+  // Node.js fast path: native OpenSSL AES-256-CBC with auto-padding disabled
+  // avoids the dummy PKCS#7 padding encryption call and per-page WebCrypto
+  // promise overhead (~180k calls for a 233 MB ExcelDB.db).
+  const nodeCrypto = getNodeCrypto();
+  if (nodeCrypto) {
+    const salt = bytes.subarray(0, 16);
+    const macSalt = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) macSalt[i] = salt[i] ^ 0x3a;
+    const macKey = nodeCrypto.pbkdf2Sync(rawKey, macSalt, 2, 32, 'sha512');
+    const result = new Uint8Array(bytes.length);
+    result.set(header);
+    const pageNoBuf = Buffer.allocUnsafe(4);
+    for (let pageNo = 1; pageNo <= pages; pageNo++) {
+      const at = (pageNo - 1) * 4096;
+      const offset = pageNo === 1 ? 16 : 0;
+      const page = bytes.subarray(at, at + 4096);
+      const ciphertext = page.subarray(offset, 4016);
+      const iv = page.subarray(4016, 4032);
+      const expectedMac = page.subarray(4032, 4096);
+      pageNoBuf.writeUInt32LE(pageNo, 0);
+      const actualMac = nodeCrypto
+        .createHmac('sha512', macKey)
+        .update(page.subarray(offset, 4032))
+        .update(pageNoBuf)
+        .digest();
+      if (!nodeCrypto.timingSafeEqual(actualMac, expectedMac))
+        throw Error(`BA database authentication failed at page ${pageNo}`);
+      const decipher = nodeCrypto.createDecipheriv('aes-256-cbc', rawKey, iv);
+      decipher.setAutoPadding(false);
+      const plain = decipher.update(ciphertext);
+      result.set(plain, at + offset);
+      const finalChunk = decipher.final();
+      if (finalChunk.length) result.set(finalChunk, at + offset + plain.length);
+      if (pageNo % 256 === 0 || pageNo === pages) progress(pageNo, pages);
+    }
+    return result;
+  }
+
+  return decryptDatabaseWebCrypto(bytes, rawKey, progress);
+}
+
+export async function decryptDatabaseWebCrypto(
+  bytes,
+  rawKey,
+  progress = () => {},
+) {
   const [aes, password] = await Promise.all([
     crypto.subtle.importKey('raw', rawKey, 'AES-CBC', false, [
       'encrypt',
@@ -118,22 +173,29 @@ export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
   // Each page authenticates its ciphertext, IV, and one-based page number.
   // WebCrypto requires PKCS#7; append a correctly encrypted padding block to
   // the raw SQLCipher CBC stream before decrypting it.
-  // Process independent pages in bounded batches to saturate native WebCrypto.
+  // Process independent pages in bounded batches and reuse scratch buffers
+  // across batches to avoid 120k+ per-page Uint8Array allocations.
   const BATCH_SIZE = 32;
-  const decryptPage = async (pageNo) => {
+  const authScratch = Array.from({ length: BATCH_SIZE }, () => {
+    const buf = new Uint8Array(4036);
+    return { buf, view: new DataView(buf.buffer) };
+  });
+  const paddedScratch = Array.from(
+    { length: BATCH_SIZE },
+    () => new Uint8Array(4032),
+  );
+  const decryptPage = async (pageNo, slot) => {
     const at = (pageNo - 1) * 4096,
       offset = pageNo === 1 ? 16 : 0;
     const page = bytes.subarray(at, at + 4096),
       ciphertext = page.subarray(offset, 4016),
       iv = page.subarray(4016, 4032);
-    const authenticated = new Uint8Array(ciphertext.length + 20);
-    authenticated.set(ciphertext);
-    authenticated.set(iv, ciphertext.length);
-    new DataView(authenticated.buffer).setUint32(
-      authenticated.length - 4,
-      pageNo,
-      true,
-    );
+    const authLen = ciphertext.length + 20;
+    const { buf: authFull, view: authView } = authScratch[slot];
+    authFull.set(ciphertext, 0);
+    authFull.set(iv, ciphertext.length);
+    authView.setUint32(authLen - 4, pageNo, true);
+    const authenticated = authFull.subarray(0, authLen);
     const [ok, paddingBuf] = await Promise.all([
       crypto.subtle.verify(
         'HMAC',
@@ -148,8 +210,8 @@ export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
       ),
     ]);
     if (!ok) return { pageNo, ok: false };
-    const padded = new Uint8Array(ciphertext.length + 16);
-    padded.set(ciphertext);
+    const padded = paddedScratch[slot].subarray(0, ciphertext.length + 16);
+    padded.set(ciphertext, 0);
     padded.set(new Uint8Array(paddingBuf), ciphertext.length);
     const plain = await crypto.subtle.decrypt(
       { name: 'AES-CBC', iv },
@@ -162,7 +224,7 @@ export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
     const end = Math.min(pages, start + BATCH_SIZE - 1);
     const tasks = [];
     for (let pageNo = start; pageNo <= end; pageNo++)
-      tasks.push(decryptPage(pageNo));
+      tasks.push(decryptPage(pageNo, pageNo - start));
     const outcomes = await Promise.all(tasks);
     for (const item of outcomes) {
       if (!item.ok)
@@ -174,66 +236,108 @@ export async function decryptDatabase(bytes, keyHex, progress = () => {}) {
   return result;
 }
 
-export function decodeRow(bytes, typeName, selectedSchema = schema) {
+const SCALAR_READERS = {
+  'System.Int64': [8, (v, p) => Number(v.getBigInt64(p, true))],
+  'System.UInt64': [8, (v, p) => Number(v.getBigUint64(p, true))],
+  'System.Int32': [4, (v, p) => v.getInt32(p, true)],
+  'System.UInt32': [4, (v, p) => v.getUint32(p, true)],
+  'System.Single': [4, (v, p) => v.getFloat32(p, true)],
+  'System.Double': [8, (v, p) => v.getFloat64(p, true)],
+  'System.Int16': [2, (v, p) => v.getInt16(p, true)],
+  'System.UInt16': [2, (v, p) => v.getUint16(p, true)],
+  'System.Byte': [1, (v, p) => v.getUint8(p)],
+  'System.SByte': [1, (v, p) => v.getInt8(p)],
+  'System.Boolean': [1, (v, p) => Boolean(v.getUint8(p))],
+};
+
+const compiledSchemas = new WeakMap();
+
+function getCompiledType(selectedSchema, typeName) {
+  let typeCache = compiledSchemas.get(selectedSchema);
+  if (!typeCache) {
+    typeCache = new Map();
+    compiledSchemas.set(selectedSchema, typeCache);
+  }
+  let compiled = typeCache.get(typeName);
+  if (compiled) return compiled;
   const type = selectedSchema.types[typeName];
   if (!type) throw Error(`Unknown pinned BA table ${typeName}`);
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    root = v.getUint32(0, true),
-    vt = root - v.getInt32(root, true),
-    vtSize = v.getUint16(vt, true);
-  const numeric = {
-    'System.Int64': [8, (p) => Number(v.getBigInt64(p, true))],
-    'System.UInt64': [8, (p) => Number(v.getBigUint64(p, true))],
-    'System.Int32': [4, (p) => v.getInt32(p, true)],
-    'System.UInt32': [4, (p) => v.getUint32(p, true)],
-    'System.Single': [4, (p) => v.getFloat32(p, true)],
-    'System.Double': [8, (p) => v.getFloat64(p, true)],
-    'System.Int16': [2, (p) => v.getInt16(p, true)],
-    'System.UInt16': [2, (p) => v.getUint16(p, true)],
-    'System.Byte': [1, (p) => v.getUint8(p)],
-    'System.SByte': [1, (p) => v.getInt8(p)],
-    'System.Boolean': [1, (p) => Boolean(v.getUint8(p))],
-  };
-  const result = {};
-  for (const { name, field, annotation } of type.fields) {
-    const entry = 4 + field.index * 2,
-      relative = entry < vtSize ? v.getUint16(vt + entry, true) : 0;
-    const enumType = selectedSchema.enums[annotation],
-      csType = enumType?.metadata.underlying_type ?? field.cs_type;
-    function read(p) {
-      if (csType === 'System.String' || csType === 'string') {
-        const start = p + v.getUint32(p, true),
-          length = v.getUint32(start, true);
-        return utf8Fatal.decode(bytes.subarray(start + 4, start + 4 + length));
-      }
-      if (!numeric[csType])
-        throw Error(`Unsupported pinned BA scalar ${csType}`);
-      const value = numeric[csType][1](p);
-      return enumType
-        ? (Object.entries(enumType.members).find(([, n]) => n === value)?.[0] ??
-            value)
-        : value;
+  const enums = selectedSchema.enums ?? {};
+  compiled = type.fields.map(({ name, field, annotation }) => {
+    const enumType = enums[annotation];
+    const csType = enumType?.metadata.underlying_type ?? field.cs_type;
+    const isString = csType === 'System.String' || csType === 'string';
+    const scalar = SCALAR_READERS[csType];
+    let enumMap = null;
+    if (enumType) {
+      enumMap = new Map();
+      for (const [memberName, memberValue] of Object.entries(enumType.members))
+        if (!enumMap.has(memberValue)) enumMap.set(memberValue, memberName);
     }
+    const defaultValue = field.is_vector
+      ? null
+      : enumMap
+        ? (enumMap.get(0) ?? 0)
+        : /String|string/.test(csType)
+          ? null
+          : csType === 'System.Boolean'
+            ? false
+            : 0;
+    return {
+      name,
+      vtableOffset: 4 + field.index * 2,
+      isVector: Boolean(field.is_vector),
+      isString,
+      csType,
+      stride: scalar ? scalar[0] : 4,
+      reader: scalar ? scalar[1] : null,
+      enumMap,
+      defaultValue,
+    };
+  });
+  typeCache.set(typeName, compiled);
+  return compiled;
+}
+
+function readFlatBufferValue(bytes, v, p, spec) {
+  if (spec.isString) {
+    const start = p + v.getUint32(p, true);
+    const length = v.getUint32(start, true);
+    return utf8Fatal.decode(bytes.subarray(start + 4, start + 4 + length));
+  }
+  if (!spec.reader) throw Error(`Unsupported pinned BA scalar ${spec.csType}`);
+  const value = spec.reader(v, p);
+  return spec.enumMap ? (spec.enumMap.get(value) ?? value) : value;
+}
+
+export function decodeRow(bytes, typeName, selectedSchema = schema) {
+  const fields = getCompiledType(selectedSchema, typeName);
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const root = v.getUint32(0, true);
+  const vt = root - v.getInt32(root, true);
+  const vtSize = v.getUint16(vt, true);
+  const result = {};
+  for (let i = 0; i < fields.length; i++) {
+    const spec = fields[i];
+    const relative =
+      spec.vtableOffset < vtSize
+        ? v.getUint16(vt + spec.vtableOffset, true)
+        : 0;
     if (!relative) {
-      result[name] = field.is_vector
-        ? []
-        : enumType
-          ? (Object.entries(enumType.members).find(([, n]) => n === 0)?.[0] ??
-            0)
-          : /String|string/.test(csType)
-            ? null
-            : csType === 'System.Boolean'
-              ? false
-              : 0;
-    } else if (field.is_vector) {
-      const pos = root + relative,
-        start = pos + v.getUint32(pos, true),
-        count = v.getUint32(start, true),
-        stride = numeric[csType]?.[0] ?? 4;
-      result[name] = Array.from({ length: count }, (_, i) =>
-        read(start + 4 + i * stride),
-      );
-    } else result[name] = read(root + relative);
+      result[spec.name] = spec.isVector ? [] : spec.defaultValue;
+    } else if (spec.isVector) {
+      const pos = root + relative;
+      const start = pos + v.getUint32(pos, true);
+      const count = v.getUint32(start, true);
+      const out = new Array(count);
+      const base = start + 4;
+      const stride = spec.stride;
+      for (let j = 0; j < count; j++)
+        out[j] = readFlatBufferValue(bytes, v, base + j * stride, spec);
+      result[spec.name] = out;
+    } else {
+      result[spec.name] = readFlatBufferValue(bytes, v, root + relative, spec);
+    }
   }
   return result;
 }

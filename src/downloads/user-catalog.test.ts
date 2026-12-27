@@ -1,7 +1,9 @@
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Episode } from '../model';
+import { startSave, type Episode } from '../model';
 import {
   getDynamicRecipe,
+  getUserCatalogRevision,
   getUserCatalogSnapshot,
   hydrateUserCatalog,
   mergeEpisodesWithUserCatalog,
@@ -13,12 +15,14 @@ import {
   upsertUserCatalog,
   USER_CATALOG_STORAGE_KEY,
 } from './user-catalog';
+import { downloadMatcher } from './episode-search';
 import { catalogMode, catalogSource } from '../catalog-source';
 import { groupStoryEvents, storyRows } from '../catalog';
 import {
   episodeById,
   eventById,
   episodes as builtInEpisodes,
+  recentLibrarySaves,
 } from '../content';
 import { eventArtwork } from '../covers';
 
@@ -91,6 +95,7 @@ describe('Dynamic User Catalog', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await resetUserCatalogForTests();
     vi.unstubAllGlobals();
   });
@@ -133,6 +138,31 @@ describe('Dynamic User Catalog', () => {
     });
     expect(episodes[0].assets).toEqual([chapter, scene]);
     expect(recipes[id]).toMatchObject({ contentUrl: chapter, sceneUrl: scene });
+  });
+
+  it('refreshes download search when a sync replaces titles under the same ID', async () => {
+    const story = makeDynamicEpisode({
+      title: 'Café’s Opening',
+      titleLocales: { ja: '夜明け' },
+      titleAliases: ['First Light'],
+      collectionAliases: ['Overture'],
+    });
+    await upsertUserCatalog({ episodes: [story] });
+    const original = episodeById(story.id)!;
+    const matches = downloadMatcher('ＯＶＥＲＴＵＲＥ × cafes — PJSK / 夜明け');
+    expect(matches(original)).toBe(true);
+    expect(downloadMatcher('project light sekai')(original)).toBe(true);
+    expect(downloadMatcher('light missing')(original)).toBe(false);
+
+    await upsertUserCatalog({
+      episodes: [
+        makeDynamicEpisode({ title: 'Sunset', titleLocales: { ja: '夕暮れ' } }),
+      ],
+    });
+    const updated = episodeById(story.id)!;
+    expect(matches(updated)).toBe(false);
+    expect(downloadMatcher('夜明け')(updated)).toBe(false);
+    expect(downloadMatcher('sunset 夕暮れ')(updated)).toBe(true);
   });
 
   it('persists, merges, deduplicates against built-in episodes, and integrates with catalog/search/covers', async () => {
@@ -221,6 +251,70 @@ describe('Dynamic User Catalog', () => {
     expect(hydrated.syncState.pjsk?.version).toBe('cn-events-999-1');
   });
 
+  it('skips catalog revisions and writes for equivalent diagnostics', async () => {
+    const episode = makeDynamicEpisode();
+    const { snapshot } = await upsertUserCatalog({ episodes: [episode] });
+    const revision = getUserCatalogRevision();
+    const write = vi.spyOn(localStorage, 'setItem');
+
+    await updateEpisodeDiagnostics(episode.id, []);
+    expect(getUserCatalogSnapshot()).toBe(snapshot);
+    expect(getUserCatalogRevision()).toBe(revision);
+    expect(write).not.toHaveBeenCalled();
+
+    await updateEpisodeDiagnostics(episode.id, [
+      { code: 'missing-voice', row: 0, detail: 'Optional voice missing' },
+    ]);
+    const warned = getUserCatalogSnapshot();
+    await updateEpisodeDiagnostics(episode.id, [
+      { detail: 'Optional voice missing', code: 'missing-voice', row: 0 },
+    ]);
+    expect(getUserCatalogSnapshot()).toBe(warned);
+    expect(getUserCatalogRevision()).toBe(revision + 1);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists warning changes and removal without changing discovery metadata', async () => {
+    const episode = makeDynamicEpisode();
+    await upsertUserCatalog({ episodes: [episode] });
+    const warning = { code: 'missing-voice', detail: 'Missing audio' };
+    const other = { ...warning, code: 'missing-bgm' };
+    for (const diagnostics of [
+      [warning],
+      [{ ...warning, row: 0 }],
+      [{ ...warning, row: 0, detail: 'Missing voice' }],
+      [{ ...warning, row: 0, detail: 'Missing voice', code: 'missing-file' }],
+      [warning, other],
+      [other, warning],
+      [],
+    ]) {
+      const revision = getUserCatalogRevision();
+      await updateEpisodeDiagnostics(episode.id, diagnostics);
+      expect(getUserCatalogRevision()).toBe(revision + 1);
+      const stored = JSON.parse(
+        localStorage.getItem(USER_CATALOG_STORAGE_KEY)!,
+      );
+      expect(stored.episodes[0].dynamicSource).toEqual({
+        ...episode.dynamicSource,
+        diagnostics: diagnostics.length ? diagnostics : undefined,
+      });
+    }
+  });
+
+  it.each(['ba', 'pjsk'] as const)(
+    'initializes missing %s metadata even without warnings',
+    async (game) => {
+      const episode = makeDynamicEpisode({ game, dynamicSource: undefined });
+      await upsertUserCatalog({ episodes: [episode] });
+      await updateEpisodeDiagnostics(episode.id, []);
+      const source = getUserCatalogSnapshot().episodes[0].dynamicSource!;
+      expect(source.kind).toBe(`${game}-live`);
+      expect(new Date(source.discoveredAt).toISOString()).toBe(
+        source.discoveredAt,
+      );
+    },
+  );
+
   it('removes discovered episodes/collections and cleans up unshared cached media while preserving kept assets', async () => {
     const cacheMap = new Map<string, Response>();
     vi.stubGlobal('caches', {
@@ -299,4 +393,234 @@ describe('Dynamic User Catalog', () => {
     ).toBeUndefined();
     expect(getUserCatalogSnapshot().episodes).toHaveLength(0);
   });
+
+  it('skips unchanged diagnostics writes and avoids rewriting BA source partitions on metadata updates', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('IDBKeyRange', IDBKeyRange);
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    const keys = () => put.mock.calls.map(([, key]) => key);
+
+    const baEpisode = makeDynamicEpisode({
+      id: 'ba-jp-11010',
+      game: 'ba',
+      acquisition: 'ba-live-v1',
+      dynamicSource: {
+        kind: 'ba-live',
+        discoveredAt: '2026-12-01T00:00:00.000Z',
+        version: '1.76',
+      },
+    });
+
+    await upsertUserCatalog({
+      episodes: [baEpisode],
+      recipes: {
+        [baEpisode.id]: {
+          kind: 'ba-live',
+          episodeId: baEpisode.id,
+          group: 11010,
+          region: 'jp',
+          contentUrl: '/private/ba-live/11010/chapter.json',
+          sceneUrl: '/private/ba-live/11010/scene.json',
+          cachedSource: { GroupId: 11010, content: [{ TextJp: 'Hello' }] },
+        },
+      },
+    });
+    expect(keys()).toEqual([['ba-source', 0], 'snapshot']);
+    put.mockClear();
+    const remove = vi.spyOn(IDBObjectStore.prototype, 'delete');
+
+    await updateEpisodeDiagnostics(baEpisode.id, []);
+    expect(put).not.toHaveBeenCalled();
+
+    const warning = { code: 'missing-sound', detail: 'SE missing' };
+    await updateEpisodeDiagnostics(baEpisode.id, [warning]);
+    expect(keys()).toEqual(['snapshot']);
+    await updateEpisodeDiagnostics(baEpisode.id, [{ ...warning }]);
+    expect(keys()).toEqual(['snapshot']);
+
+    await setGameSyncState('ba', {
+      lastSyncedAt: '2026-12-02T00:00:00.000Z',
+      version: '1.76',
+      discoveredCount: 1,
+    });
+    expect(keys()).toEqual(['snapshot', 'snapshot']);
+
+    const other = makeDynamicEpisode();
+    await upsertUserCatalog({ episodes: [other] });
+    await removeUserEpisodes([other.id], { cleanupCache: false });
+    expect(keys()).toEqual(Array(4).fill('snapshot'));
+    expect(remove).not.toHaveBeenCalled();
+
+    // Hydrate a fresh module without a local fallback to verify the stored batches.
+    localStorage.clear();
+    vi.resetModules();
+    const fresh = await import('./user-catalog');
+    const restored = await fresh.hydrateUserCatalog();
+    expect(restored.recipes[baEpisode.id]).toMatchObject({
+      cachedSource: { GroupId: 11010, content: [{ TextJp: 'Hello' }] },
+    });
+    expect(restored.episodes).toHaveLength(1);
+    expect(restored.episodes[0].dynamicSource?.diagnostics).toEqual([warning]);
+    expect(restored.syncState.ba?.version).toBe('1.76');
+  });
+
+  it('preserves newer discoveries when a stale tab edits metadata with IndexedDB disabled', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    const first = makeDynamicEpisode();
+    await upsertUserCatalog({ episodes: [first] });
+    vi.resetModules();
+    const newer = await import('./user-catalog');
+    const second = makeDynamicEpisode({ id: 'another-chapter' });
+    await newer.upsertUserCatalog({ episodes: [second] });
+    const warning = { code: 'missing-voice', detail: 'Audio missing' };
+    await updateEpisodeDiagnostics(first.id, [warning]);
+    await setGameSyncState('pjsk', {
+      lastSyncedAt: '2026-12-02',
+      discoveredCount: 1,
+    });
+    const stored = JSON.parse(localStorage.getItem(USER_CATALOG_STORAGE_KEY)!);
+    expect(stored.episodes).toMatchObject([
+      { id: first.id, dynamicSource: { diagnostics: [warning] } },
+      { id: second.id },
+    ]);
+    expect(stored.syncState.pjsk.discoveredCount).toBe(1);
+  });
+
+  it('keeps the three newest available saves in stable order after many unavailable stories', async () => {
+    const timestamps: Record<string, number> = {
+      oldest: 1,
+      first: 2,
+      second: 2,
+      third: 2,
+      newest: 3,
+    };
+    const available = Object.keys(timestamps).map((id) =>
+      makeDynamicEpisode({ id }),
+    );
+    const unavailable = Array.from({ length: 1000 }, (_, i) =>
+      makeDynamicEpisode({ id: `offline-${i}` }),
+    );
+    await upsertUserCatalog({ episodes: [...available, ...unavailable] });
+    const saves = Object.fromEntries(
+      [...available, ...unavailable].map((episode) => [
+        episode.id,
+        {
+          ...startSave(episode),
+          updatedAt: new Date(timestamps[episode.id] ?? 4).toISOString(),
+          completed: episode.id === 'first',
+        },
+      ]),
+    );
+    expect(
+      recentLibrarySaves(saves, available).map(({ save }) => save),
+    ).toEqual([saves.newest, saves.first, saves.second]);
+  });
+
+  it('checks listed saves against the current catalog after discovery and updates', async () => {
+    const episode = makeDynamicEpisode();
+    const saves = { [episode.id]: startSave(episode) };
+    const recent = () => recentLibrarySaves(saves, [episode]);
+    expect(recent()).toEqual([]);
+    await upsertUserCatalog({ episodes: [{ ...episode, title: 'Revised' }] });
+    expect(recent()).toMatchObject([{ episode: { title: 'Revised' } }]);
+    await upsertUserCatalog({ episodes: [{ ...episode, preview: true }] });
+    expect(recent()).toEqual([]);
+    await upsertUserCatalog({ episodes: [{ ...episode, origin: undefined }] });
+    expect(recent()).toEqual([]);
+  });
+});
+
+describe('Discovered catalog cache cleanup', () => {
+  beforeEach(async () => {
+    vi.stubGlobal('localStorage', createStorageMock());
+    await resetUserCatalogForTests();
+  });
+
+  afterEach(async () => {
+    await resetUserCatalogForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it('avoids enumeration for a small removal even if many assets are kept', async () => {
+    const keys = vi.fn(async () => []);
+    const remove = vi.fn(async () => true);
+    vi.stubGlobal('caches', { open: async () => ({ keys, delete: remove }) });
+    const kept = Array.from({ length: 300 }, (_, i) => '/kept/' + i);
+    const ep = makeDynamicEpisode({
+      assets: [...kept, '/delete'],
+      content: undefined,
+      renderer: undefined,
+    });
+    await upsertUserCatalog({ episodes: [ep] });
+    const result = await removeUserEpisodes([ep.id], {
+      keepUrls: new Set(kept),
+    });
+    expect(keys).not.toHaveBeenCalled();
+    expect(remove.mock.calls).toEqual([['/delete']]);
+    expect(result.deletedCacheEntries).toBe(1);
+  });
+
+  it('skips all deletion misses on an empty cache', async () => {
+    const keys = vi.fn(async () => []);
+    const remove = vi.fn();
+    vi.stubGlobal('caches', { open: async () => ({ keys, delete: remove }) });
+    const ep = makeDynamicEpisode({
+      assets: Array.from({ length: 300 }, (_, i) => '/missing/' + i),
+    });
+    await upsertUserCatalog({ episodes: [ep] });
+    expect(await removeUserEpisodes([ep.id])).toEqual({
+      removedIds: [ep.id],
+      deletedCacheEntries: 0,
+    });
+    expect(keys).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('removes the catalog entry even when cache storage is denied', async () => {
+    vi.stubGlobal('caches', {
+      open: async () => {
+        throw new DOMException('Storage disabled', 'SecurityError');
+      },
+    });
+    const ep = makeDynamicEpisode();
+    await upsertUserCatalog({ episodes: [ep] });
+    expect(await removeUserEpisodes([ep.id])).toEqual({
+      removedIds: [ep.id],
+      deletedCacheEntries: 0,
+    });
+    expect(getUserCatalogSnapshot().episodes).toEqual([]);
+  });
+
+  it.each(['enumeration', 'normalization'])(
+    'preserves best-effort deletes after %s fails',
+    async (failure) => {
+      const keys = vi.fn(async () => {
+        if (failure === 'enumeration') throw new Error('Storage unavailable');
+        // Node cannot construct a Request for the relative candidates.
+        return [new Request('https://example.org/unrelated')];
+      });
+      const remove = vi.fn(async (url: string) => {
+        if (url === '/error') throw new Error('Cache closed');
+        return url === '/hit';
+      });
+      vi.stubGlobal('caches', { open: async () => ({ keys, delete: remove }) });
+      const ep = makeDynamicEpisode({
+        assets: [
+          '/kept',
+          '/hit',
+          '/miss',
+          '/error',
+          ...Array.from({ length: 300 }, (_, i) => '/missing/' + i),
+        ],
+      });
+      await upsertUserCatalog({ episodes: [ep] });
+      const result = await removeUserEpisodes([ep.id], {
+        keepUrls: new Set(['/kept']),
+      });
+      expect(keys).toHaveBeenCalledTimes(1);
+      expect(remove.mock.calls).toEqual([['/hit'], ['/miss'], ['/error']]);
+      expect(result).toEqual({ removedIds: [ep.id], deletedCacheEntries: 1 });
+      expect(getUserCatalogSnapshot().episodes).toEqual([]);
+    },
+  );
 });

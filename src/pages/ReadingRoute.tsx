@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import {
   Link,
   Navigate,
@@ -30,11 +30,18 @@ import {
 import '../reading-routes.css';
 
 export function ReadingRoutePage() {
+  const { data, userCatalog } = useStore();
+  return <ReadingRoute data={data} userCatalog={userCatalog} />;
+}
+
+const ReadingRoute = memo(function ReadingRoute({
+  data,
+  userCatalog,
+}: Pick<ReturnType<typeof useStore>, 'data' | 'userCatalog'>) {
   const { t } = useI18n();
   const id = routeId(useParams().route);
   const [params, setParams] = useSearchParams();
   const { state } = useLocation();
-  const { data, userCatalog } = useStore();
   const locale = gamePreferences(data.preferences, 'ba').catalogLocale;
   const at = Number(params.get('at'));
   const query = params.get('q') ?? '';
@@ -267,4 +274,4 @@ export function ReadingRoutePage() {
       </div>
     </CatalogWorkspace>
   );
-}
+});

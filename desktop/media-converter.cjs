@@ -1,17 +1,34 @@
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 
-// Only packaged conversion recipes are callable from the renderer. Extracted
+// The generic converter accepts only packaged conversion recipes. Extracted
 // ZIP members are hash-pinned independently from their original archive bytes.
 class MediaConverter {
-  constructor(directory, descriptors, executable) {
+  constructor(directory, descriptors, executable, options = {}) {
     this.directory = directory;
     this.executable = executable;
     this.pending = new Map();
     this.controller = new AbortController();
     this.descriptors = new Map();
+    const cpuCount =
+      typeof os.availableParallelism === 'function'
+        ? os.availableParallelism()
+        : os.cpus().length || 2;
+    this.maxConcurrent = Math.max(
+      1,
+      Number.isSafeInteger(options.maxConcurrent)
+        ? options.maxConcurrent
+        : Math.min(2, Math.max(1, Math.floor(cpuCount / 2))),
+    );
+    this.threads = Math.max(
+      1,
+      Number.isSafeInteger(options.threads) ? options.threads : 2,
+    );
+    this.activeJobs = 0;
+    this.waitQueue = [];
     for (const descriptor of descriptors) {
       if (
         typeof descriptor.id !== 'string' ||
@@ -37,6 +54,34 @@ class MediaConverter {
     this.pending.clear();
     this.controller = new AbortController();
   }
+  async acquireSlot(signal) {
+    signal.throwIfAborted();
+    if (this.activeJobs < this.maxConcurrent) {
+      this.activeJobs++;
+      return () => this.releaseSlot();
+    }
+    await new Promise((resolve, reject) => {
+      const entry = {
+        resolve: () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        },
+      };
+      const onAbort = () => {
+        const index = this.waitQueue.indexOf(entry);
+        if (index >= 0) this.waitQueue.splice(index, 1);
+        reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      };
+      this.waitQueue.push(entry);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    return () => this.releaseSlot();
+  }
+  releaseSlot() {
+    const next = this.waitQueue.shift();
+    if (next) next.resolve();
+    else this.activeJobs = Math.max(0, this.activeJobs - 1);
+  }
   read(id, inputs) {
     const descriptor = this.descriptors.get(id);
     if (!descriptor) return Promise.reject(Error('Unknown media conversion.'));
@@ -61,6 +106,54 @@ class MediaConverter {
       if (this.pending.get(id) === job) this.pending.delete(id);
     });
     this.pending.set(id, job);
+    return job;
+  }
+  async convertBaVisual(bytes, verified) {
+    // Recheck the renderer payload against an original already verified by
+    // the main process. The renderer cannot specify paths, codecs or flags.
+    if (
+      !(bytes instanceof Uint8Array) ||
+      bytes.length < 16 ||
+      bytes.length > 256 * 1024 * 1024
+    )
+      throw Error('Invalid BA movie size.');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const matches = [...verified.values()].some(
+      (entry) =>
+        entry.sha256 === sha256 &&
+        entry.size === bytes.length &&
+        /\.mp4$/i.test(entry.filename),
+    );
+    if (!matches) throw Error('Unverified BA movie.');
+    const header = Buffer.from(
+      bytes.buffer,
+      bytes.byteOffset,
+      Math.min(bytes.length, 4096),
+    );
+    // Global uses a .mp4 suffix even on WebM originals.
+    const format =
+      header.readUInt32BE(0) === 0x1a45dfa3
+        ? 'matroska'
+        : header.toString('ascii', 4, 8) === 'ftyp'
+          ? 'mov'
+          : undefined;
+    if (!format) throw Error('Invalid BA movie container.');
+    const key = 'ba-visual:' + sha256;
+    if (this.pending.has(key)) return this.pending.get(key);
+    const descriptor = {
+      kind: 'ba-visual',
+      format,
+      copy: format === 'matroska' && header.includes('V_VP9'),
+      inputs: [{ sha256 }],
+    };
+    const job = this.convert(
+      descriptor,
+      [bytes],
+      this.controller.signal,
+    ).finally(() => {
+      if (this.pending.get(key) === job) this.pending.delete(key);
+    });
+    this.pending.set(key, job);
     return job;
   }
   async convert(descriptor, inputs, signal) {
@@ -89,24 +182,65 @@ class MediaConverter {
     } catch (error) {
       if (error.name === 'AbortError') throw error;
     }
+    const release = await this.acquireSlot(signal);
     const work = await fs.mkdtemp(path.join(this.directory, 'convert-'));
     try {
       for (let index = 0; index < descriptor.inputs.length; index++) {
         signal.throwIfAborted();
         await fs.writeFile(path.join(work, `input-${index}`), inputs[index]);
       }
+      const threadCount = String(this.threads);
       const args = ['-v', 'error', '-nostdin', '-y'];
-      const output = descriptor.kind === 'video' ? 'output.mp4' : 'output.ogg';
-      if (descriptor.kind === 'video') {
-        args.push('-i', 'input-0');
+      const output =
+        descriptor.kind === 'concat-audio' ? 'output.ogg' : 'output.mp4';
+      if (descriptor.kind === 'ba-visual') {
+        // Preserve VP9 without decoding it. JP HEVC needs H.264 for systems
+        // without a hardware decoder. Limit per-job CPU for parallel installs.
+        args.push(
+          '-protocol_whitelist',
+          'file',
+          '-f',
+          descriptor.format,
+          '-threads',
+          threadCount,
+          '-i',
+          'input-0',
+          '-map',
+          '0:v:0',
+          '-an',
+          '-map_metadata',
+          '-1',
+          '-map_chapters',
+          '-1',
+          '-c:v',
+          ...(descriptor.copy
+            ? ['copy']
+            : [
+                'libx264',
+                '-threads',
+                threadCount,
+                '-preset',
+                'veryfast',
+                '-crf',
+                '18',
+                '-pix_fmt',
+                'yuv420p',
+              ]),
+          '-movflags',
+          '+faststart',
+        );
+      } else if (descriptor.kind === 'video') {
+        args.push('-threads', threadCount, '-i', 'input-0');
         if (descriptor.inputs.length === 2)
           args.push('-i', 'input-1', '-map', '0:v:0', '-map', '1:a:0');
         else args.push('-map', '0:v:0', '-map', '0:a?');
         args.push(
           '-c:v',
           'libx264',
+          '-threads',
+          threadCount,
           '-preset',
-          'fast',
+          'veryfast',
           '-crf',
           '18',
           '-pix_fmt',
@@ -171,11 +305,15 @@ class MediaConverter {
       const bytes = await fs.readFile(path.join(work, output));
       if (!bytes.length)
         throw Error('Media conversion produced an empty file.');
+      // Live movies already have a verified installation cache. Avoid
+      // retaining a second copy after deleting the story.
+      if (descriptor.kind === 'ba-visual') return new Uint8Array(bytes);
       const hash = createHash('sha256').update(bytes).digest('hex');
       await fs.rename(path.join(work, output), file);
       await fs.writeFile(hashFile, hash);
       return new Uint8Array(bytes);
     } finally {
+      release();
       await fs.rm(work, { recursive: true, force: true });
     }
   }
@@ -236,6 +374,7 @@ class MediaConverter {
     } catch (error) {
       if (error.name === 'AbortError') throw error;
     }
+    const release = await this.acquireSlot(signal);
     const work = await fs.mkdtemp(path.join(this.directory, 'audio-'));
     try {
       const inputName = `input.${format}`;
@@ -246,6 +385,8 @@ class MediaConverter {
         'error',
         '-nostdin',
         '-y',
+        '-threads',
+        String(this.threads),
         '-i',
         inputName,
         '-c:a',
@@ -291,6 +432,7 @@ class MediaConverter {
       await fs.writeFile(hashFile, hash);
       return new Uint8Array(bytes);
     } finally {
+      release();
       await fs.rm(work, { recursive: true, force: true });
     }
   }

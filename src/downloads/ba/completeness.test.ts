@@ -126,3 +126,147 @@ it.each(['error', 'cancel'])(
     }
   },
 );
+
+it('reuses only successful, sized media reads within one startup scan', async () => {
+  const { cache, data } = fixture();
+  const extra = prefix + 'source.json';
+  data.set(extra, Response.json({}));
+  const match = vi.spyOn(cache, 'match');
+  const sizes = new Map<string, number>();
+  const check = () =>
+    verifyBaInstallation(
+      cache,
+      episode,
+      [...inventory, extra],
+      undefined,
+      sizes,
+    );
+  expect(await check()).toBe(file.bytes);
+  expect(await check()).toBe(file.bytes);
+  expect(sizes).toEqual(new Map([[url, file.bytes]]));
+  expect(match.mock.calls.map(([key]) => key)).toEqual([
+    ...inventory,
+    extra,
+    ...episode.assets,
+    extra,
+  ]);
+
+  data.set(url, new Response('truncated'));
+  await expect(verifyBaInstallation(cache, episode, inventory)).rejects.toThrow(
+    url,
+  );
+  await expect(
+    verifyBaInstallation(cache, episode, inventory, undefined, new Map()),
+  ).rejects.toThrow(url);
+  data.set(
+    content.sceneUrl,
+    Response.json({
+      ...scene,
+      assets: { ...assets, files: [{ ...file, bytes: 3 }] },
+    }),
+  );
+  await expect(check()).rejects.toThrow(url);
+  expect(sizes.has(url)).toBe(false);
+  data.set(url, new Response('new'));
+  expect(await check()).toBe(3);
+  expect(sizes.get(url)).toBe(3);
+});
+
+it('does not remember invalid responses or skip unsized inventory checks', async () => {
+  const { cache, data } = fixture();
+  const sizes = new Map<string, number>();
+  const check = () =>
+    verifyBaInstallation(cache, episode, inventory, undefined, sizes);
+  for (const bad of [
+    new Response('ok', { status: 404 }),
+    new Response('ok', { headers: { 'Content-Type': 'text/html' } }),
+    new Response('ok', { headers: { 'Content-Length': '3' } }),
+  ]) {
+    data.set(url, bad);
+    await expect(check()).rejects.toThrow(url);
+    expect(sizes.size).toBe(0);
+  }
+  data.set(url, new Response('ok'));
+  await check();
+  data.set(
+    content.sceneUrl,
+    Response.json({ ...scene, assets: { files: [] } }),
+  );
+  data.set(url, new Response('ok', { status: 500 }));
+  await expect(check()).rejects.toThrow(url);
+});
+
+it('bounds startup matches and reads headerless bodies one at a time', async () => {
+  const { cache, data } = fixture();
+  const files = Array.from({ length: 20 }, (_, i) => ({
+    ...file,
+    url: url + i,
+  }));
+  data.set(content.sceneUrl, Response.json({ ...scene, assets: { files } }));
+  let matches = 0,
+    peak = 0,
+    reading = 0,
+    bodies = 0;
+  cache.match = async (key) => {
+    const response = data.get(String(key));
+    if (response) return response.clone();
+    peak = Math.max(peak, ++matches);
+    await Promise.resolve();
+    matches--;
+    const media = new Response('ok');
+    const read = media.arrayBuffer.bind(media);
+    media.arrayBuffer = async () => {
+      expect(++reading).toBe(1);
+      const bytes = await read();
+      reading--;
+      bodies++;
+      return bytes;
+    };
+    return media;
+  };
+  const filesToCheck = [...episode.assets, ...files.map((f) => f.url)];
+  expect(
+    await verifyBaInstallation(
+      cache,
+      episode,
+      filesToCheck,
+      undefined,
+      new Map(),
+    ),
+  ).toBe(40);
+  expect(peak).toBeGreaterThan(1);
+  expect(peak).toBeLessThanOrEqual(8);
+  expect(bodies).toBe(files.length);
+});
+
+it.each(['failure', 'abort'])(
+  'drains outstanding startup reads on %s and stops scheduling',
+  async (mode) => {
+    const { cache, data } = fixture();
+    const controller = new AbortController();
+    const error = Error('interrupted');
+    let started = 0,
+      finished = 0;
+    cache.match = async (key) => {
+      if (episode.assets.includes(String(key)))
+        return data.get(String(key))!.clone();
+      started++;
+      if (key === url) {
+        if (mode === 'failure') throw error;
+        controller.abort(error);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      finished++;
+      return new Response('ok');
+    };
+    const files = [
+      ...inventory,
+      ...Array.from({ length: 20 }, (_, i) => url + i),
+    ];
+    await expect(
+      verifyBaInstallation(cache, episode, files, controller.signal, new Map()),
+    ).rejects.toBe(error);
+    expect(started).toBeLessThanOrEqual(8);
+    expect(finished).toBe(started - (mode === 'failure' ? 1 : 0));
+  },
+);

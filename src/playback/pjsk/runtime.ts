@@ -138,6 +138,12 @@ export class PjskPlayer {
     this.observer.observe(host);
     this.resize();
     this.app.ticker.add(() => this.tick());
+    const { signal } = this.controller;
+    this.app.view.addEventListener('webglcontextrestored', this.wake, {
+      signal,
+    });
+    document.addEventListener('visibilitychange', this.wake, { signal });
+    window.addEventListener('pageshow', this.wake, { signal });
     this.musicBus.connect(this.output.input);
     this.soundBus.connect(this.output.input);
     this.context.onstatechange = () => {
@@ -147,6 +153,10 @@ export class PjskPlayer {
     this.ready = this.load();
     void this.ready.catch(() => {});
   }
+
+  private wake = () => {
+    if (!this.disposed) this.app.start();
+  };
 
   private resize() {
     const w = Math.max(1, this.host.clientWidth),
@@ -163,6 +173,7 @@ export class PjskPlayer {
     this.app.renderer.resize(w, h);
     this.world.scale.set(scale);
     this.world.position.set((w - 1280 * scale) / 2, (h - 720 * scale) / 2);
+    this.wake();
   }
 
   private async load() {
@@ -618,12 +629,25 @@ export class PjskPlayer {
       !this.reduced && now < this.shakeUntil ? Math.sin(now / 27) * 5 : 0,
       0,
     );
+    let visibleModel = false;
     for (const view of this.models.values())
       if (view.model.visible) {
+        visibleModel = true;
         view.hologram.uniforms.time = now / 1000;
         view.monitor.uniforms.time = now / 1000;
         view.model.update(this.reduced ? 0 : this.app.ticker.deltaMS);
       }
+    // Pixi still runs its lower-priority render listener for this tick. Stop
+    // only future frames, after applying the final tween and clearing shake.
+    if (
+      !visibleModel &&
+      !this.activeVideo &&
+      !this.state?.scenarioEffects?.length &&
+      !this.particles.children.length &&
+      !this.tweeners.size &&
+      now >= this.shakeUntil
+    )
+      this.app.stop();
   }
   private drawOverlays(now: number) {
     this.overlays.clear();
@@ -812,6 +836,8 @@ export class PjskPlayer {
   ) {
     const visible = view.model.visible;
     view.model.visible = state.visible;
+    // Loading a previous character's motion may have spanned an idle frame.
+    this.wake();
     view.model.zIndex = 10 - state.depth;
     const scale = this.state?.layoutMode === 3 ? 1.8 / 2.1 : 1;
     view.model.scale.set((900 * scale) / view.model.internalModel.height);
@@ -893,6 +919,7 @@ export class PjskPlayer {
     signal = this.run.signal,
   ) {
     signal.throwIfAborted();
+    this.wake();
     const previous = this.state;
     this.state = state;
     const texture = this.textures.get(state.background);
@@ -1126,8 +1153,10 @@ export class PjskPlayer {
           { duration: 3000, fill: 'forwards' },
         );
       }
-      if (record.EffectType === 5 && !instant)
+      if (record.EffectType === 5 && !instant) {
         this.shakeUntil = performance.now() + (record.Duration ?? 0) * 1000;
+        this.wake();
+      }
       if (record.EffectType === 6 && !instant && !this.reduced) {
         const animation = this.host
           .closest('main')

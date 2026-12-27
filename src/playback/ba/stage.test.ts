@@ -1,0 +1,215 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+  Animation,
+  BoneData,
+  SkeletonBinary,
+  SkeletonData,
+} from '@esotericsoftware/spine-webgl';
+import { BaStage } from './stage';
+import { applyBaRow, initialBaState } from './state';
+
+const clear = vi.fn();
+const clearRect = vi.fn();
+const drawSkeleton = vi.fn();
+
+vi.mock('@esotericsoftware/spine-webgl', async (original) => ({
+  ...(await original<typeof import('@esotericsoftware/spine-webgl')>()),
+  ManagedWebGLRenderingContext: class {
+    gl = { viewport: vi.fn(), clearColor: vi.fn(), clear };
+    dispose() {}
+  },
+  SceneRenderer: class {
+    camera = {
+      setViewport: vi.fn(),
+      position: { set: vi.fn() },
+      update: vi.fn(),
+    };
+    begin() {}
+    drawSkeleton = drawSkeleton;
+    end() {}
+    dispose() {}
+  },
+}));
+vi.mock('./resources', () => ({ baResource: async () => new Response('') }));
+vi.mock('./overlays', () => ({
+  BaOverlays: class {
+    prepare() {}
+    show() {}
+    finish() {}
+    dispose() {}
+  },
+}));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function setup() {
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  function tick(count = 1) {
+    for (let i = 0; i < count; i++) {
+      expect(frames.size).toBe(1);
+      const [id, callback] = [...frames][0];
+      frames.delete(id);
+      now += 41;
+      callback(now);
+    }
+  }
+  let resize!: () => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe() {
+        resize = () => this.callback([{} as ResizeObserverEntry], this);
+      }
+      unobserve() {}
+      disconnect = disconnect;
+    },
+  );
+  vi.stubGlobal('devicePixelRatio', 1);
+  vi.stubGlobal('getComputedStyle', () => ({ transform: 'none' }));
+  const element = () => ({
+    style: {},
+    dataset: {},
+    clientWidth: 640,
+    clientHeight: 360,
+    setAttribute: vi.fn(),
+    append: vi.fn(),
+    remove: vi.fn(),
+    replaceChildren: vi.fn(),
+    getAnimations: () => [],
+    getContext: () => ({ clearRect }),
+    toDataURL: () => 'data:image/png,',
+  });
+  vi.stubGlobal(
+    'document',
+    Object.assign(new EventTarget(), { createElement: element }),
+  );
+
+  // Exercise real Spine animation state without requiring the private library.
+  const data = new SkeletonData();
+  data.bones.push(new BoneData(0, 'root', null));
+  data.animations.push(new Animation('Idle_01', [], 1));
+  data.width = data.height = 100;
+  vi.spyOn(SkeletonBinary.prototype, 'readSkeletonData').mockReturnValue(data);
+  const model = { name: 'test', atlas: '', skeleton: '', pages: [] };
+  const host = element();
+  const stage = new BaStage(host as unknown as HTMLDivElement, {
+    version: 1,
+    gameVersion: 'test',
+    backgrounds: { 1: { ...model, renderer: 'spine', animation: 'Idle_01' } },
+    characters: { test: { ...model, model: 'test', signal: false } },
+    music: {},
+    sounds: {},
+    voices: {},
+    emotions: {},
+    effects: {},
+    transitions: {},
+    files: [],
+  });
+  const canvas: HTMLCanvasElement = host.replaceChildren.mock.calls[0][1];
+  await stage.prepare();
+  return { stage, frames, tick, host, canvas, resize, disconnect };
+}
+
+it.each([false, true])(
+  'sleeps after clearing static layers and wakes once per resize or show (reduced %s)',
+  async (reduced) => {
+    const { stage, frames, tick, host, canvas, resize, disconnect } =
+      await setup();
+    stage.configure(reduced);
+    stage.show(initialBaState(), true);
+    stage.show(initialBaState(), true);
+    clear.mockClear();
+    tick();
+    expect(clear).toHaveBeenCalledOnce();
+    expect(clearRect).toHaveBeenCalledTimes(2);
+    expect(frames.size).toBe(0);
+
+    host.clientWidth = 800;
+    resize();
+    tick();
+    expect(canvas.width).toBe(800);
+    expect(frames.size).toBe(0);
+
+    stage.show(initialBaState());
+    expect(frames.size).toBe(1);
+    stage.dispose();
+    expect(disconnect).toHaveBeenCalledOnce();
+    resize();
+    expect(frames.size).toBe(0);
+  },
+);
+
+it.each([false, true])(
+  'restarts the Spine background from idle and stops on a still (reduced %s)',
+  async (reduced) => {
+    const { stage, frames, tick } = await setup();
+    stage.configure(reduced);
+    stage.show(initialBaState());
+    tick();
+    expect(frames.size).toBe(0);
+    stage.show({ ...initialBaState(), background: 1 });
+    tick(3);
+    expect(stage.diagnostics.spineBackground?.frames).toBe(3);
+    stage.show(initialBaState());
+    tick();
+    expect(frames.size).toBe(0);
+    stage.dispose();
+  },
+);
+
+it('keeps shaking until the last transform reset', async () => {
+  const { stage, frames, tick, canvas } = await setup();
+  stage.show({ ...initialBaState(), shake: true });
+  tick(14); // 574 ms into the 600 ms shake
+  expect(canvas.style.transform).toContain('translateX');
+  tick();
+  expect(canvas.style.transform).toBe('');
+  expect(frames.size).toBe(0);
+  stage.dispose();
+});
+
+it('restarts for an actor, draws its exit, then clears all three layers once more', async () => {
+  const { stage, frames, tick } = await setup();
+  stage.show(initialBaState());
+  tick();
+  const row = {
+    row: 1,
+    ScriptKr: '3;test;',
+    TextJp: '',
+    BGName: 0,
+    BGMId: 0,
+    Sound: '',
+    Transition: 0,
+    BGEffect: 0,
+  };
+  const visible = applyBaRow(initialBaState(), row);
+  stage.show(visible);
+  tick(2);
+  expect(drawSkeleton).toHaveBeenCalledTimes(2);
+  stage.show(applyBaRow(visible, { ...row, ScriptKr: '#3;d' }));
+  tick(14);
+  expect(drawSkeleton).toHaveBeenCalledTimes(16);
+  tick();
+  expect(frames.size).toBe(0);
+  expect(clear.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
+    drawSkeleton.mock.invocationCallOrder.at(-1)!,
+  );
+  expect(clearRect.mock.invocationCallOrder.at(-2)).toBeGreaterThan(
+    drawSkeleton.mock.invocationCallOrder.at(-1)!,
+  );
+  stage.dispose();
+});

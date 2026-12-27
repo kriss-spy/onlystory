@@ -1,7 +1,15 @@
 import { transferFraction } from '../download-status';
 import { eventArtwork } from '../covers';
 import { EventCover } from '../components/EventCover';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { hasOnlineSource, isBaImport } from '../downloads/providers';
 import { Gfl1Effects } from '../playback/gfl1/Gfl1Effects';
@@ -63,6 +71,7 @@ import {
   canFastForward,
   isRead,
   markSeen,
+  matchesRememberedFrame,
   nodeOf,
   passageUrl,
   restorePassage,
@@ -76,10 +85,12 @@ import {
   readingTimeline,
 } from '../model';
 import type {
+  StoryNode,
   Bookmark as SavedPoint,
   Fixture,
   Frame,
   ReadingSave,
+  Scene,
 } from '../model';
 import { useLocalLibrary, useMediaUrl, useNarrow, useOnline } from '../hooks';
 import { isInstalled, useStore } from '../store';
@@ -92,7 +103,7 @@ import { StoryProgress } from '../components/StoryProgress';
 import { episodeTitle, localizedTitle } from '../localized-titles';
 import { battleNotice } from '../battle-notices';
 import { useI18n } from '../i18n';
-import { sceneMarkers } from '../scene-markers';
+import { createSceneMarkerSelector } from '../scene-markers';
 
 type ReaderPanel = 'history' | 'chapters' | 'saves' | 'information';
 type PlaybackControl = {
@@ -339,6 +350,74 @@ function EpisodeReader({
   );
 }
 
+// Keep character ticks local. Only completion changes the reader controls,
+// scene playback, seen history and auto-advance timer.
+function DialogueText({
+  text,
+  speed,
+  pauses,
+  paused,
+  complete,
+  onComplete,
+}: {
+  text: string;
+  speed: number;
+  pauses: Scene['textPauses'];
+  paused: boolean;
+  complete: boolean;
+  onComplete: () => void;
+}) {
+  // The source determines timing even if an extension annotates the DOM.
+  const characters = useMemo(
+    () =>
+      Array.from(text, (char) => ({ char, ref: createRef<HTMLSpanElement>() })),
+    [text],
+  );
+  const cursor = useRef(0);
+  useLayoutEffect(() => {
+    // Keep the whole line selectable. Only opacity changes between commits.
+    characters.forEach(({ ref }, index) => {
+      ref.current!.style.opacity =
+        complete || index < cursor.current ? '1' : '0';
+    });
+    if (paused || complete || !speed || cursor.current >= characters.length)
+      return;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const index = cursor.current;
+      const pause = (pauses ?? []).reduce(
+        (total, point) => total + (point.offset === index ? point.delay : 0),
+        0,
+      );
+      timer = setTimeout(
+        () => {
+          cursor.current++;
+          // Reveal the last character in the same commit as the Next control.
+          if (cursor.current === characters.length) {
+            onComplete();
+            return;
+          }
+          characters[index].ref.current!.style.opacity = '1';
+          schedule();
+        },
+        1000 / speed + pause,
+      );
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, [characters, paused, complete, speed, pauses, onComplete]);
+
+  return (
+    <p aria-live="polite" aria-atomic="true">
+      {characters.map(({ char, ref }, index) => (
+        <span key={index} ref={ref}>
+          {char}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 function Reader({
   episode,
   skipping,
@@ -427,7 +506,7 @@ function Reader({
   const [hidden, setHidden] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [videoDone, setVideoDone] = useState(false);
-  const [reveal, setReveal] = useState({ key: '', count: 0 });
+  const [completedReveal, setCompletedReveal] = useState<string | null>(null);
   const [voiceDone, setVoiceDone] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [voiceError, setVoiceError] = useState(false);
@@ -556,11 +635,8 @@ function Reader({
   const textReady = episode.renderer?.id !== 'ba-scene' || sceneReady;
   const rememberedPath = useRef(save.frames);
   if (
-    !save.frames.every(
-      (frame, index) =>
-        frame.node === rememberedPath.current[index]?.node &&
-        JSON.stringify(frame.answers) ===
-          JSON.stringify(rememberedPath.current[index]?.answers),
+    !save.frames.every((frame, index) =>
+      matchesRememberedFrame(frame, rememberedPath.current[index]),
     )
   )
     rememberedPath.current = save.frames;
@@ -568,9 +644,10 @@ function Reader({
     () => readingTimeline(episode, save, rememberedPath.current),
     [episode, save],
   );
+  const selectSceneMarkers = useMemo(createSceneMarkerSelector, []);
   const specialScenes = useMemo(
-    () => sceneMarkers(episode, timeline.frames.at(-1)?.answers),
-    [episode, timeline.frames],
+    () => selectSceneMarkers(episode, timeline.frames),
+    [selectSceneMarkers, episode, timeline.frames],
   );
   const canSkip =
     canFastForward(node) || (node.kind === 'end' && !!following?.id);
@@ -579,18 +656,9 @@ function Reader({
     if (sceneRegion.current) sceneRegion.current.scrollTop = 0;
     if (dialogueRegion.current) dialogueRegion.current.scrollTop = 0;
   }, [node.id]);
-  const chars = Array.from(text);
-  const revealKey = `${node.id}:${p.textLocale}:${p.textVariant}:${p.playerName}`;
-  const revealed = reveal.key === revealKey ? reveal.count : 0;
-  const setRevealed = useCallback(
-    (value: number | ((old: number) => number)) =>
-      setReveal((old) => ({
-        key: revealKey,
-        count:
-          typeof value === 'function'
-            ? value(old.key === revealKey ? old.count : 0)
-            : value,
-      })),
+  const revealKey = `${node.id}:${p.textLocale}:${p.textVariant}:${p.playerName}:${sceneReplay.version}`;
+  const finishReveal = useCallback(
+    () => setCompletedReveal(revealKey),
     [revealKey],
   );
   const complete =
@@ -599,7 +667,8 @@ function Reader({
       (!textOnly &&
         episode.renderer?.id === 'ba-scene' &&
         isBaScreenTextStep(episode.renderer.payload as BaProgram, node.id)) ||
-      revealed >= chars.length ||
+      !text ||
+      completedReveal === revealKey ||
       p.textSpeed === 0 ||
       node.kind !== 'text');
   const unsupported = fixture === 'unsupported' || node.kind === 'unsupported';
@@ -745,52 +814,15 @@ function Reader({
     }
   }, []);
   useEffect(() => {
-    setRevealed(0);
+    setCompletedReveal(null);
     setVideoDone(false);
     if (node.kind === 'choice' && !blocked)
       requestAnimationFrame(() => choice.current?.focus());
-  }, [node.id, blocked, setRevealed]);
+  }, [revealKey, blocked]);
   useEffect(() => {
-    if (skipping) {
-      setRevealed(chars.length);
-      return;
-    }
-    if (!textReady || complete || p.textSpeed === 0 || panel || ui.active)
-      return;
-    let cursor = revealed;
-    let timer: ReturnType<typeof setTimeout>;
-    const schedule = () => {
-      const pause = (
-        node.scene.textPausesLocales?.[p.textLocale] ??
-        node.scene.textPauses ??
-        []
-      ).reduce(
-        (total, point) => total + (point.offset === cursor ? point.delay : 0),
-        0,
-      );
-      timer = setTimeout(
-        () => {
-          cursor = Math.min(chars.length, cursor + 1);
-          setRevealed(cursor);
-          if (cursor < chars.length) schedule();
-        },
-        1000 / p.textSpeed + pause,
-      );
-    };
-    schedule();
-    return () => clearTimeout(timer);
-  }, [
-    node.id,
-    skipping,
-    textReady,
-    complete,
-    p.textSpeed,
-    p.textLocale,
-    chars.length,
-    panel,
-    ui.active,
-    setRevealed,
-  ]);
+    // Stopping fast-forward leaves the current line fully visible.
+    if (skipping && !blocked) finishReveal();
+  }, [skipping, finishReveal, blocked]);
   useEffect(() => {
     // A quick rewind can commit a new passage before this effect runs.
     if (latest.current !== save) return;
@@ -883,7 +915,8 @@ function Reader({
         if (answer === undefined) return;
       }
       if (!complete && !rapid) {
-        setRevealed(chars.length);
+        // A second key can arrive before React processes a custom event update.
+        flushSync(finishReveal);
         return;
       }
       if (node.kind === 'end') {
@@ -907,7 +940,7 @@ function Reader({
       node,
       hidden,
       complete,
-      chars.length,
+      finishReveal,
       videoDone,
       episode,
       following,
@@ -967,7 +1000,6 @@ function Reader({
         next();
         return;
       }
-      setRevealed(chars.length);
       const result = advance(episode, latest.current);
       if (result !== latest.current) commit(result, 'advance');
       else setSkipping(false);
@@ -984,7 +1016,6 @@ function Reader({
     panel,
     ui.active,
     episode,
-    chars.length,
     commit,
     next,
   ]);
@@ -1120,14 +1151,17 @@ function Reader({
       t,
     ],
   );
-  useEffect(() => {
+  // Keep shortcuts in sync with the displayed Reveal / Next action, including
+  // when the timer finishes between key presses.
+  useLayoutEffect(() => {
     const listener = (event: Event) =>
       execute((event as CustomEvent<ReaderCommand>).detail);
     window.addEventListener('onlystory:reader-command', listener);
     return () =>
       window.removeEventListener('onlystory:reader-command', listener);
   }, [execute]);
-  const chapterList = (
+  const showChapterSidebar = p.chaptersOpen && !narrow;
+  const renderChapterList = () => (
     <div className="chapter-list">
       <label className="search-field">
         <Search size={16} />
@@ -1193,46 +1227,57 @@ function Reader({
       </nav>
     </div>
   );
+  const chapterList =
+    showChapterSidebar || panel === 'chapters' ? renderChapterList() : null;
   const enabledNext =
     !blocked &&
     !unsupported &&
     node.kind !== 'choice' &&
     (node.kind !== 'end' || !!following?.id) &&
     (node.kind !== 'video' || videoDone);
-  const activeHistory = save.frames
-    .map((frame, index) => ({
-      frame,
-      index,
-      node: episode.nodes.find((n) => n.id === frame.node)!,
-    }))
-    .filter(
-      (item) =>
-        `${passageText(item.node, p).speaker} ${passageText(item.node, p).text}`
-          .toLowerCase()
-          .includes(query.toLowerCase()) &&
-        (!onlyBookmarks ||
-          store.data.bookmarks.some(
-            (b) =>
-              b.episodeId === episode.id &&
-              b.snapshot.frames.at(-1)?.node === item.node.id,
-          )),
-    );
-  const historyPath = new Set(save.frames.map((frame) => frame.node));
-  const extraHistory = includeUnread
-    ? episode.nodes.filter(
-        (line) =>
-          !historyPath.has(line.id) &&
-          `${passageText(line, p).speaker} ${passageText(line, p).text}`
-            .toLowerCase()
-            .includes(query.toLowerCase()) &&
-          (!onlyBookmarks ||
-            store.data.bookmarks.some(
-              (point) =>
-                point.episodeId === episode.id &&
-                point.snapshot.frames.at(-1)?.node === line.id,
-            )),
-      )
-    : [];
+  const history = useMemo(() => {
+    if (panel !== 'history') return null;
+    const nodes = new Map<string, StoryNode>();
+    for (const line of episode.nodes)
+      if (!nodes.has(line.id)) nodes.set(line.id, line);
+    const search = query.toLowerCase();
+    const bookmarks = onlyBookmarks
+      ? new Set(
+          store.data.bookmarks
+            .filter((point) => point.episodeId === episode.id)
+            .map((point) => point.snapshot.frames.at(-1)?.node),
+        )
+      : null;
+    const row = (line: StoryNode) => ({
+      id: line.id,
+      ...passageText(line, p),
+    });
+    const matches = ({ id, speaker, text }: ReturnType<typeof row>) =>
+      (!bookmarks || bookmarks.has(id)) &&
+      (!search || `${speaker} ${text}`.toLowerCase().includes(search));
+
+    // Keep each visit's original frame index for rewinding through choices.
+    const active = save.frames
+      .map((frame, index) => ({ ...row(nodes.get(frame.node)!), index }))
+      .filter(matches);
+    if (!includeUnread) return { active, extra: [] };
+    const path = new Set(save.frames.map((frame) => frame.node));
+    const seen = new Set(save.seen);
+    const extra = episode.nodes
+      .filter((line) => !path.has(line.id))
+      .map((line) => ({ ...row(line), seen: seen.has(line.id) }))
+      .filter(matches);
+    return { active, extra };
+  }, [
+    panel,
+    episode,
+    query,
+    onlyBookmarks,
+    store.data.bookmarks,
+    p,
+    save,
+    includeUnread,
+  ]);
   const checkpoints = store.data.checkpoints.filter(
     (point) => point.episodeId === episode.id,
   );
@@ -1387,7 +1432,7 @@ function Reader({
         </IconButton>
       </header>
       <div className="reading-workspace">
-        {p.chaptersOpen && !narrow ? (
+        {showChapterSidebar ? (
           <aside className="chapter-sidebar">
             <h2>{t('Chapters')}</h2>
             {chapterList}
@@ -1598,20 +1643,18 @@ function Reader({
                 />
               ) : null}
             </div>
-            <p
-              key={`${node.id}-${p.textLocale}`}
-              aria-live="polite"
-              aria-atomic="true"
-            >
-              {chars.map((char, index) => (
-                <span
-                  key={index}
-                  style={{ opacity: complete || index < revealed ? 1 : 0 }}
-                >
-                  {char}
-                </span>
-              ))}
-            </p>
+            <DialogueText
+              key={revealKey}
+              text={text}
+              speed={p.textSpeed}
+              pauses={
+                node.scene.textPausesLocales?.[p.textLocale] ??
+                node.scene.textPauses
+              }
+              paused={!textReady || !!panel || !!ui.active}
+              complete={complete}
+              onComplete={finishReveal}
+            />
             {node.kind === 'end' ? (
               <div className={route ? 'episode-end route-end' : 'episode-end'}>
                 <span>
@@ -1657,7 +1700,6 @@ function Reader({
         scenes={textOnly ? new Map() : specialScenes}
         onReplay={(frame, index, frames) => {
           setVideoDone(false);
-          setRevealed(0);
           setSceneReplay((previous) => ({
             episode: episode.id,
             node: frame.node,
@@ -1669,11 +1711,9 @@ function Reader({
       <nav className="reader-toolbar" aria-label={t('Reading controls')}>
         <div className="toolbar-group">
           <IconButton
-            label={
-              p.chaptersOpen && !narrow ? t('Collapse chapters') : t('Chapters')
-            }
+            label={showChapterSidebar ? t('Collapse chapters') : t('Chapters')}
             shortcut="Ctrl+C"
-            aria-pressed={p.chaptersOpen && !narrow}
+            aria-pressed={showChapterSidebar}
             onClick={() => execute('chapters')}
           >
             <PanelLeft size={18} />
@@ -1877,7 +1917,7 @@ function Reader({
       >
         {panel === 'chapters' ? (
           chapterList
-        ) : panel === 'history' ? (
+        ) : history ? (
           <>
             <label className="search-field">
               <Search size={17} />
@@ -1907,33 +1947,30 @@ function Reader({
               {t('Include unread passages and alternate branches')}
             </label>
             <div className="history-list">
-              {activeHistory.map(({ index, node: line }) => (
+              {history.active.map(({ index, id, speaker, text }) => (
                 <button
-                  key={`${line.id}-${index}`}
+                  key={`${id}-${index}`}
                   onClick={() => {
                     commit(rewind(save, index));
                     setPanel(null);
                   }}
                 >
                   <small>
-                    {passageText(line, p).speaker}
+                    {speaker}
                     <span>{String(index + 1).padStart(2, '0')}</span>
                   </small>
-                  <p>{passageText(line, p).text}</p>
+                  <p>{text}</p>
                 </button>
               ))}
-              {extraHistory.map((line) => (
-                <section className="history-unread" key={line.id}>
+              {history.extra.map(({ id, speaker, text, seen }) => (
+                <section className="history-unread" key={id}>
                   <small>
-                    {passageText(line, p).speaker} ·{' '}
-                    {save.seen.includes(line.id)
-                      ? t('Alternate branch')
-                      : t('Unread')}
+                    {speaker} · {seen ? t('Alternate branch') : t('Unread')}
                   </small>
-                  <p>{passageText(line, p).text}</p>
+                  <p>{text}</p>
                 </section>
               ))}
-              {!activeHistory.length && !extraHistory.length ? (
+              {!history.active.length && !history.extra.length ? (
                 <p className="field-note">{t('No matching passages.')}</p>
               ) : null}
             </div>
