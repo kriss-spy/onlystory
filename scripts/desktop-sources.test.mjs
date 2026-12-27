@@ -3,13 +3,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import {
+  createCipheriv,
+  createHash,
+  createHmac,
+  pbkdf2Sync,
+} from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import {
   SourceDownloader,
   validateAllowlistedUrl,
   computeCrc32,
   activeBaJpMaintenance,
 } from '../desktop/source-downloader.cjs';
+import { extractBaCatalog, scriptNameHash } from '../desktop/ba-database.cjs';
+import jpSchema from './ba-jp-schema-1.73.json' with { type: 'json' };
 import Module from 'node:module';
 import { MediaConverter } from '../desktop/media-converter.cjs';
 import ffmpeg from 'ffmpeg-static';
@@ -833,5 +841,302 @@ test('desktop preload strips Electron IPC error wrapper while preserving AbortEr
       error instanceof Error &&
       error.name === 'AbortError' &&
       error.message === 'The operation was aborted.',
+  );
+});
+
+test('main-process BA database extractor streams SQLCipher decrypt, queries node:sqlite, filters localize, skips existing groups, and cleans temp files', async (t) => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-ba-db-test-'),
+  );
+  const tempRoot = path.join(directory, 'ba-db-tmp');
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+
+  const encodeScenarioRow = (groupId, scriptKr, textJp) => {
+    const enc = new TextEncoder();
+    const krBytes = enc.encode(scriptKr);
+    const jpBytes = enc.encode(textJp);
+    const buf = new Uint8Array(512);
+    const view = new DataView(buf.buffer);
+    const vtOffset = 4;
+    const vtSize = 4 + 11 * 2;
+    const tableOffset = 32;
+    view.setUint32(0, tableOffset, true);
+    view.setUint16(vtOffset, vtSize, true);
+    view.setUint16(vtOffset + 2, 48, true);
+    view.setInt32(tableOffset, tableOffset - vtOffset, true);
+    view.setUint16(vtOffset + 4 + 0 * 2, 8, true);
+    view.setBigInt64(tableOffset + 8, BigInt(groupId), true);
+    let strCursor = tableOffset + 48;
+    view.setUint16(vtOffset + 4 + 8 * 2, 28, true);
+    view.setUint32(tableOffset + 28, strCursor - (tableOffset + 28), true);
+    view.setUint32(strCursor, krBytes.length, true);
+    buf.set(krBytes, strCursor + 4);
+    strCursor += 4 + krBytes.length + 1;
+    strCursor = (strCursor + 3) & ~3;
+    view.setUint16(vtOffset + 4 + 9 * 2, 32, true);
+    view.setUint32(tableOffset + 32, strCursor - (tableOffset + 32), true);
+    view.setUint32(strCursor, jpBytes.length, true);
+    buf.set(jpBytes, strCursor + 4);
+    strCursor += 4 + jpBytes.length + 1;
+    return buf.slice(0, strCursor);
+  };
+
+  const encodeLocalizeRow = (keyHash, jpText) => {
+    const enc = new TextEncoder();
+    const jpBytes = enc.encode(jpText);
+    const buf = new Uint8Array(256);
+    const view = new DataView(buf.buffer);
+    const vtOffset = 4;
+    const vtSize = 4 + 6 * 2;
+    const tableOffset = 24;
+    view.setUint32(0, tableOffset, true);
+    view.setUint16(vtOffset, vtSize, true);
+    view.setUint16(vtOffset + 2, 24, true);
+    view.setInt32(tableOffset, tableOffset - vtOffset, true);
+    // Key (UInt32, field 0 @+4)
+    view.setUint16(vtOffset + 4 + 0 * 2, 4, true);
+    view.setUint32(tableOffset + 4, keyHash >>> 0, true);
+    // Jp (String, field 2 @+8)
+    const strCursor = tableOffset + 24;
+    view.setUint16(vtOffset + 4 + 2 * 2, 8, true);
+    view.setUint32(tableOffset + 8, strCursor - (tableOffset + 8), true);
+    view.setUint32(strCursor, jpBytes.length, true);
+    buf.set(jpBytes, strCursor + 4);
+    return buf.slice(0, strCursor + 4 + jpBytes.length + 1);
+  };
+
+  const encodeEventSeason = (eventId, name) => {
+    const enc = new TextEncoder();
+    const nameBytes = enc.encode(name);
+    const buf = new Uint8Array(256);
+    const view = new DataView(buf.buffer);
+    const vtOffset = 4;
+    const vtSize = 4 + 4 * 2;
+    const tableOffset = 20;
+    view.setUint32(0, tableOffset, true);
+    view.setUint16(vtOffset, vtSize, true);
+    view.setUint16(vtOffset + 2, 24, true);
+    view.setInt32(tableOffset, tableOffset - vtOffset, true);
+    // EventContentId (Int64, field 0 @+8)
+    view.setUint16(vtOffset + 4 + 0 * 2, 8, true);
+    view.setBigInt64(tableOffset + 8, BigInt(eventId), true);
+    // Name (String, field 1 @+16)
+    const strCursor = tableOffset + 24;
+    view.setUint16(vtOffset + 4 + 1 * 2, 16, true);
+    view.setUint32(tableOffset + 16, strCursor - (tableOffset + 16), true);
+    view.setUint32(strCursor, nameBytes.length, true);
+    buf.set(nameBytes, strCursor + 4);
+    return buf.slice(0, strCursor + 4 + nameBytes.length + 1);
+  };
+
+  const encodeEventScenario = (id, eventId, groupIds) => {
+    const buf = new Uint8Array(256);
+    const view = new DataView(buf.buffer);
+    const vtOffset = 4;
+    const vtSize = 4 + 10 * 2;
+    const tableOffset = 32;
+    view.setUint32(0, tableOffset, true);
+    view.setUint16(vtOffset, vtSize, true);
+    view.setUint16(vtOffset + 2, 32, true);
+    view.setInt32(tableOffset, tableOffset - vtOffset, true);
+    // Id (Int64, field 0 @+8)
+    view.setUint16(vtOffset + 4 + 0 * 2, 8, true);
+    view.setBigInt64(tableOffset + 8, BigInt(id), true);
+    // EventContentId (Int64, field 1 @+16)
+    view.setUint16(vtOffset + 4 + 1 * 2, 16, true);
+    view.setBigInt64(tableOffset + 16, BigInt(eventId), true);
+    // ScenarioGroupId (Int64[], field 8 @+24)
+    const vecPos = tableOffset + 32;
+    view.setUint16(vtOffset + 4 + 8 * 2, 24, true);
+    view.setUint32(tableOffset + 24, vecPos - (tableOffset + 24), true);
+    view.setUint32(vecPos, groupIds.length, true);
+    for (let i = 0; i < groupIds.length; i++) {
+      view.setBigInt64(vecPos + 4 + i * 8, BigInt(groupIds[i]), true);
+    }
+    return buf.slice(0, vecPos + 4 + groupIds.length * 8);
+  };
+
+  // Build a real SQLite DB with 80 reserved bytes per page (SQLCipher 4 layout).
+  const plainFile = path.join(directory, 'plain.db');
+  {
+    const seed = new DatabaseSync(plainFile);
+    seed.exec('PRAGMA page_size = 4096; CREATE TABLE _t (x); DROP TABLE _t;');
+    seed.close();
+    const raw = await fs.readFile(plainFile);
+    raw[20] = 80;
+    await fs.writeFile(plainFile, raw);
+    const db = new DatabaseSync(plainFile);
+    db.exec('VACUUM;');
+    db.exec(
+      'CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB);',
+    );
+    db.exec('CREATE TABLE ScenarioCharacterNameDBSchema (Bytes BLOB);');
+    db.exec('CREATE TABLE LocalizeDBSchema (Bytes BLOB);');
+    db.exec('CREATE TABLE EventContentSeasonDBSchema (Bytes BLOB);');
+    db.exec('CREATE TABLE EventContentScenarioDBSchema (Bytes BLOB);');
+    const insertScript = db.prepare(
+      'INSERT INTO ScenarioScriptDBSchema (GroupId, Bytes) VALUES (?, ?)',
+    );
+    insertScript.run(
+      991001,
+      encodeScenarioRow(991001, '#title;Existing Ep', '既存エピソード'),
+    );
+    insertScript.run(
+      991002,
+      encodeScenarioRow(991002, '#title;Fresh Ep', '新しいエピソード'),
+    );
+    const insertSeason = db.prepare(
+      'INSERT INTO EventContentSeasonDBSchema (Bytes) VALUES (?)',
+    );
+    insertSeason.run(encodeEventSeason(801, 'Event_Name_801'));
+    const insertEventSc = db.prepare(
+      'INSERT INTO EventContentScenarioDBSchema (Bytes) VALUES (?)',
+    );
+    insertEventSc.run(encodeEventScenario(1, 801, [991001, 991002]));
+    const insertLoc = db.prepare(
+      'INSERT INTO LocalizeDBSchema (Bytes) VALUES (?)',
+    );
+    insertLoc.run(
+      encodeLocalizeRow(scriptNameHash('Event_Name_801'), '夏のイベント'),
+    );
+    insertLoc.run(
+      encodeLocalizeRow(scriptNameHash('Unrelated_UI_String'), '不要な文字列'),
+    );
+    db.close();
+  }
+
+  const encryptSqlCipher = (plainBytes, keyHex) => {
+    const paddedLen = Math.ceil(plainBytes.length / 4096) * 4096;
+    const plain = Buffer.alloc(paddedLen);
+    plain.set(plainBytes);
+    const key = Buffer.from(keyHex, 'hex');
+    const salt = Buffer.alloc(16, 19);
+    const iv = Buffer.alloc(16, 29);
+    const macKey = pbkdf2Sync(
+      key,
+      salt.map((b) => b ^ 0x3a),
+      2,
+      32,
+      'sha512',
+    );
+    const encrypted = Buffer.alloc(paddedLen);
+    for (let pageNo = 1; pageNo <= paddedLen / 4096; pageNo++) {
+      const base = (pageNo - 1) * 4096;
+      const offset = pageNo === 1 ? 16 : 0;
+      const cipher = createCipheriv('aes-256-cbc', key, iv);
+      cipher.setAutoPadding(false);
+      encrypted.set(
+        Buffer.concat([
+          cipher.update(plain.subarray(base + offset, base + 4016)),
+          cipher.final(),
+        ]),
+        base + offset,
+      );
+      encrypted.set(iv, base + 4016);
+      const number = Buffer.alloc(4);
+      number.writeUInt32LE(pageNo);
+      const mac = createHmac('sha512', macKey)
+        .update(encrypted.subarray(base + offset, base + 4032))
+        .update(number)
+        .digest();
+      encrypted.set(mac, base + 4032);
+    }
+    encrypted.set(salt);
+    return encrypted;
+  };
+
+  const plainBytes = await fs.readFile(plainFile);
+  const rotatedKey = 'd'.repeat(64);
+  const wrongKey = '1'.repeat(64);
+  const encryptedBytes = encryptSqlCipher(plainBytes, rotatedKey);
+  const encryptedCrc = computeCrc32(encryptedBytes);
+  const dbUrl =
+    'https://prod-clientpatch.bluearchiveyostar.com/r99/TableBundles/ExcelDB.db';
+
+  let remoteKeyFetches = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === 'https://ba.zmkimu.com/jp') {
+      remoteKeyFetches++;
+      return new Response(rotatedKey + '\n');
+    }
+    if (url === dbUrl) {
+      return new Response(encryptedBytes);
+    }
+    return new Response('not found', { status: 404 });
+  });
+
+  const downloader = new SourceDownloader(
+    path.join(directory, 'originals'),
+    [],
+  );
+  const spec = {
+    url: dbUrl,
+    bytes: encryptedBytes.byteLength,
+    crc: String(encryptedCrc),
+    filename: 'ExcelDB.db',
+  };
+
+  // 1. Key fallback + remote key resolution + existingGroups skip + localize filtering.
+  const extracted = await extractBaCatalog(
+    downloader,
+    {
+      spec,
+      region: 'jp',
+      keyCandidates: [wrongKey],
+      allowRemoteKey: true,
+      schema: jpSchema,
+      allowShiftProbe: true,
+      existingGroups: [991001],
+    },
+    tempRoot,
+  );
+  assert.equal(remoteKeyFetches, 1);
+  assert.equal(extracted.totalGroupsInDb, 2);
+  assert.deepEqual(extracted.allGroupIds.sort(), [991001, 991002]);
+  assert.deepEqual(
+    extracted.groupRows.map(([g]) => g),
+    [991002],
+  );
+  assert.equal(extracted.groupRows[0][1][0].TextJp, '新しいエピソード');
+  // Only the referenced Event_Name_801 string crosses IPC; unrelated strings are filtered out.
+  assert.deepEqual(extracted.localizeEntries, [
+    [scriptNameHash('Event_Name_801'), '夏のイベント'],
+  ]);
+  // Temp directory is completely cleaned up after extraction.
+  assert.deepEqual(await fs.readdir(tempRoot), []);
+
+  // 2. Authentication failure when allowRemoteKey is false and key is wrong, plus cleanup.
+  await assert.rejects(
+    extractBaCatalog(
+      downloader,
+      {
+        spec,
+        region: 'jp',
+        keyCandidates: [wrongKey],
+        allowRemoteKey: false,
+        schema: jpSchema,
+        allowShiftProbe: false,
+      },
+      tempRoot,
+    ),
+    /authentication failed at page 1/,
+  );
+  assert.deepEqual(await fs.readdir(tempRoot), []);
+
+  // 3. Invalid request validation rejects bad region / keys / schema.
+  await assert.rejects(
+    extractBaCatalog(
+      downloader,
+      {
+        spec,
+        region: 'cn',
+        keyCandidates: [rotatedKey],
+        allowRemoteKey: false,
+        schema: jpSchema,
+        allowShiftProbe: false,
+      },
+      tempRoot,
+    ),
+    /Invalid Blue Archive region/,
   );
 });

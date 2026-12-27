@@ -12,6 +12,7 @@ const { createServer } = require('node:http');
 const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { SourceDownloader } = require('./source-downloader.cjs');
 const { MediaConverter } = require('./media-converter.cjs');
+const { extractBaCatalog } = require('./ba-database.cjs');
 
 const profile = process.argv.find((arg) =>
   arg.startsWith('--onlystory-profile='),
@@ -72,6 +73,10 @@ else {
           fs.readFileSync(path.join(__dirname, 'sources.json'), 'utf8'),
         ),
       );
+      const baDbTempRoot = path.join(app.getPath('userData'), 'ba-db-tmp');
+      void fs.promises
+        .rm(baDbTempRoot, { recursive: true, force: true })
+        .catch(() => {});
       const originalsToken = randomBytes(24).toString('hex');
       const originalsTokenBuf = Buffer.from(originalsToken, 'utf8');
       const server = createServer((request, response) => {
@@ -373,6 +378,10 @@ else {
       ipcMain.handle('onlystory:read-catalog-asset', (event, spec) => {
         trusted(event);
         return downloader.readCatalogAsset(spec);
+      });
+      ipcMain.handle('onlystory:extract-ba-catalog', (event, request) => {
+        trusted(event);
+        return extractBaCatalog(downloader, request, baDbTempRoot);
       });
       ipcMain.handle('onlystory:cancel', (event) => {
         trusted(event);

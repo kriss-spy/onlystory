@@ -42,6 +42,8 @@ import {
 } from './user-catalog';
 import type {
   DesktopAllowlistedFetchResult,
+  DesktopBaCatalogExtractionRequest,
+  DesktopBaCatalogExtractionResult,
   DesktopCatalogAssetSpec,
   DesktopPreparedOriginal,
 } from './providers';
@@ -809,6 +811,274 @@ export interface BaDatabaseDiscoveryResult {
   newEventCount: number;
 }
 
+function buildBaDiscoveryFromTables(params: {
+  groupRows: ReadonlyMap<number, Record<string, any>[]>;
+  allGroupIds: ReadonlySet<number>;
+  characters: Record<string, any>[];
+  localize: ReadonlyMap<number, string>;
+  modes: Record<string, any>[];
+  eventSeasons: Record<string, any>[];
+  eventScenarios: Record<string, any>[];
+  backgrounds: Record<string, any>[];
+  bgm: Record<string, any>[];
+  transitions: Record<string, any>[];
+  totalGroupsInDb: number;
+  region: BaRegion;
+  schema: BaSchema;
+  sourceKind: 'ba-live' | 'ba-local';
+  existingIds: ReadonlySet<string>;
+  discoveredAt: string;
+  gameVersion?: string;
+  catalogUrls?: BaDatabaseDiscoveryOptions['catalogUrls'];
+}): BaDatabaseDiscoveryResult {
+  const {
+    groupRows,
+    allGroupIds,
+    characters,
+    localize,
+    modes,
+    eventSeasons,
+    eventScenarios,
+    backgrounds,
+    bgm,
+    transitions,
+    totalGroupsInDb,
+    region,
+    schema,
+    sourceKind,
+    existingIds,
+    discoveredAt,
+    gameVersion,
+    catalogUrls,
+  } = params;
+  const loc = (key: string) => localize.get(scriptNameHash(key)) ?? '';
+
+  const discovered = new Map<
+    number,
+    {
+      group: number;
+      collectionId: string;
+      story: string;
+      title: string;
+      category: Episode['category'];
+      order: number;
+      date: string;
+    }
+  >();
+
+  // 1. Main & Group stories from ScenarioModeDBSchema
+  for (const mode of modes) {
+    if (mode.Hide || !mode.Open) continue;
+    const modeType = String(mode.ModeType ?? '');
+    const subType = String(mode.SubType ?? '');
+    const front: number[] = Array.isArray(mode.FrontScenarioGroupId)
+      ? mode.FrontScenarioGroupId.map(Number)
+      : [];
+    const back: number[] = Array.isArray(mode.BackScenarioGroupId)
+      ? mode.BackScenarioGroupId.map(Number)
+      : [];
+    const groups = [...front, ...back].filter(
+      (g) => g > 0 && allGroupIds.has(g),
+    );
+    if (!groups.length) continue;
+
+    let category: Episode['category'] | null = null;
+    let collectionId = '';
+    let storyTitle = '';
+    let episodeTitle = '';
+    if (modeType === 'Main' || modeType === 'Prologue') {
+      category = 'Main story';
+      collectionId = `ba-${region}-main-vol-${mode.VolumeId ?? 0}-ch-${mode.ChapterId ?? 0}`;
+      storyTitle =
+        loc(`Main_Chapter_Title_${mode.VolumeId}_${mode.ChapterId}`) ||
+        loc(`Main_Volume_Title_${mode.VolumeId}`) ||
+        `Main Vol.${mode.VolumeId ?? 0} Ch.${mode.ChapterId ?? 0}`;
+      episodeTitle =
+        loc(
+          `Main_Episode_Title_${mode.VolumeId}_${mode.ChapterId}_${mode.EpisodeId}`,
+        ) || `Episode ${mode.EpisodeId ?? 1}`;
+    } else if (modeType === 'Sub' && subType === 'Club') {
+      category = 'Group story';
+      collectionId = `ba-${region}-group-${mode.VolumeId ?? 0}`;
+      storyTitle =
+        loc(`Sub_Volume_Title_${mode.VolumeId}`) ||
+        `Group Story ${mode.VolumeId ?? 0}`;
+      episodeTitle =
+        loc(
+          `Sub_Episode_Title_${mode.VolumeId}_${mode.ChapterId}_${mode.EpisodeId}`,
+        ) || `Episode ${mode.EpisodeId ?? 1}`;
+    }
+    if (!category) continue;
+    const date =
+      typeof mode.ExposedTime === 'string' && mode.ExposedTime.length >= 10
+        ? mode.ExposedTime.slice(0, 10)
+        : '';
+    groups.forEach((group, idx) => {
+      if (discovered.has(group)) return;
+      const rows = groupRows.get(group) ?? [];
+      discovered.set(group, {
+        group,
+        collectionId,
+        story: storyTitle,
+        title: titleFromRows(
+          rows,
+          groups.length > 1 ? `${episodeTitle} (${idx + 1})` : episodeTitle,
+        ),
+        category: category!,
+        order: Number(mode.EpisodeId ?? idx + 1) * 10 + idx,
+        date,
+      });
+    });
+  }
+
+  // 2. Event stories from EventContentScenarioDBSchema + EventContentSeasonDBSchema
+  const seasonById = new Map<number, Record<string, any>>();
+  for (const season of eventSeasons) {
+    const id = Number(season.EventContentId);
+    if (id && !seasonById.has(id)) seasonById.set(id, season);
+  }
+  const eventOrderCounters = new Map<number, number>();
+  for (const sc of eventScenarios) {
+    const eventId = Number(sc.EventContentId);
+    const groupIds: number[] = Array.isArray(sc.ScenarioGroupId)
+      ? sc.ScenarioGroupId.map(Number)
+      : Number(sc.ScenarioGroupId)
+        ? [Number(sc.ScenarioGroupId)]
+        : [];
+    const season = seasonById.get(eventId);
+    const date =
+      typeof season?.EventContentOpenTime === 'string' &&
+      season.EventContentOpenTime.length >= 10
+        ? season.EventContentOpenTime.slice(0, 10)
+        : '';
+    const eventTitle =
+      loc(season?.Name || `Event_Name_${eventId}`) ||
+      loc(`EventContent_Name_${eventId}`) ||
+      `Event ${eventId}`;
+    for (const group of groupIds) {
+      if (!group || !allGroupIds.has(group) || discovered.has(group)) continue;
+      const nextOrder = (eventOrderCounters.get(eventId) ?? 0) + 1;
+      eventOrderCounters.set(eventId, nextOrder);
+      const rows = groupRows.get(group) ?? [];
+      discovered.set(group, {
+        group,
+        collectionId: `ba-${region}-event-${eventId}`,
+        story: eventTitle,
+        title: titleFromRows(rows, `Episode ${nextOrder}`),
+        category: 'Event',
+        order: nextOrder,
+        date,
+      });
+    }
+  }
+
+  // 3. Fallback: any remaining ScenarioScript groups not yet mapped by metadata tables
+  for (const [group, rows] of groupRows) {
+    if (discovered.has(group)) continue;
+    const collectionBucket = Math.floor(group / 1000);
+    discovered.set(group, {
+      group,
+      collectionId: `ba-${region}-discovered-${collectionBucket}`,
+      story: `Blue Archive Collection ${collectionBucket}`,
+      title: titleFromRows(rows, `Story ${group}`),
+      // Preserve direct links to unmapped scripts without inventing events.
+      category: 'Unclassified',
+      order: group % 1000,
+      date: '',
+    });
+  }
+
+  const episodes: Episode[] = [];
+  const recipes: Record<string, BaLiveRecipe> = {};
+  const newCollections = new Set<string>();
+  const sharedCharacters = { DataList: characters };
+  const sharedTables = { backgrounds, bgm, transitions };
+
+  for (const item of discovered.values()) {
+    const episodeId = `ba-${region}-${item.group}`;
+    if (existingIds.has(episodeId)) continue;
+    const rows = groupRows.get(item.group);
+    if (!rows) continue;
+    const textRows = rows.filter(
+      (r) => typeof r.TextJp === 'string' && r.TextJp.trim().length > 0,
+    ).length;
+    const prefix = liveBaPrefix(region, item.group);
+    const contentUrl = `${prefix}/chapter.json`;
+    const sceneUrl = `${prefix}/scene.json`;
+    const episode: Episode = {
+      id: episodeId,
+      game: 'ba',
+      story: item.story,
+      title: item.title,
+      description: `${textRows} passages · ${sourceKind === 'ba-local' ? 'Local folder import' : 'Live catalog discovery'}`,
+      category: item.category,
+      order: item.order,
+      date: item.date,
+      minutes: Math.max(1, Math.ceil(textRows / 25)),
+      availability: 'remote',
+      capabilities: [
+        'Original Japanese text',
+        'Original backgrounds',
+        'BGM & sound effects',
+      ],
+      origin: 'game',
+      acquisition: 'ba-live-v1',
+      userDiscovered: true,
+      dynamicSource: {
+        kind: sourceKind,
+        discoveredAt,
+        version: gameVersion ?? schema.gameVersion,
+      },
+      textLocales: ['ja'],
+      collectionId: item.collectionId,
+      entryNodeId: `${item.group}:0`,
+      content: {
+        url: contentUrl,
+        count: textRows,
+        format: 'ba-text-v1',
+        sceneUrl,
+      },
+      renderer: {
+        id: 'ba-scene',
+        payload: null,
+      },
+      assets: [contentUrl, sceneUrl],
+      nodes: [],
+    };
+    episodes.push(episode);
+    newCollections.add(item.collectionId);
+    recipes[episodeId] = {
+      kind: sourceKind,
+      episodeId,
+      group: item.group,
+      region,
+      gameVersion: gameVersion ?? schema.gameVersion,
+      resourceBaseUrl: catalogUrls?.resourceBaseUrl,
+      mediaCatalogUrl: catalogUrls?.mediaCatalogUrl,
+      bundleCatalogUrl: catalogUrls?.bundleCatalogUrl,
+      excelDbUrl: catalogUrls?.excelDbUrl,
+      excelDbBytes: catalogUrls?.excelDbBytes,
+      excelDbCrc: catalogUrls?.excelDbCrc,
+      schemaVersion: schema.gameVersion,
+      contentUrl,
+      sceneUrl,
+      cachedSource: {
+        GroupId: item.group,
+        content: rows,
+      },
+      cachedCharacters: sharedCharacters,
+      cachedTables: sharedTables,
+    };
+  }
+
+  return {
+    episodes,
+    recipes,
+    totalGroupsInDb,
+    newEventCount: newCollections.size,
+  };
+}
+
 /**
  * Decrypt (if SQLCipher-encrypted) and inspect a BA `ExcelDB.db` locally to
  * discover new Main, Group, and Event stories, returning Episode records and
@@ -905,7 +1175,6 @@ export async function discoverBaStoriesFromDatabase(
         localize.set(row.Key, row.Jp);
       }
     }
-    const loc = (key: string) => localize.get(scriptNameHash(key)) ?? '';
 
     const modes = decodeScenarioModes(
       db,
@@ -939,233 +1208,26 @@ export async function discoverBaStoriesFromDatabase(
       schema,
     );
 
-    const discovered = new Map<
-      number,
-      {
-        group: number;
-        collectionId: string;
-        story: string;
-        title: string;
-        category: Episode['category'];
-        order: number;
-        date: string;
-      }
-    >();
-
-    // 1. Main & Group stories from ScenarioModeDBSchema
-    for (const mode of modes) {
-      if (mode.Hide || !mode.Open) continue;
-      const modeType = String(mode.ModeType ?? '');
-      const subType = String(mode.SubType ?? '');
-      const front: number[] = Array.isArray(mode.FrontScenarioGroupId)
-        ? mode.FrontScenarioGroupId.map(Number)
-        : [];
-      const back: number[] = Array.isArray(mode.BackScenarioGroupId)
-        ? mode.BackScenarioGroupId.map(Number)
-        : [];
-      const groups = [...front, ...back].filter(
-        (g) => g > 0 && groupRows.has(g),
-      );
-      if (!groups.length) continue;
-
-      let category: Episode['category'] | null = null;
-      let collectionId = '';
-      let storyTitle = '';
-      let episodeTitle = '';
-      if (modeType === 'Main' || modeType === 'Prologue') {
-        category = 'Main story';
-        collectionId = `ba-${region}-main-vol-${mode.VolumeId ?? 0}-ch-${mode.ChapterId ?? 0}`;
-        storyTitle =
-          loc(`Main_Chapter_Title_${mode.VolumeId}_${mode.ChapterId}`) ||
-          loc(`Main_Volume_Title_${mode.VolumeId}`) ||
-          `Main Vol.${mode.VolumeId ?? 0} Ch.${mode.ChapterId ?? 0}`;
-        episodeTitle =
-          loc(
-            `Main_Episode_Title_${mode.VolumeId}_${mode.ChapterId}_${mode.EpisodeId}`,
-          ) || `Episode ${mode.EpisodeId ?? 1}`;
-      } else if (modeType === 'Sub' && subType === 'Club') {
-        category = 'Group story';
-        collectionId = `ba-${region}-group-${mode.VolumeId ?? 0}`;
-        storyTitle =
-          loc(`Sub_Volume_Title_${mode.VolumeId}`) ||
-          `Group Story ${mode.VolumeId ?? 0}`;
-        episodeTitle =
-          loc(
-            `Sub_Episode_Title_${mode.VolumeId}_${mode.ChapterId}_${mode.EpisodeId}`,
-          ) || `Episode ${mode.EpisodeId ?? 1}`;
-      }
-      if (!category) continue;
-      const date =
-        typeof mode.ExposedTime === 'string' && mode.ExposedTime.length >= 10
-          ? mode.ExposedTime.slice(0, 10)
-          : '';
-      groups.forEach((group, idx) => {
-        if (discovered.has(group)) return;
-        const rows = groupRows.get(group)!;
-        discovered.set(group, {
-          group,
-          collectionId,
-          story: storyTitle,
-          title: titleFromRows(
-            rows,
-            groups.length > 1 ? `${episodeTitle} (${idx + 1})` : episodeTitle,
-          ),
-          category: category!,
-          order: Number(mode.EpisodeId ?? idx + 1) * 10 + idx,
-          date,
-        });
-      });
-    }
-
-    // 2. Event stories from EventContentScenarioDBSchema + EventContentSeasonDBSchema
-    const seasonById = new Map<number, Record<string, any>>();
-    for (const season of eventSeasons) {
-      const id = Number(season.EventContentId);
-      if (id && !seasonById.has(id)) seasonById.set(id, season);
-    }
-    const eventOrderCounters = new Map<number, number>();
-    for (const sc of eventScenarios) {
-      const eventId = Number(sc.EventContentId);
-      const groupIds: number[] = Array.isArray(sc.ScenarioGroupId)
-        ? sc.ScenarioGroupId.map(Number)
-        : Number(sc.ScenarioGroupId)
-          ? [Number(sc.ScenarioGroupId)]
-          : [];
-      const season = seasonById.get(eventId);
-      const date =
-        typeof season?.EventContentOpenTime === 'string' &&
-        season.EventContentOpenTime.length >= 10
-          ? season.EventContentOpenTime.slice(0, 10)
-          : '';
-      const eventTitle =
-        loc(season?.Name || `Event_Name_${eventId}`) ||
-        loc(`EventContent_Name_${eventId}`) ||
-        `Event ${eventId}`;
-      for (const group of groupIds) {
-        if (!group || !groupRows.has(group) || discovered.has(group)) continue;
-        const nextOrder = (eventOrderCounters.get(eventId) ?? 0) + 1;
-        eventOrderCounters.set(eventId, nextOrder);
-        const rows = groupRows.get(group)!;
-        discovered.set(group, {
-          group,
-          collectionId: `ba-${region}-event-${eventId}`,
-          story: eventTitle,
-          title: titleFromRows(rows, `Episode ${nextOrder}`),
-          category: 'Event',
-          order: nextOrder,
-          date,
-        });
-      }
-    }
-
-    // 3. Fallback: any remaining ScenarioScript groups not yet mapped by metadata tables
-    for (const [group, rows] of groupRows) {
-      if (discovered.has(group)) continue;
-      const collectionBucket = Math.floor(group / 1000);
-      discovered.set(group, {
-        group,
-        collectionId: `ba-${region}-discovered-${collectionBucket}`,
-        story: `Blue Archive Collection ${collectionBucket}`,
-        title: titleFromRows(rows, `Story ${group}`),
-        // Preserve direct links to unmapped scripts without inventing events.
-        category: 'Unclassified',
-        order: group % 1000,
-        date: '',
-      });
-    }
-
-    const episodes: Episode[] = [];
-    const recipes: Record<string, BaLiveRecipe> = {};
-    const newCollections = new Set<string>();
-
-    for (const item of discovered.values()) {
-      const episodeId = `ba-${region}-${item.group}`;
-      if (existingIds.has(episodeId)) continue;
-      const rows = groupRows.get(item.group)!;
-      const textRows = rows.filter(
-        (r) => typeof r.TextJp === 'string' && r.TextJp.trim().length > 0,
-      ).length;
-      const prefix = liveBaPrefix(region, item.group);
-      const contentUrl = `${prefix}/chapter.json`;
-      const sceneUrl = `${prefix}/scene.json`;
-      const episode: Episode = {
-        id: episodeId,
-        game: 'ba',
-        story: item.story,
-        title: item.title,
-        description: `${textRows} passages · ${sourceKind === 'ba-local' ? 'Local folder import' : 'Live catalog discovery'}`,
-        category: item.category,
-        order: item.order,
-        date: item.date,
-        minutes: Math.max(1, Math.ceil(textRows / 25)),
-        availability: 'remote',
-        capabilities: [
-          'Original Japanese text',
-          'Original backgrounds',
-          'BGM & sound effects',
-        ],
-        origin: 'game',
-        acquisition: 'ba-live-v1',
-        userDiscovered: true,
-        dynamicSource: {
-          kind: sourceKind,
-          discoveredAt,
-          version: options.gameVersion ?? schema.gameVersion,
-        },
-        textLocales: ['ja'],
-        collectionId: item.collectionId,
-        entryNodeId: `${item.group}:0`,
-        content: {
-          url: contentUrl,
-          count: textRows,
-          format: 'ba-text-v1',
-          sceneUrl,
-        },
-        renderer: {
-          id: 'ba-scene',
-          payload: null,
-        },
-        assets: [contentUrl, sceneUrl],
-        nodes: [],
-      };
-      episodes.push(episode);
-      newCollections.add(item.collectionId);
-      recipes[episodeId] = {
-        kind: sourceKind,
-        episodeId,
-        group: item.group,
-        region,
-        gameVersion: options.gameVersion ?? schema.gameVersion,
-        resourceBaseUrl: options.catalogUrls?.resourceBaseUrl,
-        mediaCatalogUrl: options.catalogUrls?.mediaCatalogUrl,
-        bundleCatalogUrl: options.catalogUrls?.bundleCatalogUrl,
-        excelDbUrl: options.catalogUrls?.excelDbUrl,
-        excelDbBytes: options.catalogUrls?.excelDbBytes,
-        excelDbCrc: options.catalogUrls?.excelDbCrc,
-        schemaVersion: schema.gameVersion,
-        contentUrl,
-        sceneUrl,
-        cachedSource: {
-          GroupId: item.group,
-          content: rows,
-        },
-        cachedCharacters: {
-          DataList: characters,
-        },
-        cachedTables: {
-          backgrounds,
-          bgm,
-          transitions,
-        },
-      };
-    }
-
-    return {
-      episodes,
-      recipes,
+    return buildBaDiscoveryFromTables({
+      groupRows,
+      allGroupIds: new Set(groupRows.keys()),
+      characters,
+      localize,
+      modes,
+      eventSeasons,
+      eventScenarios,
+      backgrounds,
+      bgm,
+      transitions,
       totalGroupsInDb: groupRows.size,
-      newEventCount: newCollections.size,
-    };
+      region,
+      schema,
+      sourceKind,
+      existingIds,
+      discoveredAt,
+      gameVersion: options.gameVersion,
+      catalogUrls: options.catalogUrls,
+    });
   } finally {
     db.close();
   }
@@ -1178,6 +1240,9 @@ export interface BaLiveSyncOptions extends BaVersionCheckOptions {
   readCatalogAsset?: (
     spec: DesktopCatalogAssetSpec,
   ) => Promise<Uint8Array<ArrayBuffer>>;
+  extractBaCatalog?: (
+    request: DesktopBaCatalogExtractionRequest,
+  ) => Promise<DesktopBaCatalogExtractionResult>;
   readDatabaseKey?: (region: BaRegion) => Promise<string>;
   onProgress?: (message: string) => void;
 }
@@ -1263,58 +1328,139 @@ export async function syncBaLiveCatalog(
     throw new Error('TableCatalog does not contain ExcelDB.db.');
   }
 
-  options.onProgress?.('Downloading verified ExcelDB.db…');
-  const reader =
-    options.readCatalogAsset ??
-    (typeof window !== 'undefined'
-      ? window.onlystoryDesktop?.readCatalogAsset
-      : undefined);
-  let excelBytes: Uint8Array;
-  if (reader) {
-    excelBytes = await reader({
-      url: excelEntry.url,
-      bytes: excelEntry.bytes,
-      crc: excelEntry.crc,
-      sha256: pinnedDatabaseSha256(excelEntry.url),
-      filename: 'ExcelDB.db',
-    });
-  } else if (options.fetchImpl) {
-    const res = await options.fetchImpl(excelEntry.url, {
-      credentials: 'omit',
-      signal: options.signal,
-    });
-    if (!res.ok) throw new Error(`ExcelDB fetch failed (${res.status})`);
-    excelBytes = new Uint8Array(await res.arrayBuffer());
-  } else {
-    throw new Error(
-      'Connect to an Onlystory library server or use the desktop app to download ExcelDB.db.',
-    );
-  }
-
-  options.signal?.throwIfAborted();
   const existingIds = new Set<string>([
     ...builtInEpisodeIds,
     ...getUserCatalogSnapshot().episodes.map((ep) => ep.id),
   ]);
+  const excelSpec: DesktopCatalogAssetSpec = {
+    url: excelEntry.url,
+    bytes: excelEntry.bytes,
+    crc: excelEntry.crc,
+    sha256: pinnedDatabaseSha256(excelEntry.url),
+    filename: 'ExcelDB.db',
+  };
+  const catalogUrls = {
+    resourceBaseUrl: check.resourceBaseUrl,
+    mediaCatalogUrl: check.mediaCatalogUrl,
+    bundleCatalogUrl: check.bundleCatalogUrl,
+    excelDbUrl: excelEntry.url,
+    excelDbBytes: excelEntry.bytes,
+    excelDbCrc: excelEntry.crc,
+  };
 
-  const discovered = await discoverBaStoriesFromDatabase(excelBytes, {
-    region,
-    gameVersion: check.latestVersion,
-    existingIds,
-    sourceKind: 'ba-live',
-    readDatabaseKey: options.readDatabaseKey,
-    desktopFetch: options.desktopFetch,
-    signal: options.signal,
-    catalogUrls: {
-      resourceBaseUrl: check.resourceBaseUrl,
-      mediaCatalogUrl: check.mediaCatalogUrl,
-      bundleCatalogUrl: check.bundleCatalogUrl,
-      excelDbUrl: excelEntry.url,
-      excelDbBytes: excelEntry.bytes,
-      excelDbCrc: excelEntry.crc,
-    },
-    onProgress: options.onProgress,
-  });
+  // On Desktop Electron, stream-decrypt and query ExcelDB.db directly in the
+  // main process via native node:sqlite so the 230–330 MB database never enters
+  // renderer RAM, IPC buffers, or the sql.js WASM heap.
+  const nativeExtractor =
+    options.extractBaCatalog ??
+    (!options.readCatalogAsset &&
+    !options.fetchImpl &&
+    !options.readDatabaseKey &&
+    !options.desktopFetch &&
+    typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.extractBaCatalog
+      : undefined);
+
+  let discovered: BaDatabaseDiscoveryResult;
+  if (nativeExtractor) {
+    options.onProgress?.('Scanning stories in ExcelDB…');
+    const activeEndpoint = getActiveBaEndpoint(region);
+    const activeSchema = getActiveBaSchema(region);
+    const configuredKey = activeEndpoint.config.excelDbKey;
+    const isCustomEndpoint = activeEndpoint.source === 'custom';
+    const keyCandidates = isCustomEndpoint
+      ? [configuredKey]
+      : [...new Set([configuredKey, ...BUNDLED_BA_DATABASE_KEYS[region]])];
+    const groupPrefix = `ba-${region}-`;
+    const existingGroups: number[] = [];
+    for (const id of existingIds) {
+      if (!id.startsWith(groupPrefix)) continue;
+      const num = Number(id.slice(groupPrefix.length));
+      if (Number.isSafeInteger(num) && num >= 0) existingGroups.push(num);
+    }
+
+    let extracted: DesktopBaCatalogExtractionResult;
+    try {
+      extracted = await nativeExtractor({
+        spec: excelSpec,
+        region,
+        keyCandidates,
+        allowRemoteKey: !isCustomEndpoint,
+        schema: activeSchema.schema,
+        allowShiftProbe: activeSchema.source === 'bundled',
+        existingGroups,
+      });
+    } catch (error) {
+      if (
+        !isCustomEndpoint &&
+        error instanceof Error &&
+        /authentication failed at page 1\b/i.test(error.message)
+      ) {
+        const label = check.latestVersion ? ` for ${check.latestVersion}` : '';
+        throw new Error(
+          `Blue Archive updated its database encryption key${label}. Sync again later once the updated key is available, or import a custom endpoint config.`,
+        );
+      }
+      throw error;
+    }
+    options.signal?.throwIfAborted();
+
+    discovered = buildBaDiscoveryFromTables({
+      groupRows: new Map(extracted.groupRows),
+      allGroupIds: new Set(extracted.allGroupIds),
+      characters: extracted.characters,
+      localize: new Map(extracted.localizeEntries),
+      modes: extracted.modes,
+      eventSeasons: extracted.eventSeasons,
+      eventScenarios: extracted.eventScenarios,
+      backgrounds: extracted.backgrounds,
+      bgm: extracted.bgm,
+      transitions: extracted.transitions,
+      totalGroupsInDb: extracted.totalGroupsInDb,
+      region,
+      schema: activeSchema.schema,
+      sourceKind: 'ba-live',
+      existingIds,
+      discoveredAt: syncedAt,
+      gameVersion: check.latestVersion,
+      catalogUrls,
+    });
+  } else {
+    options.onProgress?.('Downloading verified ExcelDB.db…');
+    const reader =
+      options.readCatalogAsset ??
+      (typeof window !== 'undefined'
+        ? window.onlystoryDesktop?.readCatalogAsset
+        : undefined);
+    let excelBytes: Uint8Array;
+    if (reader) {
+      excelBytes = await reader(excelSpec);
+    } else if (options.fetchImpl) {
+      const res = await options.fetchImpl(excelEntry.url, {
+        credentials: 'omit',
+        signal: options.signal,
+      });
+      if (!res.ok) throw new Error(`ExcelDB fetch failed (${res.status})`);
+      excelBytes = new Uint8Array(await res.arrayBuffer());
+    } else {
+      throw new Error(
+        'Connect to an Onlystory library server or use the desktop app to download ExcelDB.db.',
+      );
+    }
+
+    options.signal?.throwIfAborted();
+    discovered = await discoverBaStoriesFromDatabase(excelBytes, {
+      region,
+      gameVersion: check.latestVersion,
+      existingIds,
+      sourceKind: 'ba-live',
+      readDatabaseKey: options.readDatabaseKey,
+      desktopFetch: options.desktopFetch,
+      signal: options.signal,
+      catalogUrls,
+      onProgress: options.onProgress,
+    });
+  }
 
   options.signal?.throwIfAborted();
   const totalUserEpisodes =

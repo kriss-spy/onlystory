@@ -409,6 +409,125 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(mockReadAsset).toHaveBeenCalledTimes(1);
   });
 
+  it('uses desktop native extractBaCatalog fast-path without transferring ExcelDB.db bytes to the renderer', async () => {
+    const serverInfo = {
+      ConnectionGroups: [
+        {
+          OverrideConnectionGroups: [
+            {
+              Name: 'r101_native_build',
+              AddressablesCatalogUrlRoot:
+                'https://prod-clientpatch.bluearchiveyostar.com/r101_native_build',
+            },
+          ],
+        },
+      ],
+    };
+    const tableCatalog = {
+      Table: {
+        'ExcelDB.db': {
+          Name: 'ExcelDB.db',
+          Size: 220_000_000,
+          Crc: 987654,
+        },
+      },
+    };
+
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('yostar-serverinfo')) {
+        return new Response(JSON.stringify(serverInfo));
+      }
+      if (url.includes('TableCatalog.json')) {
+        return new Response(JSON.stringify(tableCatalog));
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const mockReadAsset = vi.fn(async () => {
+      throw new Error('readCatalogAsset must not be called on native path');
+    });
+    const mockExtract = vi.fn(async (req) => {
+      expect(req.region).toBe('jp');
+      expect(req.allowRemoteKey).toBe(true);
+      expect(req.allowShiftProbe).toBe(true);
+      expect(req.spec.bytes).toBe(220_000_000);
+      expect(req.spec.crc).toBe('987654');
+      expect(Array.isArray(req.existingGroups)).toBe(true);
+      return {
+        groupRows: [
+          [
+            990502,
+            [
+              {
+                GroupId: 990502,
+                ScriptKr: '#title;Native Ep 2',
+                TextJp: 'ネイティブ抽出テスト',
+              },
+            ],
+          ],
+        ] as [number, Record<string, any>[]][],
+        // Includes an existing episode (990501) so event ordering stays at 2!
+        allGroupIds: [990501, 990502],
+        characters: [{ NameKR: '아로나', NameJP: 'アロナ' }],
+        localizeEntries: [
+          [scriptNameHash('Event_Name_900'), 'テストイベント'],
+        ] as [number, string][],
+        modes: [],
+        eventSeasons: [{ EventContentId: 900, Name: 'Event_Name_900' }],
+        eventScenarios: [
+          { Id: 1, EventContentId: 900, ScenarioGroupId: [990501, 990502] },
+        ],
+        backgrounds: [],
+        bgm: [],
+        transitions: [],
+        totalGroupsInDb: 2,
+      };
+    });
+
+    const synced = await syncBaLiveCatalog({
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      readCatalogAsset: mockReadAsset,
+      extractBaCatalog: mockExtract,
+    });
+    expect(synced.skipped).toBe(false);
+    expect(synced.discoveredEpisodes).toBe(1);
+    expect(mockExtract).toHaveBeenCalledTimes(1);
+    expect(mockReadAsset).not.toHaveBeenCalled();
+
+    const ep = getUserCatalogSnapshot().episodes.find(
+      (e) => e.id === 'ba-jp-990502',
+    );
+    expect(ep).toBeDefined();
+    expect(ep?.story).toBe('テストイベント');
+    expect(ep?.title).toBe('ネイティブ抽出テスト');
+    expect(ep?.order).toBe(2);
+    expect(getDynamicRecipe('ba-jp-990502')?.kind).toBe('ba-live');
+
+    // A subsequent sync forwards already-discovered group IDs in existingGroups so
+    // the main process skips decoding and transferring known chapters.
+    mockExtract.mockClear();
+    await syncBaLiveCatalog({
+      force: true,
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      extractBaCatalog: mockExtract,
+    });
+    expect(mockExtract).toHaveBeenCalledTimes(1);
+    expect(mockExtract.mock.calls[0][0].existingGroups).toContain(990502);
+
+    // Verify key-rotation error message matches the JS fallback path.
+    mockExtract.mockRejectedValueOnce(
+      new Error('BA database authentication failed at page 1'),
+    );
+    await expect(
+      syncBaLiveCatalog({
+        force: true,
+        fetchImpl: mockFetch as unknown as typeof fetch,
+        extractBaCatalog: mockExtract,
+      }),
+    ).rejects.toThrow(
+      /Blue Archive updated its database encryption key for r101_native_build/,
+    );
+  });
+
   it('syncs through a library server after manual initiation and checks only the version on subsequent startup', async () => {
     const database = await createMinimalExcelDb(990005);
     const root = 'https://prod-clientpatch.bluearchiveyostar.com/r123';

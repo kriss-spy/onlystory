@@ -60,6 +60,30 @@ export interface DesktopAllowlistedFetchResult {
   status: number;
 }
 
+export interface DesktopBaCatalogExtractionRequest {
+  spec: DesktopCatalogAssetSpec;
+  region: 'jp' | 'gl';
+  keyCandidates: string[];
+  allowRemoteKey: boolean;
+  schema: unknown;
+  allowShiftProbe: boolean;
+  existingGroups?: number[];
+}
+
+export interface DesktopBaCatalogExtractionResult {
+  groupRows: [number, Record<string, any>[]][];
+  allGroupIds: number[];
+  characters: Record<string, any>[];
+  localizeEntries: [number, string][];
+  modes: Record<string, any>[];
+  eventSeasons: Record<string, any>[];
+  eventScenarios: Record<string, any>[];
+  backgrounds: Record<string, any>[];
+  bgm: Record<string, any>[];
+  transitions: Record<string, any>[];
+  totalGroupsInDb: number;
+}
+
 declare global {
   interface Window {
     onlystoryDesktop?: {
@@ -86,6 +110,9 @@ declare global {
       readCatalogAsset?: (
         spec: DesktopCatalogAssetSpec,
       ) => Promise<Uint8Array<ArrayBuffer>>;
+      extractBaCatalog?: (
+        request: DesktopBaCatalogExtractionRequest,
+      ) => Promise<DesktopBaCatalogExtractionResult>;
       cancelDownloads: () => Promise<void>;
       convertMedia?: (
         id: string,
