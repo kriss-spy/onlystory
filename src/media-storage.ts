@@ -17,6 +17,16 @@ let active = 0;
 const waiting: (() => void)[] = [];
 const INDEX = '/private/shared/index.json';
 let aliases: Promise<Record<string, string>> | undefined;
+// An import in another window can cache the old aliases during the GET.
+const indexChanges =
+  typeof window !== 'undefined' && 'BroadcastChannel' in window
+    ? new BroadcastChannel('onlystory:media-index')
+    : undefined;
+if (indexChanges)
+  indexChanges.onmessage = () => {
+    aliases = undefined;
+  };
+
 async function cachedAliases(cache: Cache) {
   return (aliases ??= (async () =>
     (await (await cache.match(INDEX))?.json())?.aliases ?? {})());
@@ -56,27 +66,59 @@ export async function matchMedia(
   const target = (await cachedAliases(cache))[key];
   return target ? cache.match(target) : undefined;
 }
-export async function migrateMediaCache() {
-  if (!('caches' in globalThis)) return;
-  return withMediaLock(
-    'onlystory:media-library',
-    undefined,
-    migrateMediaCacheLocked,
-  );
-}
-async function migrateMediaCacheLocked() {
-  const cache = await caches.open(MEDIA_CACHE);
-  const response = await fetch(INDEX).catch(() => cache.match(INDEX));
+async function readMediaIndex(response: Response | undefined) {
   if (!response) return;
   if (!response.ok || !response.headers.get('content-type')?.includes('json'))
     return;
-  const index = await response.clone().json();
-  if (index.version !== 1 || !index.aliases) return;
-  await cache.put(INDEX, response);
-  aliases = Promise.resolve(index.aliases);
+  const { version, aliases: paths } = (await response.clone().json()) ?? {};
+  if (
+    version !== 1 ||
+    !paths ||
+    typeof paths !== 'object' ||
+    Array.isArray(paths) ||
+    Object.values(paths).some((target) => typeof target !== 'string')
+  )
+    return;
+  return { response, paths };
+}
+
+let localRefresh = Promise.resolve();
+export async function migrateMediaCache() {
+  if (!('caches' in globalThis)) return;
+  // Keep refreshes in order through publication, even if an import delays it.
+  if (!globalThis.navigator?.locks) {
+    localRefresh = localRefresh.catch(() => {}).then(refreshMediaIndex);
+    return localRefresh;
+  }
+  return withMediaLock(
+    'onlystory:media-index-refresh',
+    undefined,
+    refreshMediaIndex,
+  );
+}
+
+async function refreshMediaIndex() {
+  const online = await fetch(INDEX).catch(() => undefined);
+  // fetch resolves at headers. Drain and parse the body before blocking imports.
+  const prepared = await readMediaIndex(online);
+  if (online && !prepared) return;
+
+  return withMediaLock('onlystory:media-library', undefined, async () => {
+    const cache = await caches.open(MEDIA_CACHE);
+    // Only a failed GET falls back, using the latest cache under the lock.
+    const next = prepared ?? (await readMediaIndex(await cache.match(INDEX)));
+    if (!next) return;
+    await cache.put(INDEX, next.response);
+    aliases = Promise.resolve(next.paths);
+    indexChanges?.postMessage(null);
+    await migrateMediaFiles(cache, next.paths);
+  });
+}
+
+async function migrateMediaFiles(cache: Cache, paths: Record<string, string>) {
   for (const request of await cache.keys()) {
     const key = new URL(request.url).pathname;
-    const target: string | undefined = index.aliases[key];
+    const target = paths[key];
     const expected = target?.match(/^\/private\/shared\/([a-f0-9]{64})\./)?.[1];
     if (!target || !expected || key === target) continue;
     const old = await cache.match(request);
