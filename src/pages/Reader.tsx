@@ -92,7 +92,7 @@ import { StoryProgress } from '../components/StoryProgress';
 import { episodeTitle, localizedTitle } from '../localized-titles';
 import { battleNotice } from '../battle-notices';
 import { useI18n } from '../i18n';
-import { sceneMarkers } from '../scene-markers';
+import { createSceneMarkerSelector } from '../scene-markers';
 
 type ReaderPanel = 'history' | 'chapters' | 'saves' | 'information';
 type PlaybackControl = {
@@ -568,9 +568,10 @@ function Reader({
     () => readingTimeline(episode, save, rememberedPath.current),
     [episode, save],
   );
+  const selectSceneMarkers = useMemo(createSceneMarkerSelector, []);
   const specialScenes = useMemo(
-    () => sceneMarkers(episode, timeline.frames.at(-1)?.answers),
-    [episode, timeline.frames],
+    () => selectSceneMarkers(episode, timeline.frames),
+    [selectSceneMarkers, episode, timeline.frames],
   );
   const canSkip =
     canFastForward(node) || (node.kind === 'end' && !!following?.id);

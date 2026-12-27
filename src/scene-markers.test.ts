@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { sceneMarkers } from './scene-markers';
+import { createSceneMarkerSelector, sceneMarkers } from './scene-markers';
+import { advance, readingTimeline, rewind, startSave } from './model';
 import type { Episode } from './model';
 import type { BaProgram, BaRow } from './playback/ba/types';
 import { existsSync, readFileSync } from 'node:fs';
@@ -259,7 +260,7 @@ it('groups each choice route independently and preserves the CG after their shar
   ]);
 });
 
-it('groups a shared CG according to the selected route while previewing both routes before the choice', () => {
+function branchingStory() {
   const nodes = [
     {
       id: 'choice',
@@ -273,7 +274,7 @@ it('groups a shared CG according to the selected route while previewing both rou
     { id: 'right', kind: 'text', next: 'join' },
     { id: 'join', kind: 'text' },
   ] as Episode['nodes'];
-  const story = episode(
+  return episode(
     [
       step('choice', ''),
       step('left', '', 1),
@@ -283,6 +284,10 @@ it('groups a shared CG according to the selected route while previewing both rou
     nodes,
     groupingAssets,
   );
+}
+
+it('groups a shared CG according to the selected route while previewing both routes before the choice', () => {
+  const story = branchingStory();
   expect([...sceneMarkers(story)]).toEqual([
     ['left', 'CG scene'],
     ['join', 'CG scene'],
@@ -293,4 +298,41 @@ it('groups a shared CG according to the selected route while previewing both rou
   expect([...sceneMarkers(story, { choice: 'b' })]).toEqual([
     ['join', 'CG scene'],
   ]);
+});
+
+it('reuses markers across passages and remembered rewinds until the projected route changes', () => {
+  const story = branchingStory();
+  const select = createSceneMarkerSelector();
+  const start = startSave(story);
+  const preview = select(story, readingTimeline(story, start).frames);
+  expect([...preview.keys()]).toEqual(['left', 'join']);
+
+  const left = advance(story, start, 'a');
+  const chosen = select(story, readingTimeline(story, left).frames);
+  expect([...chosen.keys()]).toEqual(['left']);
+  const joined = advance(story, left);
+  expect(select(story, readingTimeline(story, joined).frames)).toBe(chosen);
+  const back = rewind(joined, 0);
+  const remembered = readingTimeline(story, back, joined.frames);
+  expect(select(story, remembered.frames)).toBe(chosen);
+
+  const right = advance(story, back, 'b');
+  const changed = readingTimeline(story, right, joined.frames);
+  expect([...select(story, changed.frames).keys()]).toEqual(['join']);
+  const reset = select(story, readingTimeline(story, back).frames);
+  expect(reset).toEqual(preview);
+  expect(reset).not.toBe(preview);
+});
+
+it('matches answers by value and rescans a replacement episode with the same ID', () => {
+  const select = createSceneMarkerSelector();
+  const story = { ...branchingStory(), id: 'chapter' };
+  const first = select(story, [
+    { node: 'left', answers: { earlier: 'yes', choice: 'a' } },
+  ]);
+  const frames = [{ node: 'join', answers: { choice: 'a', earlier: 'yes' } }];
+  expect(select(story, frames)).toBe(first);
+  const replacement = { ...episode([step('movie', '#video;1')]), id: story.id };
+  expect([...select(replacement, frames)]).toEqual([['movie', 'Movie']]);
+  expect(select(story, frames)).not.toBe(first);
 });
