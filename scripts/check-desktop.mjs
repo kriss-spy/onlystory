@@ -37,17 +37,20 @@ const story = {
 await verifyRestart({
   executablePath: process.env.ONLYSTORY_EXE,
   async setup(app) {
-    // PJSK uses the renderer network stack. BA and GFL1 use native fetch.
-    await app
-      .context()
-      .route('https://**', (route) =>
-        route
-          .request()
-          .url()
-          .startsWith('https://raw.githubusercontent.com/Sekai-World/')
-          ? route.fulfill({ json: [] })
-          : route.abort(),
-      );
+    // Stub PJSK at its renderer fetch boundary, before service-worker control
+    // or cross-origin request interception can affect the simulated response.
+    await app.context().route('https://**', (route) => route.abort());
+    await app.context().addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.startsWith('https://raw.githubusercontent.com/Sekai-World/')) {
+          init?.signal?.throwIfAborted();
+          return Response.json([]);
+        }
+        return fetch(input, init);
+      };
+    });
     await app.evaluate(({ shell, session }) => {
       // An unrelated shell asset must never hold up desktop media playback.
       session.defaultSession.webRequest.onBeforeRequest(
