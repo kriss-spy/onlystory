@@ -14,7 +14,11 @@ import { useDownloadSelection } from '../components/DownloadSelection';
 import { DynamicLibrarySettings } from '../components/DynamicLibrarySettings';
 import { EmptyState, formatBytes } from '../components/Primitives';
 import { episodeById, eventForEpisode, gameById } from '../content';
-import { transferFraction } from '../download-status';
+import {
+  HISTORY_KEY,
+  restoreTransfers,
+  transferFraction,
+} from '../download-status';
 import { useI18n } from '../i18n';
 import {
   collectionTitle,
@@ -337,14 +341,51 @@ function StorageUsage() {
     usage?: number;
   } | null>();
   const [revision, setRevision] = useState(0);
+  const { installed, installations } = data;
+  const [inventory, setInventory] = useState({ installed, installations });
+  // Other tabs send the entire profile with every save. Compare just the
+  // inventory when its references change. Keep the latest references so we
+  // can release the old profile and leave an unchanged scan in flight.
+  if (
+    inventory.installed !== installed ||
+    inventory.installations !== installations
+  ) {
+    setInventory({ installed, installations });
+    // Let the next snapshot retry a failed check even if the inventory matches.
+    if (
+      storage === null ||
+      !sameEntries(inventory.installed, installed) ||
+      !sameEntries(
+        inventory.installations,
+        installations,
+        (a, b) =>
+          a.repairPending === b.repairPending &&
+          sameList(a.files, b.files) &&
+          sameList(a.voices, b.voices) &&
+          sameList(a.variants, b.variants),
+      )
+    )
+      setRevision((old) => old + 1);
+  }
   const downloading = Object.values(transfers).some(
     (job) => job.status === 'downloading',
   );
   useEffect(() => {
     const refresh = () => setRevision((old) => old + 1);
+    // A remote repair or partial download can replace bytes in place.
+    const transferFinished = (event: StorageEvent) => {
+      if (
+        event.key?.startsWith(`${HISTORY_KEY}:`) &&
+        Object.keys(restoreTransfers(event.newValue)).length
+      )
+        refresh();
+    };
     window.addEventListener('onlystory:storage-changed', refresh);
-    return () =>
+    window.addEventListener('storage', transferFinished);
+    return () => {
       window.removeEventListener('onlystory:storage-changed', refresh);
+      window.removeEventListener('storage', transferFinished);
+    };
   }, []);
   useEffect(() => {
     let active = true;
@@ -365,7 +406,7 @@ function StorageUsage() {
     return () => {
       active = false;
     };
-  }, [data.installed, downloading, revision]);
+  }, [downloading, revision]);
   return (
     <section className="storage-usage">
       <HardDrive size={22} />
@@ -393,5 +434,28 @@ function StorageUsage() {
         {t('Manage episode downloads')}
       </Link>
     </section>
+  );
+}
+
+function sameEntries<T>(
+  previous: Record<string, T> = {},
+  next: Record<string, T> = {},
+  equal: (a: T, b: T) => boolean = Object.is,
+) {
+  if (previous === next) return true;
+  const ids = Object.keys(previous);
+  return (
+    ids.length === Object.keys(next).length &&
+    ids.every((id) => Object.hasOwn(next, id) && equal(previous[id], next[id]))
+  );
+}
+
+function sameList(a?: string[], b?: string[]) {
+  return (
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.length === b.length &&
+      a.every((item, i) => item === b[i]))
   );
 }
