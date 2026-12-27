@@ -590,8 +590,24 @@ let cachedAudioTemplate: Promise<{
 const indexProgressListeners = new Set<
   (received: number, total: number) => void
 >();
-const sessionTextureUrls = new Map<string, string>();
-const sessionBundleCache = new Map<string, Uint8Array<ArrayBuffer>>();
+type PortraitList = ({ name: string; url: string } | null)[];
+type ResolvedPortraits = [name: string, expressions: PortraitList][];
+const MAX_PORTRAIT_REQUESTS = 128;
+const MAX_PORTRAIT_SLOTS_PER_REQUEST = 1024;
+
+function newImageSession() {
+  return {
+    textureUrls: new Map<string, string>(),
+    portraits: new Map<string, ResolvedPortraits>(),
+  };
+}
+let imageSession = newImageSession();
+const sessionBundleCache = new Map<
+  string,
+  { bytes: Uint8Array<ArrayBuffer>; desktopPortrait: boolean }
+>();
+let portraitIdleTimer: ReturnType<typeof setTimeout> | undefined;
+
 interface BundleLoad {
   promise: Promise<Uint8Array<ArrayBuffer>>;
   listeners: Set<ByteProgress>;
@@ -623,6 +639,7 @@ async function withGfl1ChapterSlot<T>(
       chapterQueue.push(wake);
     });
   }
+  clearTimeout(portraitIdleTimer);
   activeGfl1Chapters++;
   try {
     return await work();
@@ -630,6 +647,17 @@ async function withGfl1ChapterSlot<T>(
     activeGfl1Chapters--;
     const next = chapterQueue.shift();
     if (next) next();
+    else if (
+      !activeGfl1Chapters &&
+      [...sessionBundleCache.values()].some((item) => item.desktopPortrait)
+    ) {
+      // Only the verified desktop bridge has another copy on disk.
+      portraitIdleTimer = setTimeout(() => {
+        for (const [key, item] of sessionBundleCache) {
+          if (item.desktopPortrait) sessionBundleCache.delete(key);
+        }
+      }, 30_000);
+    }
   }
 }
 
@@ -664,8 +692,9 @@ export function clearGfl1SessionCaches(): void {
   cachedResourceIndices.clear();
   cachedProfiles = null;
   cachedAudioTemplate = null;
+  clearTimeout(portraitIdleTimer);
   sessionBundleCache.clear();
-  sessionTextureUrls.clear();
+  imageSession = newImageSession();
   inFlightBundleLoads.clear();
   sessionAcbCache.clear();
 }
@@ -872,12 +901,14 @@ async function readCdnBinary(
   desktopFetch?: DesktopFetchFn,
   readCatalogAsset?: ReadCatalogAssetFn,
   progress?: ByteProgress,
+  desktopPortraitKey?: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
   signal?.throwIfAborted();
   const { sizeCompress, fileHashs } = entry;
-  const cached = sessionBundleCache.get(url);
-  if (cached) return cached;
-  let pending = inFlightBundleLoads.get(url);
+  const key = desktopPortraitKey ?? url;
+  const cached = sessionBundleCache.get(key);
+  if (cached) return cached.bytes;
+  let pending = inFlightBundleLoads.get(key);
   if (!pending) {
     const listeners = new Set<ByteProgress>();
     const controller = new AbortController();
@@ -909,18 +940,23 @@ async function readCdnBinary(
           },
         );
       }
+      // A desktop read may finish after cancellation, a reset or a retry.
+      if (inFlightBundleLoads.get(key)?.controller !== controller) return bytes;
       if (sessionBundleCache.size > 6) {
         const firstKey = sessionBundleCache.keys().next().value;
         if (firstKey) sessionBundleCache.delete(firstKey);
       }
-      sessionBundleCache.set(url, bytes);
+      sessionBundleCache.set(key, {
+        bytes,
+        desktopPortrait: !!desktopPortraitKey,
+      });
       return bytes;
     })().finally(() => {
-      if (inFlightBundleLoads.get(url)?.controller === controller)
-        inFlightBundleLoads.delete(url);
+      if (inFlightBundleLoads.get(key)?.controller === controller)
+        inFlightBundleLoads.delete(key);
     });
     pending = { promise, listeners, controller };
-    inFlightBundleLoads.set(url, pending);
+    inFlightBundleLoads.set(key, pending);
   }
   // One event can request the same bundle from several stories at once.
   const notify: ByteProgress = (bytes, total) => progress?.(bytes, total);
@@ -931,11 +967,10 @@ async function readCdnBinary(
     pending.listeners.delete(notify);
     if (
       !pending.listeners.size &&
-      inFlightBundleLoads.get(url) === pending &&
-      !readCatalogAsset &&
-      !desktopFetch
+      inFlightBundleLoads.get(key) === pending &&
+      (desktopPortraitKey || (!readCatalogAsset && !desktopFetch))
     ) {
-      inFlightBundleLoads.delete(url);
+      inFlightBundleLoads.delete(key);
       pending.controller.abort();
     }
   }
@@ -1167,15 +1202,46 @@ async function fetchGfl1ScriptText(
     : new Error(`Failed to fetch GFL1 script: ${script}`);
 }
 
+async function hasCachedImage(cache: Cache, url: string, signal: AbortSignal) {
+  try {
+    signal.throwIfAborted();
+    const hit = await raceWithAbort(cache.match(url), signal);
+    return (
+      hit?.ok &&
+      hit.headers.get('content-type') === 'image/png' &&
+      Number(hit.headers.get('content-length')) > 0
+    );
+  } catch {
+    signal.throwIfAborted();
+    return false;
+  }
+}
+
+async function canReusePortraits(
+  cache: Cache,
+  resolved: ResolvedPortraits,
+  signal: AbortSignal,
+) {
+  for (const [, list] of resolved) {
+    for (const image of list) {
+      if (image && !(await hasCachedImage(cache, image.url, signal)))
+        return false;
+    }
+  }
+  return true;
+}
+
 async function storeImageInCache(
   cache: Cache,
+  textureUrls: Map<string, string>,
   texAsset: Asset<'Texture2D'>,
   bundle: string,
   signal: AbortSignal,
 ): Promise<string> {
   const key = `${bundle}:${texAsset.pathId}`;
-  const existing = sessionTextureUrls.get(key);
-  if (existing && (await cache.match(existing))) return existing;
+  const existing = textureUrls.get(key);
+  if (existing && (await hasCachedImage(cache, existing, signal)))
+    return existing;
   // Only the codec worker can initialize the decoder under the desktop CSP.
   // Transfer this texture's bytes without detaching the shared Unity bundle.
   const texture = texAsset.reader.read() as Texture2DData;
@@ -1202,7 +1268,7 @@ async function storeImageInCache(
   );
   const hash = sha256.slice(0, 20);
   const url = `/private/gfl1/images/${hash}.png`;
-  if (!(await cache.match(url))) {
+  if (!(await hasCachedImage(cache, url, signal))) {
     await cache.put(
       url,
       new Response(png, {
@@ -1213,7 +1279,8 @@ async function storeImageInCache(
       }),
     );
   }
-  sessionTextureUrls.set(key, url);
+  signal.throwIfAborted();
+  textureUrls.set(key, url);
   return url;
 }
 
@@ -1232,6 +1299,8 @@ export async function downloadDynamicGfl1Chapter(
     ) => Promise<Uint8Array<ArrayBuffer>>;
   },
 ): Promise<string[]> {
+  // A reset detaches outstanding imports from the new session.
+  const images = imageSession;
   return withGfl1ChapterSlot(signal, async () => {
     const fetchImpl = overrides?.fetchImpl ?? globalThis.fetch.bind(globalThis);
     const desktopFetch =
@@ -1340,8 +1409,7 @@ export async function downloadDynamicGfl1Chapter(
       string,
       { name: string; url?: string; color?: string }
     > = {};
-    const portraits: Record<string, ({ name: string; url: string } | null)[]> =
-      {};
+    const portraits: Record<string, PortraitList> = {};
     const audio: Record<string, string> = {};
     const sfx: Record<string, string> = {};
 
@@ -1466,6 +1534,7 @@ export async function downloadDynamicGfl1Chapter(
           if (!matched) continue;
           const cachedUrl = await storeImageInCache(
             cache,
+            images.textureUrls,
             asset,
             entry.resname,
             signal,
@@ -1491,11 +1560,39 @@ export async function downloadDynamicGfl1Chapter(
     }
 
     // 2. Extract portraits
+    const finishPortraitBundle = () => {
+      done++;
+      lastReport = -Infinity;
+      report();
+    };
     for (const { entry, characters } of portraitBundles.values()) {
       signal.throwIfAborted();
+      const url = `${index.cdnBase}${entry.resname}.ab`;
+      const source = readCatalogAsset
+        ? JSON.stringify([url, entry.sizeCompress, entry.fileHashs])
+        : undefined;
+      const request =
+        source &&
+        JSON.stringify([
+          source,
+          characters.map(({ name, expressions }) => [
+            name,
+            [...expressions].sort((a, b) => a - b),
+          ]),
+        ]);
+      const previous = request && images.portraits.get(request);
+      if (previous && (await canReusePortraits(cache, previous, signal))) {
+        signal.throwIfAborted();
+        for (const [name, list] of previous) {
+          portraits[name] = list;
+          for (const image of list) if (image) cachedFiles.add(image.url);
+        }
+        finishPortraitBundle();
+        continue;
+      }
+      let buf: Uint8Array<ArrayBuffer> | undefined;
       try {
-        const url = `${index.cdnBase}${entry.resname}.ab`;
-        const buf = await readCdnBinary(
+        buf = await readCdnBinary(
           url,
           entry,
           `${entry.resname}.ab`,
@@ -1504,11 +1601,13 @@ export async function downloadDynamicGfl1Chapter(
           desktopFetch,
           readCatalogAsset,
           bundleProgress,
+          source,
         );
         bytesTransferred += buf.byteLength;
         report(0, 0.9, 'Processing images');
         const env = load(buf);
 
+        const resolved: ResolvedPortraits = [];
         const gameObjectNames = new Map<bigint, string>();
         const texturesByPathId = new Map<bigint, Asset<'Texture2D'>>();
         for (const obj of env.objects) {
@@ -1548,7 +1647,7 @@ export async function downloadDynamicGfl1Chapter(
             (tt.imageName && wantedByLower.get(tt.imageName.toLowerCase()));
           if (!candidate) continue;
 
-          const exprList: ({ name: string; url: string } | null)[] = [];
+          const exprList: PortraitList = [];
           for (let i = 0; i < tt.picAlpha.length; i++) {
             if (!candidate.expressions.has(i)) {
               exprList.push(null);
@@ -1565,8 +1664,9 @@ export async function downloadDynamicGfl1Chapter(
             }
             const cachedUrl = await storeImageInCache(
               cache,
+              images.textureUrls,
               tex,
-              entry.resname,
+              source ?? url,
               signal,
             );
             exprList.push({
@@ -1576,19 +1676,42 @@ export async function downloadDynamicGfl1Chapter(
             cachedFiles.add(cachedUrl);
           }
           portraits[candidate.name] = exprList;
+          resolved.push([candidate.name, exprList]);
+        }
+        // Preserve Unity's order and null slots. Never memoize a partial or
+        // ambiguous match, even when the chapter can still compile.
+        signal.throwIfAborted();
+        if (
+          request &&
+          resolved.length === characters.length &&
+          resolved.reduce((count, [, list]) => count + list.length, 0) <=
+            MAX_PORTRAIT_SLOTS_PER_REQUEST &&
+          characters.every(({ name, expressions }) =>
+            [...expressions].every((i) => portraits[name]?.[i]),
+          )
+        ) {
+          if (
+            images.portraits.size >= MAX_PORTRAIT_REQUESTS &&
+            !images.portraits.has(request)
+          ) {
+            const oldest = images.portraits.keys().next().value;
+            if (oldest) images.portraits.delete(oldest);
+          }
+          images.portraits.set(request, resolved);
         }
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof Gfl1TimeoutError) throw error;
+        // A failed parse must not poison a retry or evict a newer read.
+        if (source && buf && sessionBundleCache.get(source)?.bytes === buf)
+          sessionBundleCache.delete(source);
         console.warn(
           'GFL1 portrait bundle failed:',
           entry.assetBundleName,
           error,
         );
       }
-      done++;
-      lastReport = -Infinity;
-      report();
+      finishPortraitBundle();
     }
 
     // 3. Convert named CRI streams via native FFmpeg or its browser worker.
@@ -1661,6 +1784,7 @@ export async function downloadDynamicGfl1Chapter(
     }
 
     // 4. Compile GFL1 story program and save to Cache Storage
+    signal.throwIfAborted();
     const compiled = compileScript(script, scriptText, {
       backgrounds,
       portraits,
