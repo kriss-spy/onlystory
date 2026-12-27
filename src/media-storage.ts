@@ -18,14 +18,46 @@ const waiting: (() => void)[] = [];
 const INDEX = '/private/shared/index.json';
 let aliases: Promise<Record<string, string>> | undefined;
 // An import in another window can cache the old aliases during the GET.
-const indexChanges =
-  typeof window !== 'undefined' && 'BroadcastChannel' in window
-    ? new BroadcastChannel('onlystory:media-index')
-    : undefined;
-if (indexChanges)
-  indexChanges.onmessage = () => {
-    aliases = undefined;
-  };
+// Windows can have different channel permissions, so listen and send on both.
+const INDEX_NOTICE = 'onlystory:media-index';
+let indexChanges: BroadcastChannel | undefined;
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === INDEX_NOTICE) aliases = undefined;
+  });
+  try {
+    if (window.BroadcastChannel) {
+      indexChanges = new BroadcastChannel(INDEX_NOTICE);
+      indexChanges.onmessage = () => {
+        aliases = undefined;
+      };
+    }
+  } catch {
+    // A browser can expose BroadcastChannel but deny construction.
+  }
+}
+
+function notifyIndexChange() {
+  if (typeof window === 'undefined') return true;
+  let sent = false;
+  try {
+    // Toggle one byte so every publication raises a storage event.
+    const previous = localStorage.getItem(INDEX_NOTICE);
+    localStorage.setItem(INDEX_NOTICE, previous === '1' ? '0' : '1');
+    sent = true;
+  } catch {
+    // Storage may be full or disabled independently of Cache Storage.
+  }
+  try {
+    if (indexChanges) {
+      indexChanges.postMessage(null);
+      sent = true;
+    }
+  } catch {
+    // A closed channel must not interrupt migration after cache.put.
+  }
+  return sent;
+}
 
 async function cachedAliases(cache: Cache) {
   return (aliases ??= (async () =>
@@ -110,12 +142,16 @@ async function refreshMediaIndex() {
     if (!next) return;
     await cache.put(INDEX, next.response);
     aliases = Promise.resolve(next.paths);
-    indexChanges?.postMessage(null);
-    await migrateMediaFiles(cache, next.paths);
+    const notified = notifyIndexChange();
+    await migrateMediaFiles(cache, next.paths, notified);
   });
 }
 
-async function migrateMediaFiles(cache: Cache, paths: Record<string, string>) {
+async function migrateMediaFiles(
+  cache: Cache,
+  paths: Record<string, string>,
+  notified: boolean,
+) {
   for (const request of await cache.keys()) {
     const key = new URL(request.url).pathname;
     const target = paths[key];
@@ -145,8 +181,9 @@ async function migrateMediaFiles(cache: Cache, paths: Record<string, string>) {
     if (!source) continue;
     // The verified old copy also repairs an existing corrupted canonical entry.
     await cache.put(target, source);
-    // Both current and previous scene URLs can resolve the canonical key.
-    await cache.delete(request);
+    // If both notifications failed, other windows may still need the old key.
+    // A later refresh can safely retry the cleanup.
+    if (notified) await cache.delete(request);
   }
 }
 async function slot() {

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 
 const old = '/private/old.bin';
@@ -15,11 +15,50 @@ test.beforeEach(async ({ context }) => {
   );
 });
 
-test('a stalled index body admits another window’s import and publishes only after it finishes', async ({
+for (const mode of [
+  'normal',
+  'missing',
+  'blocked publisher',
+  'blocked importer',
+]) {
+  test(`a stalled index body admits another window’s import and waits for publication (${mode})`, async ({
+    page,
+    context,
+  }) => {
+    const other = await context.newPage();
+    if (mode === 'missing')
+      await context.addInitScript(() => {
+        Reflect.deleteProperty(window, 'BroadcastChannel');
+      });
+    if (mode === 'blocked publisher' || mode === 'blocked importer') {
+      const blocked = mode === 'blocked publisher' ? page : other;
+      await blocked.addInitScript(() => {
+        Object.defineProperty(window, 'BroadcastChannel', {
+          value: class {
+            constructor() {
+              throw new DOMException('blocked', 'SecurityError');
+            }
+          },
+        });
+      });
+    }
+    await checkStalledImport(page, other);
+  });
+}
+
+test('a full localStorage still allows notification over BroadcastChannel', async ({
   page,
   context,
 }) => {
-  const other = await context.newPage();
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+  });
+  await checkStalledImport(page, await context.newPage());
+});
+
+async function checkStalledImport(page: Page, other: Page) {
   await Promise.all([page.goto('/storage-test'), other.goto('/storage-test')]);
   await other.route('**' + old, (route) => route.fulfill({ body: 'media' }));
   await page.evaluate(
@@ -99,7 +138,7 @@ test('a stalled index body admits another window’s import and publishes only a
       }, old),
     )
     .toEqual([false, target, 'media']);
-});
+}
 
 test('concurrent windows fetch and publish refreshes in order', async ({
   page,
@@ -145,4 +184,93 @@ test('concurrent windows fetch and publish refreshes in order', async ({
       index,
     ),
   ).toEqual({ version: 1, aliases: { [old]: '/v2' } });
+});
+
+test('offline republication updates a cached alias without reparsing for each miss', async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  await context.addInitScript(() => {
+    Reflect.deleteProperty(window, 'BroadcastChannel');
+  });
+  await Promise.all([page.goto('/storage-test'), other.goto('/storage-test')]);
+  await page.route('**' + index, (route) =>
+    route.fulfill({ json: { version: 1, aliases: { [old]: '/first' } } }),
+  );
+  const refresh = async () => {
+    const module = '/src/media-storage.ts';
+    await (await import(module)).migrateMediaCache();
+  };
+  await page.evaluate(refresh);
+  const resolve = async (old: string) => {
+    const module = '/src/media-storage.ts';
+    const { canonicalMediaPath, MEDIA_CACHE } = await import(module);
+    return canonicalMediaPath(await caches.open(MEDIA_CACHE), old);
+  };
+  expect(await other.evaluate(resolve, old)).toBe('/first');
+  await page.evaluate(
+    async ({ index, old, target }) => {
+      const cache = await caches.open('onlystory.media.v1');
+      await cache.put(
+        index,
+        Response.json({ version: 1, aliases: { [old]: target } }),
+      );
+    },
+    { index, old, target },
+  );
+  await page.route('**' + index, (route) =>
+    route.abort('internetdisconnected'),
+  );
+  await page.evaluate(refresh);
+  await expect.poll(() => other.evaluate(resolve, old)).toBe(target);
+  const reads = await other.evaluate(
+    async ({ index, old }) => {
+      const module = '/src/media-storage.ts';
+      const { matchMedia, MEDIA_CACHE } = await import(module);
+      const cache = await caches.open(MEDIA_CACHE);
+      const match = cache.match.bind(cache);
+      let reads = 0;
+      cache.match = (key, options) => {
+        if (key === index) reads++;
+        return match(key, options);
+      };
+      for (let i = 0; i < 20; i++) await matchMedia(cache, old);
+      return reads;
+    },
+    { index, old },
+  );
+  expect(reads).toBe(0);
+});
+
+test('if both notifications fail, the verified original stays readable until a later refresh', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, 'BroadcastChannel');
+  });
+  await page.goto('/storage-test');
+  await page.route('**' + index, (route) =>
+    route.fulfill({ json: { version: 1, aliases: { [old]: target } } }),
+  );
+  const result = await page.evaluate(
+    async ({ old, target }) => {
+      const module = '/src/media-storage.ts';
+      const { migrateMediaCache, MEDIA_CACHE } = await import(module);
+      const cache = await caches.open(MEDIA_CACHE);
+      await cache.put(old, new Response('media'));
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => {
+        throw new Error('full');
+      };
+      await migrateMediaCache();
+      Storage.prototype.setItem = setItem;
+      const original = await (await cache.match(old))?.text();
+      const copy = await (await cache.match(target))?.text();
+      await migrateMediaCache();
+      return [original, copy, !!(await cache.match(old))];
+    },
+    { old, target },
+  );
+  expect(result).toEqual(['media', 'media', false]);
 });
