@@ -103,16 +103,41 @@ export function buildPathTimeline(
   program: EventProgram,
   path: string[],
 ): SceneState[] {
-  if (!program.steps.some((s) => s.incoming)) return buildTimeline(program);
+  return program.steps.some((s) => s.incoming)
+    ? buildBranchTimeline(program, path).timeline
+    : buildTimeline(program);
+}
+
+export interface BranchTimeline {
+  program: EventProgram;
+  path: readonly string[];
+  timeline: SceneState[];
+  afterExit: SceneState;
+}
+
+/** Resume only an exact one-visit extension. A passage ID alone cannot identify a branch. */
+export function buildBranchTimeline(
+  program: EventProgram,
+  path: readonly string[],
+  prior?: BranchTimeline,
+): BranchTimeline {
+  const prefix =
+    prior?.program === program &&
+    prior.path.length + 1 === path.length &&
+    prior.path.every((id, i) => id === path[i])
+      ? prior
+      : undefined;
+  const offset = prefix?.path.length ?? 0;
+  const visits = prefix ? path.slice(offset) : path;
   const byId = new Map(
     program.steps.map((s, i) => [s.id, { step: s, index: i }]),
   );
-  const selected = path.map((id, i) => {
+  const selected = visits.map((id, i) => {
     const item = byId.get(id);
     if (!item) throw new Error(`Unknown scene passage ${id}`);
     const step = item.step;
     if (!step.incoming) return step;
-    const previous = byId.get(path[i - 1])?.step;
+    const previous = byId.get(path[offset + i - 1])?.step;
     const commands =
       previous?.script === step.script
         ? step.incoming[previous.id]
@@ -120,16 +145,23 @@ export function buildPathTimeline(
     if (!commands) throw new Error(`Missing scene edge to ${id}`);
     return { ...step, reset: previous?.script !== step.script, commands };
   });
-  const visited = buildTimeline({ ...program, steps: selected });
-  const result: SceneState[] = [];
-  path.forEach((id, i) => {
-    result[byId.get(id)!.index] = visited[i];
+  const { timeline: visited, afterExit } = replay(
+    { ...program, steps: selected },
+    prefix?.afterExit,
+  );
+  // A revisit replaces only this render's slot, never a previous snapshot.
+  const timeline = prefix ? prefix.timeline.slice() : [];
+  visits.forEach((id, i) => {
+    timeline[byId.get(id)!.index] = visited[i];
   });
-  return result;
+  return { program, path: path.slice(), timeline, afterExit };
 }
 
 export function buildTimeline(program: EventProgram): SceneState[] {
-  let state = initial();
+  return replay(program).timeline;
+}
+
+function replay(program: EventProgram, state = initial()) {
   const timeline: SceneState[] = [];
   const retiring = new Set<string>();
   let addressedBackgrounds = new Set<string>();
@@ -571,5 +603,5 @@ export function buildTimeline(program: EventProgram): SceneState[] {
     // Source-book trailing commands affect subsequent state, never this text.
     for (const command of step.exit || []) apply(command);
   }
-  return timeline;
+  return { timeline, afterExit: state };
 }
