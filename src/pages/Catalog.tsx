@@ -142,11 +142,17 @@ export function CatalogPage() {
     game?.id === 'ba' &&
     category !== 'all' &&
     !events.some((event) => event.category === category);
-  const missingSchool =
-    school !== 'all' &&
-    !events.some((event) =>
-      featuredSchools(event).some((s) => s.id === school),
-    );
+  const schoolCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (game?.id === 'ba') {
+      for (const event of events) {
+        const ids = new Set(featuredSchools(event).map((school) => school.id));
+        for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [game?.id, events]);
+  const missingSchool = school !== 'all' && !schoolCounts.has(school);
   const filtered = useMemo(
     () =>
       events
@@ -281,6 +287,29 @@ export function CatalogPage() {
       next.delete(key);
     setParams(next, { replace: true });
   };
+  const recent = useMemo(() => {
+    if (!game) return;
+    return Object.values(data.saves)
+      .filter((save) => {
+        const episode = episodeById(save.episodeId);
+        return (
+          episode?.game === game.id &&
+          !save.completed &&
+          !isRead(data, episode) &&
+          (examples
+            ? !episode.origin
+            : episode.origin === 'game' && !!episode.preview === previews)
+        );
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  }, [
+    game,
+    examples,
+    previews,
+    data.saves,
+    data.readStatus,
+    userCatalog.episodes,
+  ]);
   if (!game)
     return (
       <main className="page">
@@ -290,19 +319,6 @@ export function CatalogPage() {
         />
       </main>
     );
-  const recent = Object.values(data.saves)
-    .filter((save) => {
-      const episode = episodeById(save.episodeId);
-      return (
-        episode?.game === game.id &&
-        !save.completed &&
-        !isRead(data, episode) &&
-        (examples
-          ? !episode.origin
-          : episode.origin === 'game' && !!episode.preview === previews)
-      );
-    })
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const resume = recent && episodeById(recent.episodeId);
   const render = (index: number, start?: number) => {
     const event = filtered[index];
@@ -612,15 +628,7 @@ export function CatalogPage() {
                   <option value="all">{t('All schools / affiliations')}</option>
                   {baSchools.map((s) => (
                     <option value={s.id} key={s.id}>
-                      {s.name} (
-                      {
-                        events.filter((event) =>
-                          featuredSchools(event).some(
-                            (school) => school.id === s.id,
-                          ),
-                        ).length
-                      }
-                      )
+                      {s.name} ({schoolCounts.get(s.id) ?? 0})
                     </option>
                   ))}
                 </select>

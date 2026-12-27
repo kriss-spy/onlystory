@@ -1,4 +1,6 @@
 import {
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -17,10 +19,11 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { Panel } from './Primitives';
-import { matchesSearch } from '../search';
+import { normalizeSearch } from '../search';
 import { titleSearchValues } from '../localized-titles';
 import { useStore } from '../store';
-import { groupStoryEvents, eventUrl } from '../catalog';
+import { groupStoryEvents, eventUrl, type StoryEvent } from '../catalog';
+import type { Episode } from '../model';
 import { gameById } from '../content';
 import { discoverAndImportBaLocalFolder } from '../downloads/ba-live';
 import { hasBaLibraryServer } from '../downloads/ba-library-server';
@@ -90,25 +93,13 @@ export function DynamicLibrarySettings() {
   const schemaFileInput = useRef<HTMLInputElement>(null);
   const endpointFileInput = useRef<HTMLInputElement>(null);
 
-  const discoveredEvents = useMemo(
-    () => groupStoryEvents(userCatalog.episodes),
-    [userCatalog.episodes],
-  );
-
-  const [query, setQuery] = useState('');
-  const [removal, setRemoval] = useState<{
-    title: string;
-    episodeIds: string[];
-    trigger: HTMLButtonElement;
-  }>();
-  const filteredEvents = query
-    ? discoveredEvents.filter((event) =>
-        matchesSearch(query, [
-          event.title,
-          ...event.stories.flatMap(titleSearchValues),
-        ]),
-      )
-    : discoveredEvents;
+  const [removal, setRemoval] = useState<DiscoveredRemoval>();
+  // Panel restores focus after the dialog closes and removal has been cleared.
+  const removalTrigger = useRef<HTMLButtonElement>(null);
+  const requestRemoval = useCallback((request: DiscoveredRemoval) => {
+    removalTrigger.current = request.trigger;
+    setRemoval(request);
+  }, []);
 
   const activeSchema = getActiveBaSchema(configRegion);
   const activeEndpoint = getActiveBaEndpoint(configRegion);
@@ -469,104 +460,16 @@ export function DynamicLibrarySettings() {
             count: userCatalog.episodes.length,
           })}
         </h3>
-        {!discoveredEvents.length ? (
-          <p className="field-note">
-            {t(
-              'No user-discovered stories yet. Sync a catalog or import local Blue Archive files to add newly released chapters.',
-            )}
-          </p>
-        ) : (
-          <>
-            <label className="search-field">
-              <Search size={16} />
-              <input
-                type="search"
-                aria-label={t('Search discovered stories')}
-                placeholder={t('Search discovered stories')}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-            <div className="discovered-list">
-              {!filteredEvents.length && (
-                <p className="field-note">{t('No matching events')}</p>
-              )}
-              {filteredEvents.map((event) => {
-                const diagCount = event.stories.reduce(
-                  (sum, ep) =>
-                    sum + (ep.dynamicSource?.diagnostics?.length ?? 0),
-                  0,
-                );
-                return (
-                  <div
-                    key={`${event.game}:${event.id}`}
-                    className="discovered-item"
-                  >
-                    <div className="discovered-item-info">
-                      <small className="muted">
-                        {gameById(event.game)?.shortName} · {t(event.category)}
-                      </small>
-                      <Link className="text-link" to={eventUrl(event)}>
-                        {event.title}
-                      </Link>
-                      <span className="field-note">
-                        {event.stories.length === 1
-                          ? t('1 story')
-                          : t('{count} stories', {
-                              count: event.stories.length,
-                            })}
-                        {diagCount > 0
-                          ? t(' · {count} compatibility notes', {
-                              count: diagCount,
-                            })
-                          : ''}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={t('Remove discovered {title}', {
-                        title: event.title,
-                      })}
-                      onClick={(click) =>
-                        setRemoval({
-                          title: event.title,
-                          episodeIds: event.stories.map((story) => story.id),
-                          trigger: click.currentTarget,
-                        })
-                      }
-                    >
-                      <Trash2 size={15} aria-hidden="true" />
-                      {t('Remove')}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            {!query && (
-              <div className="button-row">
-                <button
-                  type="button"
-                  onClick={(click) =>
-                    setRemoval({
-                      title: t('Remove all discovered stories'),
-                      episodeIds: userCatalog.episodes.map((ep) => ep.id),
-                      trigger: click.currentTarget,
-                    })
-                  }
-                >
-                  <Trash2 size={15} aria-hidden="true" />
-                  {t('Remove all discovered stories')}
-                </button>
-              </div>
-            )}
-          </>
-        )}
+        <DiscoveredStoryList
+          episodes={userCatalog.episodes}
+          onRemove={requestRemoval}
+        />
         <Panel
           variant="dialog"
           open={!!removal}
           title={removal?.title ?? ''}
           onClose={() => setRemoval(undefined)}
-          returnFocus={removal?.trigger}
+          returnFocus={removalTrigger.current}
         >
           <p>
             {t(
@@ -578,6 +481,7 @@ export function DynamicLibrarySettings() {
             <button
               onClick={() => {
                 if (!removal) return;
+                removalTrigger.current = null;
                 setRemoval(undefined);
                 void removeDiscovered({ episodeIds: removal.episodeIds }).catch(
                   () => notify('Could not remove discovered stories.'),
@@ -719,3 +623,150 @@ export function DynamicLibrarySettings() {
     </>
   );
 }
+
+interface DiscoveredRemoval {
+  title: string;
+  episodeIds: string[];
+  trigger: HTMLButtonElement;
+}
+
+const DiscoveredStoryList = memo(function DiscoveredStoryList({
+  episodes,
+  onRemove,
+}: {
+  episodes: Episode[];
+  onRemove: (removal: DiscoveredRemoval) => void;
+}) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const events = useMemo(() => groupStoryEvents(episodes), [episodes]);
+  const searching = !!query;
+  // Terms may match different stories in an event. Keep the joined text
+  // only while searching and rebuild it when the catalog changes.
+  const indexedEvents = useMemo(
+    () =>
+      events.map((event) => ({
+        event,
+        text: searching
+          ? normalizeSearch(
+              [event.title, ...event.stories.flatMap(titleSearchValues)]
+                .filter(Boolean)
+                .join(' '),
+            )
+          : '',
+      })),
+    [events, searching],
+  );
+  const terms = normalizeSearch(query).split(' ');
+  const filteredEvents = searching
+    ? indexedEvents.filter(({ text }) =>
+        terms.every((term) => text.includes(term)),
+      )
+    : indexedEvents;
+
+  if (!events.length)
+    return (
+      <p className="field-note">
+        {t(
+          'No user-discovered stories yet. Sync a catalog or import local Blue Archive files to add newly released chapters.',
+        )}
+      </p>
+    );
+  return (
+    <>
+      <label className="search-field">
+        <Search size={16} />
+        <input
+          type="search"
+          aria-label={t('Search discovered stories')}
+          placeholder={t('Search discovered stories')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
+      <div className="discovered-list">
+        {!filteredEvents.length && (
+          <p className="field-note">{t('No matching events')}</p>
+        )}
+        {filteredEvents.map(({ event }) => (
+          <DiscoveredEventRow
+            key={`${event.game}:${event.id}`}
+            event={event}
+            onRemove={onRemove}
+          />
+        ))}
+      </div>
+      {!query && (
+        <div className="button-row">
+          <button
+            type="button"
+            onClick={(click) =>
+              onRemove({
+                title: t('Remove all discovered stories'),
+                episodeIds: episodes.map((ep) => ep.id),
+                trigger: click.currentTarget,
+              })
+            }
+          >
+            <Trash2 size={15} aria-hidden="true" />
+            {t('Remove all discovered stories')}
+          </button>
+        </div>
+      )}
+    </>
+  );
+});
+
+const DiscoveredEventRow = memo(function DiscoveredEventRow({
+  event,
+  onRemove,
+}: {
+  event: StoryEvent;
+  onRemove: (removal: DiscoveredRemoval) => void;
+}) {
+  const { t } = useI18n();
+  const diagCount = event.stories.reduce(
+    (sum, ep) => sum + (ep.dynamicSource?.diagnostics?.length ?? 0),
+    0,
+  );
+  return (
+    <div className="discovered-item">
+      <div className="discovered-item-info">
+        <small className="muted">
+          {gameById(event.game)?.shortName} · {t(event.category)}
+        </small>
+        <Link className="text-link" to={eventUrl(event)}>
+          {event.title}
+        </Link>
+        <span className="field-note">
+          {event.stories.length === 1
+            ? t('1 story')
+            : t('{count} stories', {
+                count: event.stories.length,
+              })}
+          {diagCount > 0
+            ? t(' · {count} compatibility notes', {
+                count: diagCount,
+              })
+            : ''}
+        </span>
+      </div>
+      <button
+        type="button"
+        aria-label={t('Remove discovered {title}', {
+          title: event.title,
+        })}
+        onClick={(click) =>
+          onRemove({
+            title: event.title,
+            episodeIds: event.stories.map((story) => story.id),
+            trigger: click.currentTarget,
+          })
+        }
+      >
+        <Trash2 size={15} aria-hidden="true" />
+        {t('Remove')}
+      </button>
+    </div>
+  );
+});
