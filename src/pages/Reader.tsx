@@ -915,7 +915,8 @@ function Reader({
         if (answer === undefined) return;
       }
       if (!complete && !rapid) {
-        finishReveal();
+        // A second key can arrive before React processes a custom event update.
+        flushSync(finishReveal);
         return;
       }
       if (node.kind === 'end') {
@@ -1150,7 +1151,9 @@ function Reader({
       t,
     ],
   );
-  useEffect(() => {
+  // Keep shortcuts in sync with the displayed Reveal / Next action, including
+  // when the timer finishes between key presses.
+  useLayoutEffect(() => {
     const listener = (event: Event) =>
       execute((event as CustomEvent<ReaderCommand>).detail);
     window.addEventListener('onlystory:reader-command', listener);

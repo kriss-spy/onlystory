@@ -151,10 +151,30 @@ test('name and language changes restart the line and a manual reveal cancels its
   expect(await visibleChars(page)).toBe('乙Ren！');
   await page.keyboard.press('ArrowRight');
   await expect(page).toHaveURL(/line=signal/);
-  await page.clock.runFor(100);
+  // Navigation can replace the URL before React mounts the new line's timer.
+  await expect(line(page)).toHaveText('等一下。你听到了吗？这里还有人。');
+  await page.clock.runFor(99);
+  expect(await visibleChars(page)).toBe('');
+  await page.clock.runFor(1);
   expect(await visibleChars(page)).toBe('等');
   await page.keyboard.press('ArrowLeft');
   await expect(page).toHaveURL(/line=arrival/);
+  await expect(line(page)).toHaveText('乙Ren！');
+  expect(await visibleChars(page)).toBe('');
+});
+
+test('two consecutive right arrows reveal then advance even without a clock tick', async ({
+  page,
+}) => {
+  await openReader(page);
+  await page.clock.runFor(100);
+  expect(await visibleChars(page)).toBe('A');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(page).toHaveURL(/line=signal/);
+  await expect(line(page)).toHaveText(
+    'Wait. Did you hear that? Someone is still here.',
+  );
   expect(await visibleChars(page)).toBe('');
 });
 
