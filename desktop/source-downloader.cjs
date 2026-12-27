@@ -277,6 +277,44 @@ function matchesCatalogChecksums(spec, actual) {
   );
 }
 
+function isIdentityResponse(response) {
+  const encoding = response.headers.get('content-encoding');
+  return encoding === null || encoding.toLowerCase() === 'identity';
+}
+
+function pinnedResumeTag(response, total) {
+  const etag = response.headers.get('etag');
+  // Only a strong entity tag for a complete, untransformed representation can
+  // identify a prefix. Never forward a redirect target's tag to another URL.
+  if (
+    response.status === 200 &&
+    !response.redirected &&
+    isIdentityResponse(response) &&
+    !response.headers.has('content-range') &&
+    response.headers.get('content-length') === String(total) &&
+    /^"[!#-~\x80-\xff]*"$/.test(etag)
+  )
+    return etag;
+  return null;
+}
+
+function validPinnedResponse(response, resume, total) {
+  if (!resume) return response.status === 200;
+  if (response.redirected || !isIdentityResponse(response)) return false;
+  const length = response.headers.get('content-length');
+  if (response.status === 200)
+    return (
+      !response.headers.has('content-range') &&
+      (length === null || length === String(total))
+    );
+  return (
+    response.headers.get('etag') === resume.etag &&
+    length === String(total - resume.bytes) &&
+    response.headers.get('content-range') ===
+      `bytes ${resume.bytes}-${total - 1}/${total}`
+  );
+}
+
 class SourceDownloader {
   constructor(directory, inputs) {
     this.directory = directory;
@@ -734,36 +772,74 @@ class SourceDownloader {
     }
     let last;
     let lastStatus = 0;
+    let resume;
     for (let attempt = 0; attempt < 2; attempt++) {
-      signal.throwIfAborted();
-      const partial = file + '.' + randomUUID() + '.part';
+      const partial = resume?.partial ?? file + '.' + randomUUID() + '.part';
+      let handle = resume?.handle;
       lastStatus = 0;
       try {
+        signal.throwIfAborted();
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(180000)]);
         const response = await fetch(input.url, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(180000)]),
+          signal: deadline,
+          redirect: resume ? 'error' : 'follow',
+          // Fetch sets Accept-Encoding to identity for Range requests.
+          headers: resume
+            ? { Range: `bytes=${resume.bytes}-`, 'If-Range': resume.etag }
+            : { 'Accept-Encoding': 'identity' },
         });
-        if (!response.ok) {
+        if (response.status !== 200 && response.status !== 206) {
           lastStatus = response.status;
+          await response.body?.cancel();
           throw Error(`Source returned HTTP ${response.status}`);
         }
         if (!response.body) throw Error('Source returned an empty body');
+        if (!validPinnedResponse(response, resume, input.bytes)) {
+          await response.body.cancel();
+          throw Error('Invalid original source range');
+        }
+        if (resume && response.status === 200) {
+          // If-Range missed or Range was ignored. A 200 starts a new file
+          // and hash at byte zero, still using only the second request.
+          await handle.close();
+          await fs.rm(partial);
+          handle = undefined;
+          resume = undefined;
+        }
         // Large shared Unity packs go straight to disk. Bound untrusted source
         // responses by the pinned length and publish only after hashing them.
-        const handle = await fs.open(partial, 'wx');
-        const hash = createHash('sha256');
-        let bytes = 0;
+        handle ??= await fs.open(partial, 'wx');
+        const hash = resume?.hash ?? createHash('sha256');
+        let bytes = resume?.bytes ?? 0;
         try {
           for await (const chunk of response.body) {
-            signal.throwIfAborted();
+            deadline.throwIfAborted();
             bytes += chunk.byteLength;
             if (bytes > input.bytes) throw Error('Original checksum mismatch');
             hash.update(chunk);
             await handle.writeFile(chunk);
           }
-        } finally {
-          await handle.close();
+        } catch (error) {
+          // Keep the open writer and digest only for a transport interruption.
+          // A failed disk write, timeout or verification never reuses a prefix.
+          if (
+            attempt === 0 &&
+            !deadline.aborted &&
+            bytes > 0 &&
+            bytes < input.bytes &&
+            ['UND_ERR_SOCKET', 'ECONNRESET'].includes(error.cause?.code)
+          ) {
+            const etag = pinnedResumeTag(response, input.bytes);
+            if (etag) {
+              resume = { partial, handle, hash, bytes, etag };
+              continue;
+            }
+          }
+          throw error;
         }
-        signal.throwIfAborted();
+        await handle.close();
+        handle = undefined;
+        deadline.throwIfAborted();
         if (bytes !== input.bytes || hash.digest('hex') !== input.sha256)
           throw Error('Original checksum mismatch');
         signal.throwIfAborted();
@@ -782,7 +858,11 @@ class SourceDownloader {
         };
       } catch (error) {
         last = error;
-        await fs.rm(partial, { force: true });
+        try {
+          await handle?.close();
+        } finally {
+          await fs.rm(partial, { force: true });
+        }
         signal.throwIfAborted();
         if (lastStatus === 403 || lastStatus === 404) break;
       }

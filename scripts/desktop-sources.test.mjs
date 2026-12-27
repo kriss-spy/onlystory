@@ -257,6 +257,147 @@ test('desktop source IDs remain stable across chapter subsets and oversized bodi
   }
 });
 
+test('pinned downloads spend their one retry on a validated range after a socket drop', async (t) => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-resume-'),
+  );
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const body = Buffer.from('0123456789');
+  const input = {
+    id: 42,
+    filename: 'pack.zip',
+    url: 'https://source.example/pack.zip',
+    bytes: body.length,
+    sha256: createHash('sha256').update(body).digest('hex'),
+  };
+  const etag = '"revision-a"';
+  function dropped(headers = {}, prefix = body.subarray(0, 8)) {
+    const stream = ReadableStream.from(
+      (async function* () {
+        yield prefix;
+        throw new TypeError('terminated', {
+          cause: { code: 'UND_ERR_SOCKET' },
+        });
+      })(),
+    );
+    return new Response(stream, {
+      headers: { etag, 'content-length': '10', ...headers },
+    });
+  }
+  function range(headers = {}, suffix = body.subarray(8)) {
+    return new Response(suffix, {
+      status: 206,
+      headers: {
+        etag,
+        'content-range': 'bytes 8-9/10',
+        'content-length': '2',
+        ...headers,
+      },
+    });
+  }
+
+  let replies;
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    replies.shift()(),
+  );
+  async function run(first, second, failure, resumable = true) {
+    request.mock.resetCalls();
+    replies = [first, second];
+    const downloader = new SourceDownloader(directory, [input]);
+    const job = downloader.ensure(input.id);
+    if (failure) {
+      await assert.rejects(job, failure);
+      assert.equal(downloader.getVerifiedFile(input.id), null);
+    } else {
+      const result = await job;
+      assert.deepEqual(await fs.readFile(result.file), body);
+      await fs.unlink(result.file);
+    }
+    assert.deepEqual(await fs.readdir(directory), []);
+    assert.equal(request.mock.callCount(), 2);
+    const [initial, retry] = request.mock.calls.map((c) => c.arguments[1]);
+    assert.equal(initial.headers['Accept-Encoding'], 'identity');
+    if (resumable) {
+      assert.equal(retry.redirect, 'error');
+      assert.equal(retry.headers.Range, 'bytes=8-');
+      assert.equal(retry.headers['If-Range'], etag);
+    } else {
+      assert.deepEqual(retry.headers, initial.headers);
+    }
+  }
+
+  await run(dropped, range);
+  await run(dropped, dropped, /terminated/);
+  await run(
+    dropped,
+    () => new Response(body, { headers: { 'content-range': 'bytes 0-9/10' } }),
+    /Invalid original source range/,
+  );
+  // A server ignoring Range must replace even a corrupt prefix.
+  const corrupt = Buffer.alloc(8);
+  await run(
+    () => dropped({}, corrupt),
+    () => new Response(body),
+  );
+  await run(() => dropped({}, corrupt), range, /checksum mismatch/);
+  await run(dropped, () => range({}, 'XX'), /checksum mismatch/);
+  await run(dropped, () => range({}, 'X'), /checksum mismatch/);
+  await run(dropped, () => range({}, 'XYZ'), /checksum mismatch/);
+  for (const headers of [
+    { 'content-range': 'bytes 7-8/10' },
+    { 'content-range': 'bytes 8-9/11' },
+    { 'content-range': 'bytes 8-9/*' },
+    { 'content-length': '1' },
+    { 'content-encoding': 'gzip' },
+    { etag: '"revision-b"' },
+    { etag: 'W/"revision-a"' },
+  ]) {
+    await run(dropped, () => range(headers), /Invalid original source range/);
+  }
+  for (const status of [403, 404, 416, 503]) {
+    await run(
+      dropped,
+      () => new Response(null, { status }),
+      new RegExp('HTTP ' + status),
+    );
+  }
+  for (const headers of [
+    { etag: 'W/"revision-a"' },
+    { etag: 'unquoted' },
+    { etag: '"first", "second"' },
+    { 'content-length': '9' },
+    { 'content-encoding': 'br' },
+  ]) {
+    await run(
+      () => dropped(headers),
+      () => new Response(body),
+      null,
+      false,
+    );
+  }
+  const redirected = Object.defineProperty(dropped(), 'redirected', {
+    value: true,
+  });
+  await run(
+    () => redirected,
+    () => new Response(body),
+    null,
+    false,
+  );
+
+  // Cancellation during the range request must close the retained writer.
+  const downloader = new SourceDownloader(directory, [input]);
+  replies = [
+    dropped,
+    () => {
+      downloader.cancel();
+      throw new DOMException('Canceled', 'AbortError');
+    },
+  ];
+  await assert.rejects(downloader.ensure(input.id), { name: 'AbortError' });
+  assert.deepEqual(await fs.readdir(directory), []);
+});
+
 test('SourceDownloader.ensure caches verified disk state and re-verifies if disk file changes', async () => {
   const directory = await fs.mkdtemp(
     path.join(os.tmpdir(), 'onlystory-source-test-'),
