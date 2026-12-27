@@ -60,7 +60,8 @@ export async function prepareOfflineApp() {
     const refresh = () =>
       publish({
         offline: registration?.active ? 'ready' : 'preparing',
-        updateReady: !!registration?.waiting,
+        // A first install can briefly wait before its initial activation.
+        updateReady: !!registration?.active && !!registration.waiting,
       });
     const observe = (worker: ServiceWorker | null) => {
       let previousState = worker?.state;
@@ -220,7 +221,7 @@ export async function checkAppUpdate() {
   try {
     await registration.update();
     publish({
-      updateReady: !!registration.waiting,
+      updateReady: !!registration.active && !!registration.waiting,
       message:
         registration.waiting || registration.installing
           ? ''

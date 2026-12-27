@@ -36,17 +36,47 @@ export function pwaPlugin() {
           new URL('./service-worker.js', import.meta.url),
           'utf8',
         );
-        const hash = createHash('sha256').update(source);
+        const fingerprints = {};
+        const licenses = {};
+        // Keep the exact launch page in the worker so a host's injected
+        // analytics script never has to become part of the offline app.
+        const entryHtml = readFileSync(resolve(output, 'index.html'), 'utf8');
+        const digest = (bytes) =>
+          createHash('sha256').update(bytes).digest('base64');
         for (const file of files) {
-          hash.update(file);
-          hash.update(readFileSync(resolve(output, '.' + file)));
+          if (file === '/index.html') continue;
+          const bytes = readFileSync(resolve(output, '.' + file));
+          // SPA hosts often serve index.html for extensionless paths. Carry the
+          // two small license notices verbatim in the worker for offline use.
+          if (file.startsWith('/vendor/') && file.endsWith('/LICENSE')) {
+            licenses[file] = bytes.toString('utf8');
+            continue;
+          }
+          const hashes = [digest(bytes)];
+          if (file === '/manifest.webmanifest') {
+            // Accept only build-derived line endings and compact JSON.
+            const lf = bytes.toString('utf8').replaceAll('\r\n', '\n');
+            const compact = JSON.stringify(JSON.parse(lf));
+            hashes.push(
+              digest(lf),
+              digest(lf.replaceAll('\n', '\r\n')),
+              digest(compact),
+              digest(compact + '\n'),
+            );
+          }
+          fingerprints[file] = [...new Set(hashes)];
         }
-        const version = hash.digest('hex').slice(0, 20);
+        const manifest = JSON.stringify({ fingerprints, licenses, entryHtml });
+        const version = createHash('sha256')
+          .update(source)
+          .update(manifest)
+          .digest('hex')
+          .slice(0, 20);
         writeFileSync(
           resolve(output, 'sw.js'),
           source
             .replace('__SHELL_VERSION__', JSON.stringify(version))
-            .replace('__SHELL_FILES__', JSON.stringify(files)),
+            .replace('__SHELL_FILES__', () => manifest),
         );
       },
     },
