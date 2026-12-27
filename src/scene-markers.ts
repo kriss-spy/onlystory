@@ -1,4 +1,4 @@
-import type { Episode } from './model';
+import type { Episode, Frame } from './model';
 import type { BaProgram } from './playback/ba/types';
 import { canonicalBaScript } from './playback/ba/script';
 
@@ -22,6 +22,29 @@ function backgroundKind(
     return 'cg';
   if (/^BG_(?:Black|White)(?:\.|$)/i.test(name)) return 'neutral';
   return 'ordinary';
+}
+
+/** Keep only the current reader's latest route, including remembered choices after a rewind. */
+export function createSceneMarkerSelector() {
+  let last:
+    | {
+        episode: Episode;
+        answers: [string, string][];
+        markers: ReturnType<typeof sceneMarkers>;
+      }
+    | undefined;
+  return (episode: Episode, frames: readonly Frame[]) => {
+    const answers = frames.at(-1)?.answers ?? {};
+    if (
+      last?.episode === episode &&
+      last.answers.length === Object.keys(answers).length &&
+      last.answers.every(([id, value]) => answers[id] === value)
+    )
+      return last.markers;
+    const markers = sceneMarkers(episode, answers);
+    last = { episode, answers: Object.entries(answers), markers };
+    return markers;
+  };
 }
 
 /** One entry per illustrated sequence, preserving separate movies and routes. */

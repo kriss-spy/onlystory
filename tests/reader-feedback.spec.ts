@@ -120,6 +120,63 @@ test('History includes optional unread text and replaces the transcript command'
   await expect(page.getByText('No matching commands.')).toBeVisible();
 });
 
+test('closed History skips prior and unread text and reopens on the current branch', async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.keyboard.press('ArrowRight');
+  await expect(page).toHaveURL(/line=signal/);
+  await page.getByRole('button', { name: 'Bookmark passage' }).click();
+  await page.keyboard.press('ArrowRight');
+  await expect(page).toHaveURL(/line=decision/);
+  await page.keyboard.press('Control+h');
+  await page.getByRole('checkbox', { name: /Include unread/ }).check();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+
+  // Player-name substitution runs on every localized passage. Count only
+  // off-screen fixture lines so the test doesn't depend on render timings.
+  const reads = await page.evaluateHandle(() => {
+    const lines = new Set<string>();
+    const replaceAll = String.prototype.replaceAll;
+    String.prototype.replaceAll = function (...args) {
+      const line = String(this);
+      if (line.startsWith('Wait. Did you') || line.startsWith('Take the light'))
+        lines.add(line);
+      return Reflect.apply(replaceAll, this, args);
+    };
+    return lines;
+  });
+  await page.keyboard.press('u');
+  await expect(page.locator('.reader-page')).toHaveClass(/hide-ui/);
+  await page.keyboard.press('u');
+  await expect(page.locator('.reader-page')).not.toHaveClass(/hide-ui/);
+  expect(await reads.evaluate((lines) => [...lines])).toEqual([]);
+
+  await page.keyboard.press('Control+h');
+  const history = page.locator('.history-list');
+  await expect(history.locator('button')).toHaveCount(3);
+  await expect(
+    history.locator('.history-unread').filter({ hasText: 'Take the light' }),
+  ).toContainText('Unread');
+  expect(await reads.evaluate((lines) => lines.size)).toBe(2);
+  await page.getByRole('checkbox', { name: 'Bookmarks only' }).check();
+  await page
+    .getByRole('searchbox', { name: 'Search episode history' })
+    .fill('mIrA');
+  await expect(history.locator('button')).toHaveCount(1);
+  await expect(history.locator('button')).toContainText('02');
+  await expect(history.locator('.history-unread')).toHaveCount(0);
+  await history.locator('button').click();
+  await expect(page).toHaveURL(/line=signal/);
+  await page.keyboard.press('Control+h');
+  await page.getByRole('checkbox', { name: 'Bookmarks only' }).uncheck();
+  await expect(history.locator('button')).toHaveCount(2);
+  await expect(
+    history.locator('.history-unread').filter({ hasText: 'A faint signal' }),
+  ).toContainText('Alternate branch');
+});
+
 test('direct entry after a source battle boundary displays a notice', async ({
   page,
 }) => {

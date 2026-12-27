@@ -42,6 +42,28 @@ describe('branch-aware timeline', () => {
     expect(after.choices).toEqual(before.choices);
     expect(after.upcoming).toEqual([]);
   });
+  it('reuses a later choice only when earlier answers still match at a shared node', () => {
+    const branching = structuredClone(episode);
+    const decision = branching.nodes.find((node) => node.id === 'decision')!;
+    const signal = branching.nodes.find((node) => node.id === 'signal')!;
+    signal.kind = 'choice';
+    delete signal.next;
+    signal.choices = decision.choices!.map((choice) => ({
+      ...choice,
+      next: decision.id,
+    }));
+    const atSignal = advance(branching, startSave(branching));
+    const atDecision = advance(branching, atSignal, 'listen');
+    const remembered = advance(branching, atDecision, 'follow').frames;
+    const restored = structuredClone(atDecision);
+    expect(
+      readingTimeline(branching, restored, remembered).frames[3].node,
+    ).toBe('follow');
+    const changed = advance(branching, atSignal, 'follow');
+    expect(readingTimeline(branching, changed, remembered).frames).toEqual(
+      changed.frames,
+    );
+  });
   it('previews later choice points before answering and updates for the selected branch', () => {
     const branching = structuredClone(episode);
     const later = branching.nodes.find((node) => node.id === 'system')!;
