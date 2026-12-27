@@ -22,6 +22,7 @@ import {
   upsertUserCatalog,
   type PjskLiveRecipe,
 } from './user-catalog';
+import { sharePendingPjskRequest } from './pjsk-pending';
 import { PJSK_MAX_CONCURRENT_FILES, type DownloadProgress } from './pjsk';
 
 export type PjskLiveRegion = 'cn' | 'jp' | 'en' | 'tc' | 'kr';
@@ -442,6 +443,28 @@ async function mapBounded<T, R>(
   return results;
 }
 
+async function fetchAsset(
+  url: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal,
+) {
+  const response = await fetchImpl(url, { credentials: 'omit', signal });
+  if (!response.ok || response.status === 206) {
+    throw Object.assign(new Error(`HTTP ${response.status}: ${url}`), {
+      status: response.status,
+    });
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  signal.throwIfAborted();
+  return { bytes, sha256: await sha256Hex(bytes) };
+}
+
+const fetchCharacters = sharePendingPjskRequest(fetchJson<RawCharacter2d[]>);
+const fetchModelList = sharePendingPjskRequest(
+  fetchJson<RawLive2dModelEntry[]>,
+);
+const fetchModelAsset = sharePendingPjskRequest(fetchAsset);
+
 export interface DynamicPjskDownloadOptions {
   fetchImpl?: typeof fetch;
   maxConcurrentFiles?: number;
@@ -500,6 +523,7 @@ export async function downloadDynamicPjskChapter(
     sourceUrl?: string,
   ) => {
     const sha256 = await sha256Hex(bytes);
+    signal.throwIfAborted();
     await cache.put(
       url,
       new Response(bytes, {
@@ -518,22 +542,11 @@ export async function downloadDynamicPjskChapter(
     if (existing) return existing;
     const job = (async () => {
       signal.throwIfAborted();
-      const response = await fetchImpl(sourceUrl, {
-        credentials: 'omit',
-        signal,
-      });
-      if (!response.ok) {
-        const error = new Error(
-          `HTTP ${response.status}: ${sourceUrl}`,
-        ) as Error & {
-          status?: number;
-        };
-        error.status = response.status;
-        throw error;
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const { bytes, sha256 } = sourceUrl.startsWith(PJSK_LIVE2D_BASE)
+        ? await fetchModelAsset(recipe, sourceUrl, fetchImpl, signal)
+        : await fetchAsset(sourceUrl, fetchImpl, signal);
+      signal.throwIfAborted();
       const ext = extensionOf(sourceUrl);
-      const sha256 = await sha256Hex(bytes);
       const localUrl = `/private/pjsk/assets/${sha256}${ext}`;
       await cache.put(
         localUrl,
@@ -544,6 +557,7 @@ export async function downloadDynamicPjskChapter(
           },
         }),
       );
+      signal.throwIfAborted();
       state.bytes += bytes.byteLength;
       state.total += bytes.byteLength;
       state.filesDone++;
@@ -587,18 +601,21 @@ export async function downloadDynamicPjskChapter(
   state.message = 'Resolving scene assets and models';
   progress({ ...state });
   const [characters, modelList] = await Promise.all([
-    fetchJson<RawCharacter2d[]>(
+    fetchCharacters(
+      recipe,
       `${pjskMasterBase(recipe.region)}character2ds.json`,
       fetchImpl,
       signal,
     ).catch(() => [] as RawCharacter2d[]),
-    fetchJson<RawLive2dModelEntry[]>(
+    fetchModelList(
+      recipe,
       `${PJSK_LIVE2D_BASE}live2d/model_list.json`,
       fetchImpl,
       signal,
     ).catch(() => [] as RawLive2dModelEntry[]),
   ]);
 
+  signal.throwIfAborted();
   const mediaBase = assetBase(recipe.mediaRegion);
   const media: Program['media'] = {
     region: recipe.mediaRegion,
@@ -848,6 +865,7 @@ export async function downloadDynamicPjskChapter(
   });
 
   // 6. Compile chapter on-client in tolerant mode and persist program + text
+  signal.throwIfAborted();
   state.message = 'Compiling chapter';
   progress({ ...state });
   media.files = [...storedFiles.values()];
@@ -878,6 +896,7 @@ export async function downloadDynamicPjskChapter(
     storeBytes(recipe.textUrl, textBytes, 'application/json'),
   ]);
 
+  signal.throwIfAborted();
   await updateEpisodeDiagnostics(episode.id, allDiagnostics);
 
   return [
