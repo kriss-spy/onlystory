@@ -58,6 +58,7 @@ export class BaSpineBackground {
         response.arrayBuffer(),
       ),
     ]);
+    if (this.disposed) return;
     const atlas = new TextureAtlas(text);
     try {
       for (const page of atlas.pages) {
@@ -68,9 +69,9 @@ export class BaSpineBackground {
           throw new Error(
             `Missing animated background texture: ${asset.name} ${page.name}`,
           );
-        const url = URL.createObjectURL(
-          await (await baResource(path, this.signal)).blob(),
-        );
+        const blob = await (await baResource(path, this.signal)).blob();
+        this.signal.throwIfAborted();
+        const url = URL.createObjectURL(blob);
         this.urls.push(url);
         const image = new Image();
         image.src = url;
@@ -104,7 +105,7 @@ export class BaSpineBackground {
   }
   draw(delta: number, reduced: boolean) {
     const model = this.models.get(this.active);
-    if (!model || this.disposed) return;
+    if (!model || this.disposed) return false;
     const width = Math.max(1, this.host.clientWidth),
       height = Math.max(1, this.host.clientHeight);
     const ratio = Math.min(2, devicePixelRatio || 1);
@@ -143,6 +144,7 @@ export class BaSpineBackground {
     );
     this.renderer.end();
     this.frames++;
+    return true;
   }
   get diagnostics() {
     return {
