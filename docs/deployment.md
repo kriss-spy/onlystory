@@ -204,11 +204,17 @@ already supplies local routing and missing-file handling.
 Serve the built files unchanged and disable automatic script rewriting, image
 optimization and HTML minification for the app. HTTP compression is fine.
 The offline installer checks the deployed launch page against the copy in
-`sw.js`. It tolerates line endings, whitespace between tags and one added script
-such as an analytics beacon. Only the original build HTML is saved for offline
+`sw.js`. It tolerates line endings, whitespace between tags and added scripts
+or comments such as analytics beacons. It also accepts a compact JSON manifest
+with the same values and key order. Only the original build HTML is saved for offline
 launch, with the host's policy headers. A script added by the host will not run
 on launches served by the worker. If setup or an update fails, check for a
 stale deployment, a login page or a proxy modifying assets before retrying.
+
+An update needs space for a complete new shell alongside the working one.
+An older installation may still hold two complete shells, and a waiting update
+also uses space. If storage is tight, free space before retrying. Clearing site
+data also removes local progress and downloaded media.
 
 No public HTTPS host has been selected or deployed by this work. The local archive and loopback verification cannot establish a future host's routing, headers, service-worker scope or browser storage policy. Use `release/artifacts-current.json` for current release identities.
 [standalone-verification.json](standalone-verification.json) records historical

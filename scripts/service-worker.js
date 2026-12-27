@@ -27,8 +27,8 @@ function shellRequest(url) {
   });
 }
 
-// Compare the complete page, allowing inter-tag whitespace changes and one
-// extra script. Only the build's original HTML goes into Cache Storage.
+// Compare the complete page, allowing inter-tag whitespace changes and
+// added scripts or comments. Only the build's original HTML is ever cached.
 function matchesEntry(html) {
   if (html === entryHtml) return true;
   // Bound the comparison work on unrelated error pages.
@@ -36,11 +36,13 @@ function matchesEntry(html) {
   const compact = (text) =>
     text.replaceAll('\r\n', '\n').replace(/>\s+</g, '><').trim();
   const expected = compact(entryHtml);
-  if (compact(html) === expected) return true;
-  for (const [script] of html.matchAll(/<script(?=[\s>]).*?<\/script>/gis)) {
-    if (compact(html.replace(script, '')) === expected) return true;
-  }
-  return false;
+  // Preserve every original block in order. Removing or changing a build
+  // script still leaves a mismatch, even if the host injects a beacon too.
+  const page = compact(html).replace(
+    /<!--.*?-->|<script(?=[\s>]).*?<\/script>/gis,
+    (block) => (expected.includes(block) ? block : ''),
+  );
+  return compact(page) === expected;
 }
 
 async function cacheEntry(cache) {
@@ -119,6 +121,10 @@ async function installShell() {
   const shells = await shellNames();
   const previous = await predecessors(shells);
   const cache = await caches.open(SHELL_CACHE);
+  // A rollback can target a cache still serving older windows.
+  const existing = shells.includes(SHELL_CACHE)
+    ? new Set((await cache.keys()).map((request) => request.url))
+    : null;
   try {
     await cacheEntry(cache);
     const files = Object.keys(fingerprints);
@@ -138,13 +144,16 @@ async function installShell() {
       const missing = [];
       // Bound memory while reading and copying large playback runtimes.
       while (pending.length) {
-        await Promise.all(
+        // Wait for every write in this batch before cleaning up a failed copy.
+        const copies = await Promise.allSettled(
           pending.splice(0, 12).map(async (url) => {
             const response = await verifiedResponse(source, url);
             if (response) await cache.put(url, response);
             else missing.push(shellRequest(url));
           }),
         );
+        const failure = copies.find((copy) => copy.status === 'rejected');
+        if (failure) throw failure.reason;
       }
       if (missing.length) await cache.addAll(missing);
     }
@@ -154,8 +163,12 @@ async function installShell() {
     // list. Activation and old-client fetches need no extra storage.
     await cache.put(PREVIOUS, Response.json(previous));
   } catch (error) {
-    // A rollback may target a complete shell still serving older clients.
-    if (!shells.includes(SHELL_CACHE)) await caches.delete(SHELL_CACHE);
+    // Deleting a named cache alone can leave its bytes charged to quota
+    // until the browser releases open handles. Free new entries before retry.
+    await pruneShell(
+      SHELL_CACHE,
+      existing ? (request) => existing.has(request.url) : null,
+    );
     throw error;
   }
 }
@@ -185,20 +198,23 @@ function isPreviousChunk(pathname) {
 // Once clients have switched, only previousChunk can read these caches.
 // Preserve its completion markers and lazy chunks, even if several builds
 // could have been active. Never trim a working shell during installation.
-async function trimPrevious(cacheName) {
-  const cache = await caches.open(cacheName);
-  const requests = await cache.keys();
-  await Promise.all(
-    requests.map((request) => {
-      const { pathname } = new URL(request.url);
-      if (
-        pathname !== PREVIOUS &&
-        pathname !== '/index.html' &&
-        !isPreviousChunk(pathname)
-      )
-        return cache.delete(request);
-    }),
+function keepPrevious(request) {
+  const { pathname } = new URL(request.url);
+  return (
+    pathname === PREVIOUS ||
+    pathname === '/index.html' ||
+    isPreviousChunk(pathname)
   );
+}
+
+async function pruneShell(cacheName, keep) {
+  try {
+    const cache = await caches.open(cacheName);
+    const discard = (await cache.keys()).filter((request) => !keep?.(request));
+    await Promise.allSettled(discard.map((request) => cache.delete(request)));
+  } finally {
+    if (!keep) await caches.delete(cacheName);
+  }
 }
 
 // Retention does not authorize serving an older page. Only lazy JS and CSS
@@ -239,7 +255,7 @@ self.addEventListener('activate', (event) => {
         shells
           .filter((key) => key !== SHELL_CACHE)
           .map((key) =>
-            previous.includes(key) ? trimPrevious(key) : caches.delete(key),
+            pruneShell(key, previous.includes(key) ? keepPrevious : null),
           ),
       );
     })(),

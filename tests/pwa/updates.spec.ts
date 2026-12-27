@@ -14,11 +14,14 @@ import { libraryMiddleware } from '../../scripts/library-server.mjs';
 import { pwaPlugin } from '../../scripts/pwa-plugin.mjs';
 
 // Exercise the real build plugin with a small, mutable deployment.
-function publish(root: string, version: string) {
+function publish(root: string, version: string, script = '') {
   rmSync(join(root, 'assets'), { recursive: true, force: true });
   for (const dir of ['assets', 'vendor/example', 'catalog-art'])
     mkdirSync(join(root, dir), { recursive: true });
-  writeFileSync(join(root, 'index.html'), `<body>\n${version}\n</body>`);
+  writeFileSync(
+    join(root, 'index.html'),
+    `${script}<body>\n${version}\n</body>`,
+  );
   writeFileSync(join(root, 'vendor/example/LICENSE'), 'original notice');
   writeFileSync(join(root, `assets/lazy-${version}.js`), version);
   writeFileSync(join(root, 'vendor/runtime.js'), version);
@@ -26,6 +29,8 @@ function publish(root: string, version: string) {
   writeFileSync(join(root, 'catalog-art/cover.webp'), 'cover');
   if (version.startsWith('large'))
     writeFileSync(join(root, 'assets/large.bin'), Buffer.alloc(2 ** 20));
+  if (version === 'large-extra')
+    writeFileSync(join(root, 'assets/extra.bin'), Buffer.alloc(2 ** 20));
   const plugin = pwaPlugin();
   plugin.configResolved({ root, build: { outDir: '.' } });
   plugin.closeBundle.handler();
@@ -80,10 +85,12 @@ const test = base.extend<{
       if (injectScript && req.url === '/index.html') {
         const html = readFileSync(join(root, 'index.html'), 'utf8');
         const body = gzipSync(
-          html.replace(
-            '</body>',
-            '<script>window.injected = true</script></body>',
-          ),
+          html
+            .replace('<body>', '<script src="/metrics.js"></script><body>')
+            .replace(
+              '</body>',
+              '<!-- beacon --><script>window.injected = true</script><!-- end --></body>',
+            ),
         );
         res
           .writeHead(200, {
@@ -137,9 +144,12 @@ test.describe('a host that injects an analytics script despite no-transform', ()
   }) => {
     for (const version of ['first', 'second']) {
       if (version === 'second') {
-        publish(root, version);
+        publish(root, version, '<script>window.app = true</script>');
         const original = readFileSync(join(root, 'index.html'), 'utf8');
-        writeFileSync(join(root, 'index.html'), '<body>stale</body>');
+        writeFileSync(
+          join(root, 'index.html'),
+          original.replace('true', 'false'),
+        );
         expect(await update(page)).toBe('redundant');
         writeFileSync(join(root, 'index.html'), original);
         expect(await update(page)).toBe('installed');
@@ -158,6 +168,19 @@ test.describe('a host that injects an analytics script despite no-transform', ()
       await context.setOffline(false);
     }
   });
+});
+
+test('compact manifests still have to match the published values', async ({
+  page,
+  host: { root },
+}) => {
+  const file = join(root, 'manifest.webmanifest');
+  writeFileSync(file, '{ "name": "Onlystory" }\n');
+  publish(root, 'second');
+  writeFileSync(file, '{"name":"Other"}');
+  expect(await update(page)).toBe('redundant');
+  writeFileSync(file, '{"name":"Onlystory"}');
+  expect(await update(page)).toBe('installed');
 });
 
 test('only changed or damaged assets transfer and only activated builds serve chunks', async ({
@@ -256,6 +279,37 @@ test('quota exhaustion rejects the candidate and leaves a retryable offline app'
   await expect(page.locator('body')).toHaveText('large');
 });
 
+test('a partial copy releases quota before an immediate retry', async ({
+  page,
+  context,
+  host: { root },
+}) => {
+  publish(root, 'large');
+  expect(await update(page)).toBe('installed');
+  await activate(page);
+  await page.waitForFunction(
+    () => navigator.serviceWorker.controller?.state === 'activated',
+  );
+  const origin = new URL(page.url()).origin;
+  const cdp = await context.newCDPSession(page);
+  const { usage } = await cdp.send('Storage.getUsageAndQuota', { origin });
+  const headroom = (mib: number) =>
+    cdp.send('Storage.overrideQuotaForOrigin', {
+      origin,
+      quotaSize: usage + mib * 2 ** 20,
+    });
+  // Copy 1 MiB locally, then run out of space fetching another 1 MiB.
+  publish(root, 'large-extra');
+  await headroom(1.5);
+  expect(await update(page)).toBe('redundant');
+  await headroom(2.5);
+  expect(await update(page)).toBe('installed');
+  await context.setOffline(true);
+  await activate(page);
+  await page.reload();
+  await expect(page.locator('body')).toHaveText('large-extra');
+});
+
 test('repeated updates fit a two-shell quota and keep the previous lazy chunk', async ({
   page,
   context,
@@ -269,6 +323,14 @@ test('repeated updates fit a two-shell quota and keep the previous lazy chunk', 
     origin,
     quotaSize: usage + 2.5 * 2 ** 20,
   });
+  // The first activation supersedes this waiting shell. Its bytes must be
+  // reclaimed before the next update can fit.
+  publish(root, 'large-waiting');
+  expect(await update(page)).toBe('installed');
+  // Hold a handle so garbage collection cannot hide a quota leak.
+  const waiting = await page.evaluateHandle(async () =>
+    caches.open((await caches.keys()).at(-1)!),
+  );
   for (const version of ['large-one', 'large-two', 'large-three']) {
     publish(root, version);
     expect(await update(page)).toBe('installed');
@@ -277,6 +339,7 @@ test('repeated updates fit a two-shell quota and keep the previous lazy chunk', 
       () => navigator.serviceWorker.controller?.state === 'activated',
     );
   }
+  await waiting.dispose();
   await context.setOffline(true);
   await page.reload();
   await expect(page.locator('body')).toHaveText('large-three');
@@ -302,6 +365,12 @@ test('a failed rollback preserves old chunks and retry tolerates host line endin
   publish(root, 'first');
   writeFileSync(join(root, 'index.html'), '<body>stale</body>');
   expect(await update(page)).toBe('redundant');
+  // Fail again after copying assets into the old cache. Cleanup must keep
+  // the lazy chunk that predates this attempt.
+  writeFileSync(join(root, 'index.html'), '<body>\nfirst\n</body>');
+  writeFileSync(join(root, 'vendor/runtime.js'), 'stale');
+  expect(await update(page)).toBe('redundant');
+  writeFileSync(join(root, 'vendor/runtime.js'), 'first');
   await context.setOffline(true);
   expect(
     await page.evaluate(async () =>

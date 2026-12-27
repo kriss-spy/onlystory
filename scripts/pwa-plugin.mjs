@@ -54,9 +54,15 @@ export function pwaPlugin() {
           }
           const hashes = [digest(bytes)];
           if (file === '/manifest.webmanifest') {
-            // Allow only known line-ending changes, never arbitrary host edits.
+            // Accept only build-derived line endings and compact JSON.
             const lf = bytes.toString('utf8').replaceAll('\r\n', '\n');
-            hashes.push(digest(lf), digest(lf.replaceAll('\n', '\r\n')));
+            const compact = JSON.stringify(JSON.parse(lf));
+            hashes.push(
+              digest(lf),
+              digest(lf.replaceAll('\n', '\r\n')),
+              digest(compact),
+              digest(compact + '\n'),
+            );
           }
           fingerprints[file] = [...new Set(hashes)];
         }
