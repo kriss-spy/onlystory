@@ -52,7 +52,10 @@ contextBridge.exposeInMainWorld('onlystoryDesktop', {
   prepareCatalogAsset: (spec) =>
     invoke('onlystory:prepare-catalog-asset', spec),
   readCatalogAsset: (spec) => invoke('onlystory:read-catalog-asset', spec),
+  extractBaCatalog: (request) =>
+    invoke('onlystory:extract-ba-catalog', request),
   convertMedia: (id, inputs) => invoke('onlystory:convert', id, inputs),
+  convertBaVisual: (bytes) => invoke('onlystory:convert-ba-visual', bytes),
   convertAudio: (format, bytes) =>
     invoke('onlystory:convert-audio', format, bytes),
   cancelDownloads: () => invoke('onlystory:cancel'),

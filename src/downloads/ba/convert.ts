@@ -2,6 +2,7 @@ import type { FFmpeg } from '@ffmpeg/ffmpeg';
 
 export interface MediaConversion {
   output: string;
+  visualOnly?: boolean;
   kind: 'video' | 'concat-audio';
   inputs: { bytes: Uint8Array<ArrayBuffer>; name: string }[];
 }
@@ -15,7 +16,22 @@ export async function convertBaMedia(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  if (window.onlystoryDesktop?.convertMedia) {
+  // The desktop can convert a verified live catalog movie via native FFmpeg
+  // instead of falling back to slow single-threaded FFmpeg.wasm.
+  const liveMovie =
+    job.kind === 'video' && /^\/private\/ba-(live|gl)\//.test(job.output);
+  if (
+    liveMovie &&
+    (job.visualOnly || job.inputs.length === 1) &&
+    window.onlystoryDesktop?.convertBaVisual
+  ) {
+    const result = await window.onlystoryDesktop.convertBaVisual(
+      job.inputs[0].bytes,
+    );
+    signal.throwIfAborted();
+    return result;
+  }
+  if (!liveMovie && window.onlystoryDesktop?.convertMedia) {
     const result = await window.onlystoryDesktop.convertMedia(
       job.output,
       job.inputs.map((input) => input.bytes),
@@ -83,13 +99,15 @@ async function runBrowserJob(job: BrowserJob, signal: AbortSignal) {
       args = [
         '-i',
         names[0],
-        ...(names.length > 1
-          ? ['-i', names[1], '-map', '0:v:0', '-map', '1:a:0']
-          : ['-map', '0:v:0', '-map', '0:a?']),
+        ...(job.visualOnly
+          ? ['-map', '0:v:0', '-an']
+          : names.length > 1
+            ? ['-i', names[1], '-map', '0:v:0', '-map', '1:a:0']
+            : ['-map', '0:v:0', '-map', '0:a?']),
         '-c:v',
         'libx264',
         '-preset',
-        'fast',
+        'veryfast',
         '-crf',
         '18',
         '-pix_fmt',
