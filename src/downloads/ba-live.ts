@@ -1,3 +1,4 @@
+import { sha256 } from './ba/output-cache.mjs';
 import { planLiveVideos, videoSchema } from './ba/live-videos';
 import { globalMediaSchema, globalTrack } from './ba/global-tables';
 import {
@@ -21,7 +22,8 @@ import {
   planCharacters,
   type LiveCharacterModel,
 } from './ba/live-characters';
-import emotionSounds from '../playback/ba/emotion-sounds.json';
+import { liveEmotionSounds } from '../playback/ba/emotion-sounds';
+import { canonicalBaScriptLine } from '../playback/ba/script';
 import type { BaActorAsset } from '../playback/ba/types';
 import type { CompilerDiagnostic, Episode } from '../model';
 import { builtInEpisodeIds } from '../content';
@@ -96,6 +98,7 @@ export interface BaCatalogEntry {
 }
 
 export interface BaAssetPlanInput {
+  sha256?: string;
   pinnedId?: number;
   id: number;
   filename: string;
@@ -1755,6 +1758,7 @@ export function planBaChapterAssets(params: {
   };
   mediaCatalog: BaCatalogEntry[];
   bundleCatalog: BaCatalogEntry[];
+  movieSoundtracks?: ReadonlyMap<string, File>;
   soundPacks?: ReadonlyMap<
     string,
     { entry: BaCatalogEntry; member: string; clipName?: string }
@@ -1838,7 +1842,25 @@ export function planBaChapterAssets(params: {
     params.tables?.videos,
     region,
     prefix,
-    (paths) => findMediaEntry(mediaByPath, mediaByName, paths),
+    (paths) => {
+      // An explicitly selected movie track never substitutes for a BGM,
+      // voice or effect, even if the catalog contains a duplicate basename.
+      for (const path of paths) {
+        if (!path.endsWith('.ogg')) continue;
+        const key = path.split('/').at(-1)!.toLowerCase();
+        const file = params.movieSoundtracks?.get(key);
+        if (file)
+          return {
+            name: file.name,
+            bytes: file.size,
+            path,
+            assetType: 'media',
+            url: 'local://' + key,
+            crc: '0',
+          };
+      }
+      return findMediaEntry(mediaByPath, mediaByName, paths);
+    },
     addInput,
     { assets, missing, outputs },
   );
@@ -1987,10 +2009,15 @@ export function planBaChapterAssets(params: {
     const soundName = typeof row.Sound === 'string' ? row.Sound.trim() : '';
     const cues = [soundName];
     if (row.BGEffect === 3134544579) cues.push('UI_FX_BG_UnderFire');
-    for (const [, token] of String(row.ScriptKr ?? '').matchAll(
-      /;em;(\[[^\]\n]+\])/g,
-    ))
-      cues.push(emotionSounds[token as keyof typeof emotionSounds]);
+    for (const raw of String(row.ScriptKr ?? '').split('\n')) {
+      const [slot, action, token] = canonicalBaScriptLine(raw).split(';');
+      if (
+        /^#[1-5]$/.test(slot) &&
+        action === 'em' &&
+        Object.hasOwn(liveEmotionSounds, token)
+      )
+        cues.push(liveEmotionSounds[token]);
+    }
     for (const soundName of cues) {
       if (!soundName || seenSound.has(soundName)) continue;
       seenSound.add(soundName);
@@ -2132,6 +2159,7 @@ export function planBaChapterAssets(params: {
 }
 
 export interface DynamicBaImportOptions {
+  movieSoundtracks?: File[];
   fetchImpl?: typeof fetch;
   desktopFetch?: (
     url: string,
@@ -2294,7 +2322,16 @@ async function installDynamicBaChapter(
     signal.throwIfAborted();
   }
 
+  const movieSoundtracks = new Map<string, File>();
+  for (const file of options.movieSoundtracks ?? []) {
+    if (!/\.ogg$/i.test(file.name)) continue;
+    const key = file.name.toLowerCase();
+    if (movieSoundtracks.has(key))
+      throw Error('Select only one movie soundtrack named ' + file.name);
+    movieSoundtracks.set(key, file);
+  }
   const plan = planBaChapterAssets({
+    movieSoundtracks,
     group: recipe.group,
     region: recipe.region,
     gameVersion: recipe.gameVersion,
@@ -2309,6 +2346,34 @@ async function installDynamicBaChapter(
     bundleCatalog,
   });
 
+  const supplements = new Map<number, File>();
+  if (options.movieSoundtracks?.length) {
+    for (const input of plan.inputs) {
+      if (input.role !== 'video-sound') continue;
+      const file = movieSoundtracks.get(input.filename.toLowerCase());
+      if (!file) continue;
+      signal.throwIfAborted();
+      if (
+        !file.size ||
+        file.size > 64 * 1024 * 1024 ||
+        (await file.slice(0, 4).text()) !== 'OggS'
+      )
+        throw Error('Invalid Ogg soundtrack: ' + file.name);
+      // Keep receipts distinct for two same-size local edits of one movie.
+      input.sha256 = await sha256(new Uint8Array(await file.arrayBuffer()));
+      supplements.set(input.id, file);
+    }
+    const expected = plan.missing
+      .filter((m) => m.kind === 'movie-soundtrack')
+      .map((m) => m.reference);
+    if (!supplements.size || expected.length) {
+      throw Error(
+        expected.length
+          ? 'Choose the original soundtrack: ' + expected.join(', ')
+          : 'This story has no matching movie soundtrack.',
+      );
+    }
+  }
   const local = !!localFiles?.length;
   if (!local) {
     const missing = plan.missing.find(
@@ -2348,6 +2413,7 @@ async function installDynamicBaChapter(
   const result = await installBaRecipe(workerRecipe, signal, report, {
     local: local ? (input) => localByUrl.get(input.url) : undefined,
     prepare: desktopPrepare,
+    supplements,
   });
   await updateEpisodeDiagnostics(episode.id, [
     ...downloadDiagnostics,

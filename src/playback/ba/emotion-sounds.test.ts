@@ -32,6 +32,7 @@ it('distinguishes surprise audio from exclamation despite their shared sprite', 
       applyBaRow(initialBaState(), row(`3;yuuka;02\n#3;em;${emotion}`)),
     );
   expect(sounds('[?!]')).toEqual(['SFX_Emoticon_Motion_Surprise']);
+  expect(sounds('[딴생각]')).toEqual(['SFX_Emoticon_Motion_Think']);
   expect(sounds('[!]')).toEqual(['SFX_Emoticon_Motion_Exclaim']);
   expect(sounds('[...]')).toEqual(['SFX_Emoticon_Motion_Dot']);
   expect(sounds('unknown')).toEqual([]);

@@ -70,6 +70,13 @@ export default function DownloadPage() {
     );
   const ba = isBaImport(episode),
     desktop = !!window.onlystoryDesktop;
+  const acceptsSoundtracks =
+    dynamicBa &&
+    desktop &&
+    episode.dynamicSource?.kind === 'ba-live' &&
+    episode.dynamicSource.diagnostics?.some(
+      (d) => d.code === 'missing-movie-soundtrack',
+    );
   const installed = isInstalled(store.data, episode);
   const integrity = ba && store.data.installations?.[episode.id]?.baIntegrity;
   const href = readerUrl(
@@ -229,6 +236,45 @@ export default function DownloadPage() {
                 </>
               )}
             </>
+          )}
+        </section>
+      )}
+      {acceptsSoundtracks && (
+        <section className="acquisition-card" aria-labelledby="movie-tracks">
+          <h2 id="movie-tracks">{t('Movie soundtracks')}</h2>
+          <p>
+            {t(
+              'Choose the original Ogg files to include them when downloading this story again.',
+            )}
+          </p>
+          <ul>
+            {episode.dynamicSource?.diagnostics
+              ?.filter((d) => d.code === 'missing-movie-soundtrack')
+              .map((d) => (
+                <li key={d.detail}>{d.detail}</li>
+              ))}
+          </ul>
+          <label className="button">
+            <FolderOpen size={16} />
+            {t('Choose soundtracks and download')}
+            <input
+              type="file"
+              multiple
+              accept=".ogg"
+              className="sr-only"
+              disabled={busy}
+              onChange={(event) => {
+                const tracks = Array.from(event.target.files ?? []);
+                event.target.value = '';
+                if (tracks.length) store.download(episode, undefined, tracks);
+              }}
+            />
+          </label>
+          {installed && busy && (
+            <p role="status">{t(job.message || 'Downloading story')}</p>
+          )}
+          {installed && job?.status === 'failed' && (
+            <p role="alert">{job.error}</p>
           )}
         </section>
       )}

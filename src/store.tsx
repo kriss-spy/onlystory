@@ -136,7 +136,11 @@ interface Store {
   notice: Notice | null;
   dismiss: () => void;
   transfers: Record<string, Transfer>;
-  download: (episode: Episode, files?: File[]) => void;
+  download: (
+    episode: Episode,
+    files?: File[],
+    movieSoundtracks?: File[],
+  ) => void;
   cancel: (id: string) => void;
   remove: (episode: Episode | Episode[]) => void;
   removeDiscovered: (
@@ -489,7 +493,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
   const download = useCallback(
-    (catalogEpisode: Episode, originals?: File[]) => {
+    (
+      catalogEpisode: Episode,
+      originals?: File[],
+      movieSoundtracks?: File[],
+    ) => {
       let episode = catalogEpisode;
       if (
         episode.origin === 'game' &&
@@ -547,6 +555,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     ...progress,
                   },
                 })),
+              { movieSoundtracks },
             );
           } else if (isBaImport(episode)) {
             const { importBaChapter } = await import('./downloads/ba');

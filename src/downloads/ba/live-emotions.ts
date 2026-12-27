@@ -48,6 +48,8 @@ export function planLiveEmotions(
     for (const raw of String(row.ScriptKr ?? '').split('\n')) {
       const [command, action, token] = canonicalBaScriptLine(raw).split(';');
       if (action !== 'em' || !/^#[1-5]$/.test(command)) continue;
+      // The surprise overlay combines the exclamation and question sprites.
+      if (token === '[?!]' || token === '?!') required.add('Emoji_Question');
       const sprite = names[token as keyof typeof names];
       if (sprite)
         for (const piece of emotionComposition(sprite).pieces)

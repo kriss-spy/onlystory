@@ -100,6 +100,7 @@ async function nativeConvert(output, inputs, jobId) {
         id,
         output: output.url,
         visualOnly: output.visualOnly,
+        catalogVisual: output.catalogVisual,
         kind: output.kind === 'audio' ? 'concat-audio' : output.kind,
         inputs: inputs.map((bytes, i) => ({
           bytes,
@@ -600,7 +601,11 @@ export async function run({
         await putDirect(
           output,
           await nativeConvert(
-            output,
+            recipe.requireComplete &&
+              output.kind === 'video' &&
+              output.soundInput != null
+              ? { ...output, catalogVisual: true }
+              : output,
             await Promise.all(
               (
                 output.parts ?? [

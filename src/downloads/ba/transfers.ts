@@ -129,6 +129,7 @@ export async function downloadBaInputs(
   prepare: CatalogTransfer,
   signal: AbortSignal,
   report: (value: ImportProgress) => void,
+  supplements?: ReadonlyMap<number, File>,
 ) {
   const stop = new AbortController();
   const combined = AbortSignal.any([signal, stop.signal]);
@@ -145,7 +146,9 @@ export async function downloadBaInputs(
           while (next < inputs.length) {
             combined.throwIfAborted();
             const input = inputs[next++];
-            const item = await sharedTransfer(input, prepare, combined);
+            const item =
+              supplements?.get(input.id) ??
+              (await sharedTransfer(input, prepare, combined));
             combined.throwIfAborted();
             files.push(item);
             if ('buffer' in item) transfer.push(item.buffer.buffer);

@@ -37,7 +37,11 @@ for (const group of groups) {
       if (!/^[1-5]$/.test(command)) continue;
       const character = assets.characters?.[action];
       if (!character?.expressionNames || character.invisible) continue;
-      const resolution = resolveBaExpression(value, character.expressionNames);
+      const resolution = resolveBaExpression(
+        value,
+        character.expressionNames,
+        character.model,
+      );
       if (
         resolution.mode === 'hold' &&
         !expressionGaps.some(

@@ -1,4 +1,13 @@
 {
+  "Movie soundtracks": { "zh-CN": "影片音轨", "ja": "動画の音声" },
+  "Choose the original Ogg files to include them when downloading this story again.": {
+    "zh-CN": "选择原始 Ogg 文件，在重新下载此故事时加入音轨。",
+    "ja": "元の Ogg ファイルを選択すると、ストーリーの再ダウンロード時に音声が追加されます。"
+  },
+  "Choose soundtracks and download": {
+    "zh-CN": "选择音轨并下载",
+    "ja": "音声を選んでダウンロード"
+  },
   "Waiting for another story to finish importing": {
     "zh-CN": "正在等待另一篇故事导入完成",
     "ja": "別のストーリーのインポート完了を待っています"

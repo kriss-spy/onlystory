@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import labels from './background-effects.json';
 import metadata from './main-background-effects.json';
 import {
   mainAtmosphereBehindCharacters,
@@ -77,4 +78,13 @@ describe('official main-story atmosphere composition', () => {
         [row.Effect, row.Effect2].filter(Boolean),
       );
   });
+});
+
+it('renders the JP 10058100 snowstorm while keeping the flashback filter off actors', () => {
+  const plan = mainAtmospherePlan(4275758524)!;
+  expect(plan.names).toEqual(['BG_SnowStorm_Sound', 'BG_Filter_Flashback_BG']);
+  expect(labels[4275758524]).toBe(plan.names.join(' + '));
+  expect(plan.backgroundFilter).toContain('sepia(.18)');
+  expect(plan.characterFilter).toBe('');
+  expect(plan.finite).toBe(false);
 });

@@ -355,3 +355,31 @@ test('accepts whitespace around translated choice numbers without changing routi
     ],
   );
 });
+
+test('retains the standalone Global movie title without replacing a later translation', () => {
+  const movie = (title) =>
+    compileStory(
+      {
+        GroupId: 27,
+        content: [
+          row('#title;Watashitachi no Quest', title),
+          row('#hidemenu'),
+          row(
+            '#video;Scenario/Main/22000_MV_Video;Scenario/Main/22000_MV_Sound',
+          ),
+          row('#all;hide'),
+        ].map((r) => ({ ...r, GroupId: 27 })),
+      },
+      names,
+      { tolerant: true },
+    );
+  expectTitle(movie(''), 'Watashitachi no Quest');
+  expectTitle(movie('字幕'), '字幕');
+  function expectTitle(chapter, title) {
+    assert.equal(chapter.nodes[0].text.ja, title);
+    assert.equal(chapter.nodes[1].kind, 'video');
+    assert.ok(
+      !chapter.diagnostics?.some((d) => d.code === 'untranslated-dialogue'),
+    );
+  }
+});

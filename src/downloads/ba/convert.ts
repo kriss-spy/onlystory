@@ -3,6 +3,7 @@ import type { FFmpeg } from '@ffmpeg/ffmpeg';
 export interface MediaConversion {
   output: string;
   visualOnly?: boolean;
+  catalogVisual?: boolean;
   kind: 'video' | 'concat-audio';
   inputs: { bytes: Uint8Array<ArrayBuffer>; name: string }[];
 }
@@ -19,11 +20,26 @@ export async function convertBaMedia(
   // The desktop can convert a verified catalog movie without a pinned recipe.
   const liveMovie =
     job.kind === 'video' && /^\/private\/ba-(live|gl)\//.test(job.output);
-  if (liveMovie && job.visualOnly && window.onlystoryDesktop?.convertBaVisual) {
+  if (
+    liveMovie &&
+    (job.visualOnly || job.catalogVisual) &&
+    window.onlystoryDesktop?.convertBaVisual
+  ) {
     const result = await window.onlystoryDesktop.convertBaVisual(
       job.inputs[0].bytes,
     );
     signal.throwIfAborted();
+    // Keep the local soundtrack in the renderer. Copy the verified desktop
+    // video stream when muxing, avoiding a second full video transcode.
+    if (job.catalogVisual && job.inputs.length === 2)
+      return convertBrowserMedia(
+        {
+          ...job,
+          inputs: [{ bytes: result, name: 'visual.mp4' }, job.inputs[1]],
+        },
+        signal,
+        true,
+      );
     return result;
   }
   if (!liveMovie && window.onlystoryDesktop?.convertMedia) {
@@ -55,8 +71,12 @@ type BrowserJob =
       inputs: MediaConversion['inputs'];
     };
 
-function convertBrowserMedia(job: BrowserJob, signal: AbortSignal) {
-  const result = queue.then(() => runBrowserJob(job, signal));
+function convertBrowserMedia(
+  job: BrowserJob,
+  signal: AbortSignal,
+  copyVideo = false,
+) {
+  const result = queue.then(() => runBrowserJob(job, signal, copyVideo));
   queue = result.then(
     () => {},
     () => {},
@@ -64,7 +84,11 @@ function convertBrowserMedia(job: BrowserJob, signal: AbortSignal) {
   return result;
 }
 
-async function runBrowserJob(job: BrowserJob, signal: AbortSignal) {
+async function runBrowserJob(
+  job: BrowserJob,
+  signal: AbortSignal,
+  copyVideo: boolean,
+) {
   signal.throwIfAborted();
   const { FFmpeg } = await import('@ffmpeg/ffmpeg');
   const converter = (browserConverter ??= new FFmpeg());
@@ -100,13 +124,17 @@ async function runBrowserJob(job: BrowserJob, signal: AbortSignal) {
             ? ['-i', names[1], '-map', '0:v:0', '-map', '1:a:0']
             : ['-map', '0:v:0', '-map', '0:a?']),
         '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '18',
-        '-pix_fmt',
-        'yuv420p',
+        ...(copyVideo
+          ? ['copy']
+          : [
+              'libx264',
+              '-preset',
+              'veryfast',
+              '-crf',
+              '18',
+              '-pix_fmt',
+              'yuv420p',
+            ]),
         '-c:a',
         'aac',
         '-b:a',

@@ -239,6 +239,16 @@ requests and reopen them offline, prepare the desktop build and run
 See [desktop verification](standalone-app.md#blue-archive-release-coverage)
 for local media configuration.
 
+Some live chapters have a movie with a separate Ogg soundtrack. When the
+movie was installed without its audio, open the chapter's download page in
+the desktop app. Under **Movie soundtracks**, choose all the listed original
+Ogg files together. The app downloads the story again and combines each
+matching track with its movie locally. It does not upload the selected files.
+The importer checks each selected file's content hash before reuse, so a
+different recording with the same name and length cannot reuse stale video.
+Keep the originals for future repairs. This option does not replace missing
+background music or Unity scene assets.
+
 An online import must resolve required backgrounds and music and produce every
 planned output and model. The worker checks media references before publishing
 the scene. The installer then compares the saved chapter and scene, their media

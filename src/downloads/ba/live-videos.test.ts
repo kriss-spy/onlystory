@@ -7,10 +7,12 @@ function plan(
   id: string,
   names: string[],
   region: 'jp' | 'gl' = 'jp',
-  local = false,
+  local: boolean | 'sound-only' = false,
+  videos?: Record<string, unknown>[],
 ) {
   return planBaChapterAssets({
     group: 12345,
+    tables: { videos },
     region,
     characters: [],
     bundleCatalog: [],
@@ -21,7 +23,10 @@ function plan(
       assetType: 'media',
       bytes: 123,
       crc: '42',
-      url: (local ? 'local://' : 'https://example.invalid/') + name,
+      url:
+        (local === true || (local === 'sound-only' && name.endsWith('.ogg'))
+          ? 'local://'
+          : 'https://example.invalid/') + name,
     })),
   });
 }
@@ -114,4 +119,59 @@ it('allows a live movie only within the chapter and region', () => {
     url.replace('10000', '../10000'),
   ])
     expect(() => decode(path)).toThrow();
+});
+
+it.each([
+  ['kr', ['_KR', ''], '_KR'],
+  ['kr', [''], ''],
+  ['th', ['_KR', ''], ''],
+  ['tw', [''], ''],
+  ['en', ['_KR', ''], ''],
+] as const)(
+  'pairs a local Global %s movie with its listed recording',
+  (lang, sounds, expected) => {
+    const base = '104000_PV';
+    const video = base + '_Video_' + lang + '.mp4';
+    const p = plan(
+      '11002',
+      [video, ...sounds.map((s) => base + '_Sound' + s + '.ogg')],
+      'gl',
+      true,
+      [
+        {
+          Id: 11002,
+          VideoPath: [
+            'Scenario/Main/104000_PV_Video',
+            'Scenario/Main/104000_PV_Video',
+          ],
+          SoundPath: [
+            'Scenario/Main/104000_PV_Sound',
+            'Scenario/Main/104000_PV_Sound_KR',
+          ],
+        },
+      ],
+    );
+    const [out] = p.outputs;
+    expect(p.inputs[out.input].filename).toBe(video);
+    expect(p.inputs[out.soundInput!].filename).toBe(
+      base + '_Sound' + expected + '.ogg',
+    );
+    expect(p.missing).toEqual([]);
+  },
+);
+
+it('muxes a remote visual with a user-supplied soundtrack, including input zero', () => {
+  const p = plan(
+    '11012',
+    ['90002000_ED_Video_1.mp4', '90002000_ED_Sound_1.ogg'],
+    'jp',
+    'sound-only',
+  );
+  expect(p.inputs.map(({ role, url }) => [role, url])).toEqual([
+    ['video-sound', 'local://90002000_ED_Sound_1.ogg'],
+    ['video', 'https://example.invalid/90002000_ED_Video_1.mp4'],
+  ]);
+  expect(p.outputs[0]).toMatchObject({ input: 1, soundInput: 0 });
+  expect(p.outputs[0].visualOnly).toBeUndefined();
+  expect(p.missing).toEqual([]);
 });

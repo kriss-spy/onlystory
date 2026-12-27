@@ -4,15 +4,27 @@ import corrections from './source-corrections.json' with { type: 'json' };
 export function applyBaSourceCorrections<
   T extends {
     GroupId: number;
-    content: { ScriptKr: string; SelectionGroup?: number; Sound?: string }[];
+    content: {
+      ScriptKr: string;
+      TextJp?: string;
+      SelectionGroup?: number;
+      Sound?: string;
+    }[];
   },
 >(source: T): T {
   const scoped = corrections.filter(
     (correction) => correction.group === source?.GroupId,
   );
   const repairs = actorCueCorrections(source?.GroupId, source?.content);
-  // Kaho's final motion belongs to answer 3, before answer 4 starts.
   const rows = source?.content;
+  // Global's standalone movie retains its Latin-script title only in the
+  // title command. Keep the existing localized text if a new release adds it.
+  const movieTitle =
+    source?.GroupId === 27 &&
+    rows?.[0]?.ScriptKr === '#title;Watashitachi no Quest' &&
+    rows[0].TextJp === '' &&
+    rows[2]?.ScriptKr.startsWith('#video;Scenario/Main/22000_MV_Video;');
+  // Kaho's final motion belongs to answer 3, before answer 4 starts.
   const kaho =
     source?.GroupId === 1006505 &&
     rows[55]?.SelectionGroup === 3 &&
@@ -22,8 +34,11 @@ export function applyBaSourceCorrections<
   const trimSound = rows?.some(
     (r) => typeof r?.Sound === 'string' && r.Sound !== r.Sound.trim(),
   );
-  if (!scoped.length && !repairs.length && !kaho && !trimSound) return source;
+  if (!scoped.length && !repairs.length && !kaho && !trimSound && !movieTitle)
+    return source;
   const copy = structuredClone(source);
+  if (movieTitle)
+    copy.content[0].TextJp = rows[0].ScriptKr.slice('#title;'.length);
   if (kaho) copy.content[56].SelectionGroup = 3;
   if (trimSound)
     for (const row of copy.content)

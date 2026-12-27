@@ -790,5 +790,59 @@
     "ScrollTime": 0,
     "ScrollFrom": 0,
     "ScrollTo": 0
+  },
+  "3861608420": {
+    "Name": 3861608420,
+    "Effect": "BG_Dust_L",
+    "Effect2": "BG_Mist_L",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "572912748": {
+    "Name": 572912748,
+    "Effect": "BG_Mist_L",
+    "Effect2": "BG_Dust_L",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "4142393986": {
+    "Name": 4142393986,
+    "Effect": "BG_FocusLine",
+    "Effect2": "BG_Fire",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "4076616893": {
+    "Name": 4076616893,
+    "Effect": "Shader_Night_Vision",
+    "Effect2": "BG_Film_Grain_notone",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "2300570897": {
+    "Name": 2300570897,
+    "Effect": "BG_BigDust_L",
+    "Effect2": "BG_FocusLine",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
+  },
+  "4275758524": {
+    "Name": 4275758524,
+    "Effect": "BG_SnowStorm_Sound",
+    "Effect2": "BG_Filter_Flashback_BG",
+    "Scroll": "None_",
+    "ScrollTime": 0,
+    "ScrollFrom": 0,
+    "ScrollTo": 0
   }
 }

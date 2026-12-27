@@ -356,3 +356,55 @@ it('retries the preferred packing index after a legacy fallback', async () => {
     packing,
   ]);
 });
+
+it('keeps selected movie audio local and identifies it by content, without relaxing online verification', async () => {
+  desktop();
+  vi.mocked(catalog.getDynamicRecipe).mockImplementation((id) => ({
+    ...recipe(id),
+    cachedSource: {
+      GroupId: Number(id),
+      content: [{ ScriptKr: '#video;Scenario/Main/Test_Video', TextJp: '' }],
+    },
+  }));
+  const Table = Object.fromEntries(
+    ['Video.mp4', 'Sound.ogg'].map((suffix, i) => [
+      suffix,
+      { path: 'Scenario/Main/Test_' + suffix, Bytes: 8, Crc: i + 1 },
+    ]),
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ Table })),
+  );
+  for (const suffix of ['one', 'two']) {
+    const track = new File(['OggS' + suffix], 'Test_Sound.ogg');
+    await chapter(9, { movieSoundtracks: [track] });
+    expect(install).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        requireComplete: true,
+        inputs: [
+          expect.objectContaining({
+            role: 'video-sound',
+            sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+          }),
+          expect.objectContaining({
+            role: 'video',
+            url: expect.stringMatching(/^https:/),
+          }),
+        ],
+        outputs: [expect.objectContaining({ input: 1, soundInput: 0 })],
+      }),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ supplements: new Map([[0, track]]) }),
+    );
+  }
+  expect(install.mock.calls[0][0]).not.toEqual(install.mock.calls[1][0]);
+  await expect(
+    chapter(9, { movieSoundtracks: [new File(['OggS'], 'other.ogg')] }),
+  ).rejects.toThrow('Test_Sound.ogg');
+  await expect(
+    chapter(9, { movieSoundtracks: [new File(['bad'], 'Test_Sound.ogg')] }),
+  ).rejects.toThrow('Invalid Ogg');
+  expect(install).toHaveBeenCalledTimes(2);
+});

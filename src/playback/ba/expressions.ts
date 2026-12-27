@@ -23,6 +23,18 @@ export function resolveBaExpression(
     (name) => name.toLowerCase() === requested.toLowerCase(),
   );
   if (match) return { mode: 'animation' as const, animation: match };
+  // Wakamo and Atsuko use a masked base pose. Their unmasked S2 bank
+  // starts at S2_01, whose attachment timeline selects the skeleton's
+  // setup face (01_normal). Using base 00 here would restore the mask.
+  if (
+    requested.toLowerCase() === 's2_00' &&
+    model &&
+    /^(wakamo|atsuko)_spr$/i.test(model) &&
+    animations.includes('S2_01') &&
+    animations.includes('00') &&
+    animations.includes('01')
+  )
+    return { mode: 'neutral' as const, animation: 'S2_01' };
   // Some rows omit a leading zero or include one extra. Prefer an exact
   // skeleton name and never invent an animation or change expression banks.
   if (/^(?:\d|0\d\d)$/.test(requested)) {

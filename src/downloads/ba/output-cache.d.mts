@@ -1,4 +1,5 @@
 import type { BaOriginal, BaRecipe } from '../ba-catalog';
+export function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string>;
 export interface ReusedBaFile {
   url: string;
   bytes: number;

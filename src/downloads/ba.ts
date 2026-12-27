@@ -123,6 +123,7 @@ export async function installBaRecipe(
   source: {
     local?: (input: BaInput) => File | undefined;
     prepare?: CatalogTransfer;
+    supplements?: ReadonlyMap<number, File>;
   },
 ): Promise<Installation> {
   const localLive = !!recipe.inlineSource && !!source.local;
@@ -155,7 +156,13 @@ export async function installBaRecipe(
         }),
         transfer: [],
       }
-    : await downloadBaInputs(inputs, source.prepare, signal, report);
+    : await downloadBaInputs(
+        inputs,
+        source.prepare,
+        signal,
+        report,
+        source.supplements,
+      );
   return commitStage(
     { recipe, inputs, reusedFiles, total, ...prepared },
     signal,

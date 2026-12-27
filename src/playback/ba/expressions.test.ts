@@ -83,3 +83,44 @@ it('keeps unknown portraits and empty or banked sets unresolved', () => {
   );
   expect(resolveBaExpression('01', ['Talk_01']).mode).toBe('hold');
 });
+
+it.each(['Wakamo_spr', 'atsuko_spr'])(
+  'keeps the unmasked setup face in the S2 bank for %s',
+  (model) => {
+    const animations = ['00', '01', 'Idle_01', 'S2_01', 'S2_03', 'S2_99'];
+    expect(resolveBaExpression('S2_00', animations, model)).toEqual({
+      mode: 'neutral',
+      animation: 'S2_01',
+    });
+    expect(
+      resolveBaExpression('S2_00', [...animations, 'S2_00'], model),
+    ).toEqual({
+      mode: 'animation',
+      animation: 'S2_00',
+    });
+    expect(resolveBaExpression('S2_00', ['00', '01'], model).mode).toBe('hold');
+    expect(resolveBaExpression('99', animations, model).mode).toBe('hold');
+    expect(resolveBaExpression('S2_00', animations, 'ch0159_spr').mode).toBe(
+      'hold',
+    );
+    const assets = {
+      characters: { actor: { model, expressionNames: animations } },
+    } as unknown as BaAssets;
+    const row = {
+      row: 0,
+      BGName: 0,
+      BGMId: 0,
+      BGEffect: 0,
+      ScriptKr: '3;actor;S2_03',
+      TextJp: '',
+    } as BaRow;
+    const before = applyBaRow(initialBaState(), row, assets);
+    const after = applyBaRow(
+      before,
+      { ...row, ScriptKr: '3;actor;S2_00' },
+      assets,
+    );
+    expect(after.actors.actor.face).toBe('S2_01');
+    expect(after.actors.actor.requestedFace).toBe('S2_00');
+  },
+);

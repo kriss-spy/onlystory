@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { zipSync } from 'fflate';
 import { planBaChapterAssets } from '../ba-live';
 import { run } from './worker.mjs';
+import { liveSoundPacks } from './live-sounds';
 import { encodePng } from './png.mjs';
 
 vi.mock('unity-asset-reader-texture', () => ({
@@ -146,4 +147,49 @@ it('does not request the emoji atlas for procedural background layers', () => {
     rows: [{ BGEffect: 866423043 }, { BGEffect: 880081110 }],
   });
   expect(plan.inputs).toEqual([]);
+});
+
+it.each([80000022, 80000058])(
+  'plans the Think bubble and its original sound in %i',
+  (group) => {
+    const name = 'SFX_Emoticon_Motion_Think';
+    const bundleCatalog = [
+      entry,
+      {
+        ...entry,
+        url: 'local://audio.zip',
+        memberPaths: [
+          'prologdepengroup-assets-_mx-addressableasset-audio-_mxprolog-2025-07-02_assets_all_254036561.bundle',
+        ],
+      },
+    ];
+    const plan = planBaChapterAssets({
+      ...base,
+      group,
+      rows: [{ ScriptKr: '#3;em;[딴생각]\n#3;greeting' }],
+      bundleCatalog,
+      soundPacks: liveSoundPacks(bundleCatalog),
+    });
+    expect(plan.assets.emotions.Emoji_Balloon_T).toBeTruthy();
+    expect(plan.assets.sounds[name]).toBeTruthy();
+    expect(plan.outputs).toContainEqual(
+      expect.objectContaining({ kind: 'vorbis', name }),
+    );
+    expect(plan.missing).toEqual([]);
+  },
+);
+
+it('includes both surprise sprites and resolves the short uppercase cue', () => {
+  const plan = planBaChapterAssets({
+    ...base,
+    rows: [{ ScriptKr: '#1;EM;?!' }],
+  });
+  expect(Object.keys(plan.assets.emotions).sort()).toEqual([
+    'Emoji_Exclamation',
+    'Emoji_Question',
+  ]);
+  expect(plan.missing).toContainEqual({
+    kind: 'sound',
+    reference: 'SFX_Emoticon_Motion_Surprise',
+  });
 });

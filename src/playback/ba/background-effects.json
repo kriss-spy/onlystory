@@ -87,5 +87,11 @@
   "4165516611": "Shader_Night_Vision + BG_Filter_Flashback",
   "387486553": "BG_Ash_Black",
   "1785674451": "BG_Ash_Black_2",
-  "3388213932": "BG_Ash_Gray_2"
+  "3388213932": "BG_Ash_Gray_2",
+  "3861608420": "BG_Dust_L + BG_Mist_L",
+  "572912748": "BG_Mist_L + BG_Dust_L",
+  "4142393986": "BG_FocusLine + BG_Fire",
+  "4076616893": "Shader_Night_Vision + BG_Film_Grain_notone",
+  "2300570897": "BG_BigDust_L + BG_FocusLine",
+  "4275758524": "BG_SnowStorm_Sound + BG_Filter_Flashback_BG"
 }
