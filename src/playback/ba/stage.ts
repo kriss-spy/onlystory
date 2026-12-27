@@ -195,7 +195,11 @@ export class BaStage {
     this.reduced = reduced;
     this.textSpeed = textSpeed;
   }
-  show(state: BaState, instant = false) {
+  private incomingTransition(row: BaRow | undefined, instant: boolean) {
+    if (instant || this.reduced || !row?.Transition) return;
+    return this.assets.transitions[row.Transition];
+  }
+  show(state: BaState, instant = false, row?: BaRow) {
     if (instant) this.exits.clear();
     if (!instant && this.state)
       for (const actor of Object.values(this.state.actors)) {
@@ -213,11 +217,15 @@ export class BaStage {
       }
     this.state = state;
     this.changedAt = this.clock;
-    this.overlay.style.backgroundImage =
-      this.spineBackground?.diagnostics.active &&
-      this.spineBackground.diagnostics.active !== state.background
-        ? `url("${this.spineBackground.capture()}")`
-        : this.background.style.backgroundImage;
+    let previousImage = this.background.style.backgroundImage;
+    const active = this.spineBackground?.diagnostics.active;
+    if (this.spineBackground && active && active !== state.background) {
+      // A solid transition immediately replaces the entire overlay background.
+      const incoming = this.incomingTransition(row, instant)?.TransitionIn;
+      if (typeof incoming !== 'string' || incoming === 'bgoverlap')
+        previousImage = `url("${this.spineBackground.capture()}")`;
+    }
+    this.overlay.style.backgroundImage = previousImage;
     this.overlay.style.backgroundSize = 'cover';
     this.overlay.style.backgroundPosition = 'center';
     const image = this.images.get(state.background);
@@ -281,8 +289,7 @@ export class BaStage {
       .join(',');
   }
   transition(row: BaRow, instant: boolean) {
-    if (instant || this.reduced || !row.Transition) return 0;
-    const transition = this.assets.transitions[row.Transition];
+    const transition = this.incomingTransition(row, instant);
     if (!transition) return 0;
     for (const animation of this.overlay.getAnimations()) animation.cancel();
     this.overlay.style.clipPath = 'none';

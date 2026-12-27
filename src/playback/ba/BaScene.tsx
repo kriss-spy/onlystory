@@ -254,7 +254,7 @@ export default function BaScene({
           if (fade) await wait(fade);
         }
         state = applyBaRow(state, sceneRow(row), program.assets);
-        player.stage.show(baSceneText(state, p), instant);
+        player.stage.show(baSceneText(state, p), instant, row);
         player.stage.moveCamera(row, instant);
         if (!silent) {
           player.audio?.setMusic(state.music);
