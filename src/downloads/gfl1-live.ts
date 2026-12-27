@@ -7,7 +7,11 @@ import { compileScript } from '../../scripts/gfl1-story.mjs';
 import gfl1ReleaseDates from '../../scripts/gfl1-release-dates.json';
 import gfl1EventTypes from '../../scripts/gfl1-event-types.json';
 import { builtInEpisodeIds } from '../content';
-import { extractAcbStreams, findAcbStream } from './gfl1/cri-acb';
+import {
+  extractAcbStreams,
+  findAcbStream,
+  type AcbCueStream,
+} from './gfl1/cri-acb';
 import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
@@ -465,6 +469,10 @@ type DesktopFetchFn = (
 type ReadCatalogAssetFn = (
   spec: DesktopCatalogAssetSpec,
 ) => Promise<Uint8Array<ArrayBuffer>>;
+type ConvertAudioFn = (
+  format: 'hca' | 'adx',
+  bytes: Uint8Array<ArrayBuffer>,
+) => Promise<Uint8Array<ArrayBuffer>>;
 
 type ByteProgress = (received: number, expected: number) => void;
 class Gfl1TimeoutError extends Error {
@@ -599,6 +607,21 @@ interface BundleLoad {
 }
 const inFlightBundleLoads = new Map<string, BundleLoad>();
 const sessionAcbCache = new Map<string, ReturnType<typeof extractAcbStreams>>();
+// Remember only output URLs. Neither an evicted bank nor a replaced desktop
+// converter should stay alive because another chapter might use its audio.
+let sessionAudioUrls = new WeakMap<
+  ConvertAudioFn,
+  WeakMap<AcbCueStream, string>
+>();
+
+function nativeAudioUrlsFor(convert: ConvertAudioFn) {
+  let urls = sessionAudioUrls.get(convert);
+  if (!urls) {
+    urls = new WeakMap();
+    sessionAudioUrls.set(convert, urls);
+  }
+  return urls;
+}
 
 let activeGfl1Chapters = 0;
 const chapterQueue: (() => void)[] = [];
@@ -668,6 +691,7 @@ export function clearGfl1SessionCaches(): void {
   sessionTextureUrls.clear();
   inFlightBundleLoads.clear();
   sessionAcbCache.clear();
+  sessionAudioUrls = new WeakMap();
 }
 
 interface SerializedResourceIndex {
@@ -1226,10 +1250,7 @@ export async function downloadDynamicGfl1Chapter(
     fetchImpl?: FetchFn;
     desktopFetch?: DesktopFetchFn;
     readCatalogAsset?: ReadCatalogAssetFn;
-    convertAudio?: (
-      format: 'hca' | 'adx',
-      bytes: Uint8Array<ArrayBuffer>,
-    ) => Promise<Uint8Array<ArrayBuffer>>;
+    convertAudio?: ConvertAudioFn;
   },
 ): Promise<string[]> {
   return withGfl1ChapterSlot(signal, async () => {
@@ -1249,6 +1270,7 @@ export async function downloadDynamicGfl1Chapter(
       (typeof window !== 'undefined'
         ? window.onlystoryDesktop?.convertAudio
         : undefined);
+    const nativeUrls = nativeAudio && nativeAudioUrlsFor(nativeAudio);
 
     const recipe = getDynamicRecipe(episode.id);
     const gfl1Recipe = recipe?.kind === 'gfl1-live' ? recipe : undefined;
@@ -1626,15 +1648,19 @@ export async function downloadDynamicGfl1Chapter(
           const browserUrl = nativeAudio
             ? undefined
             : `/private/gfl1/audio/web-v1-${(await sha256Hex(stream.bytes)).slice(0, 20)}.ogg`;
-          let audioUrl = browserUrl;
+          let audioUrl = browserUrl ?? nativeUrls?.get(stream);
           if (!audioUrl || !(await cache.match(audioUrl))) {
+            signal.throwIfAborted();
             // Worker writes transfer ownership. Never detach the shared bank.
             const input = new Uint8Array(stream.bytes);
             const ogg = nativeAudio
               ? await nativeAudio(stream.format, input)
               : await convertBrowserAudio(stream.format, input, signal);
             signal.throwIfAborted();
-            audioUrl ??= `/private/gfl1/audio/${(await sha256Hex(ogg)).slice(0, 20)}.ogg`;
+            // After eviction a fresh encode can have different output bytes.
+            audioUrl =
+              browserUrl ??
+              `/private/gfl1/audio/${(await sha256Hex(ogg)).slice(0, 20)}.ogg`;
             if (browserUrl || !(await cache.match(audioUrl)))
               await cache.put(
                 audioUrl,
@@ -1646,6 +1672,8 @@ export async function downloadDynamicGfl1Chapter(
                 }),
               );
           }
+          signal.throwIfAborted();
+          nativeUrls?.set(stream, audioUrl);
           if (job.kind === 'bgm') audio[job.cue] = audioUrl;
           else sfx[job.cue] = audioUrl;
           cachedFiles.add(audioUrl);
