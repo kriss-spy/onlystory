@@ -7,6 +7,7 @@ export function applyBaSourceCorrections<
     content: {
       ScriptKr: string;
       TextJp?: string;
+      TextEn?: string;
       SelectionGroup?: number;
       Sound?: string;
     }[];
@@ -45,6 +46,11 @@ export function applyBaSourceCorrections<
       if (typeof row.Sound === 'string') row.Sound = row.Sound.trim();
   for (const { row, from, to } of repairs) {
     const target = copy.content[row];
+    // Keep a command-only row so source indexes and translation alignment survive.
+    if (to === '') {
+      target.TextJp = '';
+      if ('TextEn' in target) target.TextEn = '';
+    }
     target.ScriptKr = target.ScriptKr.split('\n')
       .map((line) => (line === from ? to : line))
       .join('\n');

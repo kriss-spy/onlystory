@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { compileBaScenes, compileBaSceneSteps } from './ba-scenes.mjs';
 import { baSourceGaps } from '../src/playback/ba/source-gaps.ts';
 import { compileStory } from './ba-story.mjs';
+import { localizeBaChapter } from './ba-localization.mjs';
 import {
   TextureAtlas,
   AtlasAttachmentLoader,
@@ -556,4 +557,108 @@ test('a timeline recording must be inventoried in this chapter, and interactive 
   const program = compile(url, [{ url }]);
   assert.equal(program.diagnostics[0].code, 'noninteractive-cutscene');
   assert.equal(program.steps[0].rows[0].ScriptKr, source.content[0].ScriptKr);
+});
+
+test('recorded client face holds preserve dialogue and motion only on the verified branch', () => {
+  for (const [
+    GroupId,
+    row,
+    SelectionGroup,
+    slot,
+    actor,
+    previous,
+    face,
+    model,
+  ] of [
+    [10000090, 54, 0, 4, '이즈나 무소속', '01', '61', 'izuna_spr'],
+    [1300805, 5, 0, 3, '세리카', '08', '21', 'serika_spr'],
+    [1601002, 30, 4, 4, '히비키', '02', '21', 'hibiki_spr'],
+    [80000119, 48, 0, 3, '시로코 테러', '02', '91', 'CH0263_spr'],
+  ]) {
+    const content = Array.from({ length: row + 1 }, () => ({
+      ScriptKr: '',
+      SelectionGroup: 0,
+    }));
+    const prefix = slot + ';' + actor + ';';
+    content[row - 1] = {
+      SelectionGroup,
+      ScriptKr: prefix + previous + ';before',
+    };
+    const original = prefix + face + ';dialogue\n#' + slot + ';m3';
+    content[row] = { SelectionGroup, ScriptKr: original };
+    const expressionNames = [previous];
+    const compile = () =>
+      compileBaScenes(
+        { GroupId, content },
+        { id: String(GroupId), nodes: [{ id: 'current', source: { row } }] },
+        {
+          version: 1,
+          region: 'JP',
+          characters: { [actor]: { model, expressionNames } },
+        },
+        { tolerant: true },
+      );
+    const scene = compile();
+    assert.equal(scene.diagnostics, undefined);
+    assert.equal(scene.warnings, undefined);
+    assert.equal(
+      scene.steps[0].rows.at(-1).ScriptKr,
+      prefix + ';dialogue\n#' + slot + ';m3',
+    );
+    assert.equal(content[row].ScriptKr, original);
+    content[row - 1].SelectionGroup++;
+    assert.equal(compile().diagnostics[0].code, 'unknown-expression');
+    content[row - 1].SelectionGroup--;
+    expressionNames.push(face);
+    assert.equal(compile().steps[0].rows.at(-1).ScriptKr, original);
+  }
+});
+
+test('Seia skips the malformed line in both locales without shifting source IDs', () => {
+  const GroupId = 1011003;
+  const content = Array.from({ length: 49 }, () => ({
+    GroupId,
+    SelectionGroup: 0,
+    ScriptKr: '',
+    TextJp: '',
+    TextEn: '',
+  }));
+  const names = {
+    DataList: [{ NameKR: '세이아', NameJP: 'セイア', NameEN: 'Seia' }],
+  };
+  const malformed =
+    '3;세이아;012모처럼의 깜짝선물을 드릴 생각에, 저도 조금은 들떴었는데 말이에요.';
+  for (const [i, ScriptKr] of [
+    '3;세이아;99;before',
+    malformed,
+    '3;세이아;04;after',
+  ].entries())
+    Object.assign(content[46 + i], {
+      ScriptKr,
+      TextJp: 'ja' + i,
+      TextEn: 'en' + i,
+    });
+  const source = { GroupId, content };
+  const chapter = compileStory(source, names);
+  localizeBaChapter(chapter, source, source, names);
+  assert.equal(chapter.nodes[0].next, '1011003:48');
+  assert.equal(chapter.nodes[1].text.en, 'en2');
+  assert.equal(chapter.coverage.sourceRows, 49);
+  assert.equal(chapter.rows[47].kind, 'command');
+  const scene = compileBaScenes(source, chapter, {
+    version: 1,
+    region: 'JP',
+    characters: { 세이아: { expressionNames: ['99', '04'] } },
+  });
+  assert.deepEqual(
+    scene.steps[1].rows.map((r) => r.row),
+    [47, 48],
+  );
+  assert.equal(scene.steps[1].rows[0].ScriptKr, '');
+  assert.equal(scene.steps[1].rows[0].TextJp, '');
+  assert.equal(scene.rowLocales.en[47], '');
+  assert.equal(content[47].ScriptKr, malformed);
+  assert.equal(content[47].TextEn, 'en1');
+  content[47].ScriptKr = '3;세이아;01;corrected';
+  assert.equal(compileStory(source, names).nodes[0].next, '1011003:47');
 });

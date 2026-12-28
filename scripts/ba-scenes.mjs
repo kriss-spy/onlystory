@@ -49,6 +49,42 @@ function misplacedEffectTitles(group, rows) {
   }));
 }
 
+// These client recordings show the preceding face staying on screen.
+// An empty expression field retains that pose, including during replay.
+const verifiedFaceHolds = new Map([
+  // group, row, branch, placement, previous face, missing face, model
+  [10000090, [54, 0, '4;이즈나 무소속', '01', '61', 'izuna_spr']], // CzgH_3jcQk0 2:02
+  [1300805, [5, 0, '3;세리카', '08', '21', 'serika_spr']], // _jqpdffi3fM 0:15
+  [1601002, [30, 4, '4;히비키', '02', '21', 'hibiki_spr']], // 5bYGptRnXRw 1:05
+  [80000119, [48, 0, '3;시로코 테러', '02', '91', 'CH0263_spr']], // DVYylqPDGvY 1:09
+]);
+
+function verifiedFaceHold(source, characters) {
+  const cue = verifiedFaceHolds.get(source.GroupId);
+  if (!cue) return;
+  const [row, branch, placement, previous, missing, model] = cue;
+  const before = source.content[row - 1];
+  const current = source.content[row];
+  const actor = characters?.[placement.split(';')[1]];
+  const from = placement + ';' + missing + ';';
+  if (
+    before?.SelectionGroup === branch &&
+    current?.SelectionGroup === branch &&
+    before.ScriptKr.startsWith(placement + ';' + previous + ';') &&
+    current.ScriptKr.startsWith(from) &&
+    actor?.model === model &&
+    actor.expressionNames?.includes(previous) &&
+    resolveBaExpression(missing, actor.expressionNames, model).mode === 'hold'
+  )
+    return {
+      group: source.GroupId,
+      row,
+      from,
+      to: placement + ';;',
+      evidence: 'The client retains the preceding expression ' + previous + '.',
+    };
+}
+
 export function compileBaScenes(source, chapter, assets, options = {}) {
   const tolerant = options?.tolerant === true;
   const diagnostics = [];
@@ -68,6 +104,17 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
     ...actorCueCorrections(source.GroupId, source.content),
   ];
   source = applyBaSourceCorrections(source);
+  const hold = verifiedFaceHold(source, assets.characters);
+  if (hold) {
+    sourceCorrections.push(hold);
+    const content = source.content.slice();
+    const row = content[hold.row];
+    content[hold.row] = {
+      ...row,
+      ScriptKr: row.ScriptKr.replace(hold.from, hold.to),
+    };
+    source = { ...source, content };
+  }
   if (titles.length) {
     const content = source.content.slice();
     for (const { row, to } of titles)

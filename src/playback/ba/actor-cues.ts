@@ -40,15 +40,36 @@ const delimiters: Record<number, [string, string]> = {
   1004305: ['3;와카모 수영복ND;S2_11……!', '3;와카모 수영복ND;S2_11;……!'],
   10059030: ['4사요;07;', '4;사요;07;'],
   1014305: ['3;슌 수영복02;', '3;슌 수영복;02;'],
-  1011003: ['3;세이아;012모처럼', '3;세이아;012;모처럼'],
   2001005: ['1;노도카 온천ND;21그런데', '1;노도카 온천ND;21;그런데'],
   2300706: ['3;하나코;03……다시', '3;하나코;03;……다시'],
   90001170: ['3;케이;15무지를', '3;케이;15;무지를'],
 };
 export function actorCueCorrections(
   group: number,
-  content: { ScriptKr: string }[],
+  content: { ScriptKr: string; SelectionGroup?: number }[],
 ) {
+  // Both clients advance directly from 46 to 48 (DFENukKU4Dw 1:37,
+  // YkRVMSb8V1A 8:02). Inserting a separator adds an extra passage.
+  if (group === 1011003) {
+    const row = 47;
+    const from = content[row]?.ScriptKr;
+    if (
+      from ===
+        '3;세이아;012모처럼의 깜짝선물을 드릴 생각에, 저도 조금은 들떴었는데 말이에요.' &&
+      content[row].SelectionGroup === 0 &&
+      content[row - 1]?.ScriptKr.startsWith('3;세이아;99;') &&
+      content[row + 1]?.ScriptKr.startsWith('3;세이아;04;')
+    )
+      return [
+        {
+          group,
+          row,
+          from,
+          to: '',
+          evidence: 'The client skips this malformed Seia dialogue row.',
+        },
+      ];
+  }
   const cues = replacements[group];
   const delimiter = delimiters[group];
   if (!cues && !delimiter) return [];

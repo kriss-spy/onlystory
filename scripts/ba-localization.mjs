@@ -128,6 +128,6 @@ export function localizeBaChapter(chapter, source, english, characters) {
     };
   }
   // Command-only caption and location rows also need a real translation.
-  chapter.rowLocales = { en: english.content.map((row) => row.TextEn ?? '') };
+  chapter.rowLocales = { en: corrected.content.map((row) => row.TextEn ?? '') };
   return chapter;
 }
