@@ -3,7 +3,24 @@ import { createRequire } from 'node:module';
 import { test, expect } from '@playwright/test';
 import { emptyData } from '../src/model';
 
-test.use({ serviceWorkers: 'allow' });
+test.use({
+  serviceWorkers: 'allow',
+  // The scene initializes Spine before showing the recording or subtitles.
+  // Headless Chromium on GPU-less CI hosts needs a software WebGL context.
+  ...(process.env.CI &&
+    process.platform === 'linux' &&
+    process.getuid?.() === 0 && {
+      launchOptions: {
+        args: [
+          '--use-angle=swiftshader',
+          '--enable-webgl',
+          '--enable-unsafe-swiftshader',
+          '--ignore-gpu-blocklist',
+          '--disable-gpu-sandbox',
+        ],
+      },
+    }),
+});
 
 test('imports a local timeline recording, plays offline and retains the next missing barrier', async ({
   page,
