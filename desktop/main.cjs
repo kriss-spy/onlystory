@@ -296,7 +296,9 @@ else {
             message: `Update to Onlystory ${update.version}?`,
             detail: installer
               ? 'Onlystory will close and open the unsigned Windows installer from GitHub.'
-              : 'Onlystory will restart using the new copy beside your current app. Keep using that copy for future launches.',
+              : kind === 'linux'
+                ? 'Onlystory will restart from a new folder. If ~/.local/bin/onlystory links to this copy, it will switch to the new one. Update other shortcuts manually.'
+                : 'Onlystory will restart using the new copy beside your current app. Keep using that copy for future launches.',
             buttons: [
               installer ? 'Open installer' : 'Restart and update',
               'Cancel',

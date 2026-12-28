@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  readlink,
+  realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -216,7 +220,7 @@ test('portable update copies beside the original and refuses to overwrite existi
 });
 
 test(
-  'Linux extracts a verified archive beside the old application and cleans invalid extractions',
+  'Linux switches the launcher after each valid extraction and preserves it on failure',
   { skip: process.platform !== 'linux' },
   async (t) => {
     const root = await mkdtemp(path.join(tmpdir(), 'onlystory linux '));
@@ -225,6 +229,10 @@ test(
     await mkdir(previous);
     const exe = path.join(previous, 'onlystory-desktop');
     await writeFile(exe, 'previous executable');
+    const bin = path.join(root, '.local', 'bin');
+    await mkdir(bin, { recursive: true });
+    const launcher = path.join(bin, 'onlystory');
+    await symlink(path.relative(bin, exe), launcher);
     const folder = 'Onlystory-' + version + '-linux-x64';
     const source = path.join(root, folder);
     await mkdir(source);
@@ -233,19 +241,82 @@ test(
     const { options, server, asset } = await fixture(t, 'linux', archive());
     const invalid = await downloadUpdate(options);
     const before = await readdir(root);
-    await assert.rejects(prepareInstall(invalid, { exe }));
+    await assert.rejects(prepareInstall(invalid, { exe, home: root }));
     assert.deepEqual(await readdir(root), before);
-    await writeFile(path.join(source, 'onlystory-desktop'), 'candidate', {
-      mode: 0o755,
-    });
-    server.body = archive();
-    asset.digest =
-      'sha256:' + createHash('sha256').update(server.body).digest('hex');
-    asset.size = server.body.length;
-    const next = await prepareInstall(await downloadUpdate(options), { exe });
+    assert.equal(await realpath(launcher), exe);
+    async function candidate(label) {
+      await writeFile(
+        path.join(source, 'onlystory-desktop'),
+        `#!/bin/sh\necho ${label}\n`,
+        { mode: 0o755 },
+      );
+      server.body = archive();
+      asset.digest =
+        'sha256:' + createHash('sha256').update(server.body).digest('hex');
+      asset.size = server.body.length;
+      return downloadUpdate(options);
+    }
+    const launch = () => execFileSync(launcher, { encoding: 'utf8' }).trim();
+    const update = await candidate('first');
+    const next = await prepareInstall(update, { exe, home: root });
     assert.equal(path.dirname(path.dirname(next)), root);
     assert.notEqual(path.dirname(next), source);
-    assert.equal(await readFile(next, 'utf8'), 'candidate');
     assert.equal(await readFile(exe, 'utf8'), 'previous executable');
+    assert.equal(await realpath(launcher), next);
+    assert.equal(launch(), 'first');
+
+    const second = await candidate('second');
+    if (process.getuid() !== 0) {
+      const installed = await readdir(root);
+      await chmod(bin, 0o555);
+      try {
+        await assert.rejects(
+          prepareInstall(second, { exe: next, home: root }),
+          { code: 'EACCES' },
+        );
+        assert.deepEqual(await readdir(root), installed);
+        assert.equal(launch(), 'first');
+      } finally {
+        await chmod(bin, 0o755);
+      }
+    }
+    const newer = await prepareInstall(second, { exe: next, home: root });
+    assert.notEqual(newer, next);
+    assert.equal(await realpath(launcher), newer);
+    assert.equal(launch(), 'second');
+    assert.deepEqual(await readdir(bin), ['onlystory']);
+  },
+);
+
+test(
+  'Linux leaves missing, custom and unrelated launchers alone',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const home = await mkdtemp(path.join(tmpdir(), 'onlystory linux '));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const bin = path.join(home, '.local', 'bin');
+    const launcher = path.join(bin, 'onlystory');
+    const exe = path.join(home, 'previous', 'onlystory-desktop');
+    await mkdir(path.dirname(exe));
+    await writeFile(exe, 'old', { mode: 0o755 });
+    const archive = execFileSync('/usr/bin/tar', [
+      '-czf',
+      '-',
+      '-C',
+      home,
+      'previous',
+    ]);
+    const { options } = await fixture(t, 'linux', archive);
+    const update = await downloadUpdate(options);
+    const next = await prepareInstall(update, { exe, home });
+    await assert.rejects(readlink(launcher), { code: 'ENOENT' });
+    await mkdir(bin, { recursive: true });
+    await symlink(next, launcher);
+    await prepareInstall(update, { exe, home });
+    assert.equal(await readlink(launcher), next);
+    await rm(launcher);
+    await writeFile(launcher, 'custom wrapper');
+    await prepareInstall(update, { exe, home });
+    assert.equal(await readFile(launcher, 'utf8'), 'custom wrapper');
   },
 );

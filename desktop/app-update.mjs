@@ -1,8 +1,18 @@
 // The renderer can choose a published tag, never a URL, executable or path.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { constants, createReadStream, createWriteStream } from 'node:fs';
-import { access, copyFile, lstat, mkdtemp, rm } from 'node:fs/promises';
+import {
+  access,
+  copyFile,
+  lstat,
+  mkdtemp,
+  readlink,
+  rename,
+  rm,
+  symlink,
+} from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
@@ -133,8 +143,39 @@ export async function downloadUpdate({
   }
 }
 
+// Only follow the running installation. A wrapper or a link to another build
+// (including a development copy) belongs to the user.
+async function updateLinuxLauncher(home, exe, next) {
+  const bin = path.join(home, '.local', 'bin');
+  const launcher = path.join(bin, 'onlystory');
+  async function pointsToCurrentCopy() {
+    try {
+      return path.resolve(bin, await readlink(launcher)) === exe;
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR', 'EINVAL'].includes(error.code)) return false;
+      throw error;
+    }
+  }
+  if (!(await pointsToCurrentCopy())) return;
+
+  // Rename within the same directory so the launcher is never missing.
+  const temporary = path.join(bin, '.onlystory-' + randomUUID());
+  await symlink(next, temporary);
+  try {
+    if (!(await pointsToCurrentCopy()))
+      throw Error('Onlystory launcher changed during update.');
+    await rename(temporary, launcher);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
 // Preserve the previous portable copy and any user files placed beside it.
-export async function prepareInstall(update, { exe, portableDir }) {
+export async function prepareInstall(
+  update,
+  { exe, portableDir, home = homedir() },
+) {
   const { file, kind, version, digest } = update;
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
@@ -169,6 +210,7 @@ export async function prepareInstall(update, { exe, portableDir }) {
     if (!(await lstat(next)).isFile())
       throw Error('Missing Onlystory executable.');
     await access(next, constants.X_OK);
+    await updateLinuxLauncher(home, exe, next);
     return next;
   } catch (error) {
     await rm(destination, { recursive: true, force: true });

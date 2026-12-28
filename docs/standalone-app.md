@@ -45,8 +45,15 @@ Select **Download update** to fetch and verify the matching x64 package from
 GitHub. Once your story downloads finish, choose **Restart and update** on
 Linux or portable Windows, or **Open installer** on installed Windows. Confirm
 when you're ready to close Onlystory. Portable updates need a writable folder
-and leave the old copy in place. Launch the new copy next time and update any
-shortcuts. If the app can't install the package, use **View release on GitHub**.
+and leave the old copy in place. If the app can't install the package, use
+**View release on GitHub**.
+
+On Linux, point your app menu shortcut at `~/.local/bin/onlystory`. If that
+symbolic link points directly to the running `onlystory-desktop` executable,
+the updater switches it to the new copy. Older updaters through 0.4.4 leave
+the link unchanged, so point it at the new executable once after upgrading.
+Custom scripts, links to other builds and shortcuts to versioned folders stay
+unchanged. Update those shortcuts and portable Windows shortcuts manually.
 
 Onlystory opens the last game you used. Pin a different startup game in
 **Settings → Library**. Use the game switcher or **Ctrl+K** to browse another
