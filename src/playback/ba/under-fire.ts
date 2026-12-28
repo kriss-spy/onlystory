@@ -14,9 +14,9 @@ export function underFire(
     !assets.effects.BA_UnderFire_HardRain ||
     [1, 2, 3].some((i) => !assets.effects[`BA_UnderFire_Fire${i}`])
   )
-    throw new Error(
-      'Original UnderFire smoke is missing. Reacquire BA assets.',
-    );
+    // The preflight warning identifies this missing effect. Keep the audio
+    // and dialogue running when the reference texture host is unavailable.
+    return;
   const smokeUrl = image(smoke).src;
   for (let i = 0; i < (reduced ? 3 : 10); i++) {
     const x = reduced ? 80 - i * 30 : 92 - i * 10;

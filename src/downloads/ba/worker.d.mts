@@ -2,6 +2,7 @@ export function run(args: {
   jobId?: string;
   recipe: unknown;
   files: unknown[];
+  unavailableArt?: Set<number>;
   preverifiedReused?: { url: string; bytes: number; sha256: string }[];
   parallelWorkers?: number;
   tolerant?: boolean;

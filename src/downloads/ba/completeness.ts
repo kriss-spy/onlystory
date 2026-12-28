@@ -1,3 +1,4 @@
+import { referenceOutput } from './reference-art';
 import { supportsBackgroundEffect } from '../../playback/ba/script-effects';
 import { cutsceneUrl } from '../../playback/ba/cutscene';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -67,7 +68,10 @@ async function readBatch<T>(reads: Promise<T>[]) {
   });
 }
 
-type Scene = BaProgram & { localImport?: boolean };
+type Scene = BaProgram & {
+  localImport?: boolean;
+  omittedReferenceArt?: string[];
+};
 type Chapter = Pick<Episode, 'id' | 'nodes' | 'entryNodeId'> & {
   version: number;
   format: string;
@@ -150,8 +154,13 @@ function checkReferences(
     if (failure) incomplete(failure.detail);
   }
   const expected = new Map(scene.assets.files.map((file) => [file.url, file]));
-  for (const url of [...episode.assets, ...expected.keys()])
-    if (!inventory.has(url)) incomplete(url);
+  for (const url of episode.assets) {
+    if (inventory.has(url)) continue;
+    if (referenceOutput(url) && scene.omittedReferenceArt?.includes(url))
+      continue;
+    incomplete(url);
+  }
+  for (const url of expected.keys()) if (!inventory.has(url)) incomplete(url);
   return expected;
 }
 

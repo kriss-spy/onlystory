@@ -662,3 +662,44 @@ test('Seia skips the malformed line in both locales without shifting source IDs'
   content[47].ScriptKr = '3;세이아;01;corrected';
   assert.equal(compileStory(source, names).nodes[0].next, '1011003:47');
 });
+
+test('only a declared reference outage allows a pinned UnderFire effect without its textures', () => {
+  const source = {
+    GroupId: 77,
+    content: [
+      {
+        GroupId: 77,
+        BGEffect: 3134544579,
+        ScriptKr: '#na;A',
+        TextJp: 'A',
+        SelectionGroup: 0,
+      },
+    ],
+  };
+  const chapter = compileStory(source, { DataList: [] });
+  const assets = {
+    version: 1,
+    region: 'JP',
+    characters: {},
+    sounds: { UI_FX_BG_UnderFire: 'cue.wav' },
+  };
+  assert.throws(
+    () => compileBaScenes(source, chapter, assets),
+    /Missing UnderFire texture/,
+  );
+  const program = compileBaScenes(source, chapter, assets, {
+    missingReferenceArt: true,
+  });
+  assert.equal(program.diagnostics[0].code, 'missing-effect-texture');
+  assert.equal(program.steps[0].rows[0].BGEffect, 3134544579);
+  assert.throws(
+    () =>
+      compileBaScenes(
+        source,
+        chapter,
+        { ...assets, sounds: {} },
+        { missingReferenceArt: true },
+      ),
+    /Missing UnderFire sound/,
+  );
+});

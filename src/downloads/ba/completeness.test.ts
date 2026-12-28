@@ -507,3 +507,30 @@ it('reports the same missing cue once across planning, compilation and preflight
     'Unknown expression 06',
   ]);
 });
+
+it('only accepts explicitly omitted community art, never a missing installed texture or story file', async () => {
+  vi.stubGlobal('location', { href: 'http://localhost/' });
+  const { data, cache } = fixture();
+  const texture =
+    '/private/ba-jp/shared/media/effects/underfire-reference/fire2.png';
+  const missing = '/private/ba-jp/shared/media/other.png';
+  const withArt = { ...episode, assets: [...episode.assets, texture] };
+  await expect(verifyBaInstallation(cache, withArt, inventory)).rejects.toThrow(
+    texture,
+  );
+  data.set(
+    content.sceneUrl,
+    Response.json({ ...scene, omittedReferenceArt: [texture, missing] }),
+  );
+  await verifyBaInstallation(cache, withArt, inventory);
+  await expect(
+    verifyBaInstallation(
+      cache,
+      { ...withArt, assets: [...withArt.assets, missing] },
+      inventory,
+    ),
+  ).rejects.toThrow(missing);
+  await expect(
+    verifyBaInstallation(cache, withArt, [...inventory, texture]),
+  ).rejects.toThrow(texture);
+});

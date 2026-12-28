@@ -62,6 +62,7 @@ export function StoryLimitations({
     if (item.code === 'missing-movie-soundtrack') issues.soundtrack ??= true;
     if (item.code === 'unknown-expression') issues.expression = true;
     if (item.code === 'missing-bgname') issues.background = true;
+    if (item.code === 'missing-effect-texture') issues.effect = true;
     if (item.code === 'missing-bgm') issues.music = true;
   }
   const keys = Object.keys(issues) as Issue[];

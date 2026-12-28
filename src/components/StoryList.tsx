@@ -38,7 +38,15 @@ export function StoryList({
   const layout = data.preferences.catalogLayout ?? 'list';
   const columns = layout === 'grid' && !narrow ? 2 : 1;
   const height =
-    layout === 'table' ? 84 : layout === 'grid' ? 168 : narrow ? 148 : 116;
+    layout === 'table'
+      ? narrow
+        ? 116
+        : 84
+      : layout === 'grid'
+        ? 168
+        : narrow
+          ? 148
+          : 116;
   const large = rows.length > 80;
   const scrollKey = `${from}:${independent}:${layout}`;
   useLayoutEffect(() => {

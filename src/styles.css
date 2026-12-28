@@ -5064,3 +5064,23 @@ input[type='file'].sr-only,
 .story-limitations > svg {
   margin-top: 3px;
 }
+
+/* Reserve a full title line in compact rows, including the warning icon. */
+.story-layout-table .story-card-link {
+  padding-block: 0;
+  gap: 1px;
+}
+.story-layout-table .story-card h2 {
+  margin-block: 0;
+  min-height: 1.35em;
+}
+@media (max-width: 760px) {
+  .story-card-link > small:has(.story-caution) {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+  .story-card .story-caution > span {
+    white-space: normal;
+    line-height: 1.25;
+  }
+}

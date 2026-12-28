@@ -441,6 +441,7 @@ export async function run({
   recipe,
   files,
   preverifiedReused,
+  unavailableArt,
   parallelWorkers = 1,
   tolerant: tolerantOption,
   onProgress,
@@ -451,6 +452,18 @@ export async function run({
   const diagnostics = [];
   if (![1, 2].includes(recipe.version) || !Number.isSafeInteger(recipe.group))
     throw Error('Unsupported BA import recipe');
+  // Remove only the copy outputs whose source failed. Each retained texture
+  // still goes through the normal checksum, output and receipt checks.
+  const omitted = new Set();
+  if (unavailableArt?.size) {
+    const outputs = recipe.outputs.filter((output) => {
+      if (output.kind !== 'copy' || !unavailableArt.has(output.input))
+        return true;
+      omitted.add(output.url);
+      return false;
+    });
+    recipe = { ...recipe, outputs };
+  }
   const started = performance.now();
   const originals = new Map();
   const report = (message, done, total) => {
@@ -849,6 +862,10 @@ export async function run({
       chapter.id = recipe.episode.id;
     }
     const assets = structuredClone(recipe.assets);
+    if (omitted.size) {
+      for (const [name, url] of Object.entries(assets.effects))
+        if (omitted.has(url)) delete assets.effects[name];
+    }
     if (recipe.inlineSource && tolerant && !recipe.requireComplete) {
       const available = new Set(produced.map((file) => file.url));
       for (const collection of [assets.emotions, assets.effects, assets.popups])
@@ -941,7 +958,11 @@ export async function run({
     if (recipe.inlineSource && tolerant && !recipe.requireComplete)
       reconcileLiveAudio(assets);
     assertBaAssets(assets);
-    const program = compileBaScenes(source, chapter, assets, { tolerant });
+    const program = compileBaScenes(source, chapter, assets, {
+      tolerant,
+      missingReferenceArt: omitted.size > 0,
+    });
+    if (omitted.size) program.omittedReferenceArt = [...omitted];
     const allDiagnostics = [
       ...diagnostics,
       ...(chapter.diagnostics ?? []),

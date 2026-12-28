@@ -1,3 +1,4 @@
+import { referenceInput } from './reference-art';
 import type { ImportProgress } from '../ba';
 import type { BaOriginal } from '../ba-catalog';
 import type { BaAssetPlanInput, DynamicBaImportOptions } from '../ba-live';
@@ -136,6 +137,7 @@ export async function downloadBaInputs(
   const total = inputs.reduce((n, a) => n + a.bytes, 0);
   let next = 0,
     bytes = 0;
+  const unavailableArt = new Set<number>();
   const files: unknown[] = [];
   const transfer: Transferable[] = [];
   try {
@@ -148,16 +150,24 @@ export async function downloadBaInputs(
             const input = inputs[next++];
             const item =
               supplements?.get(input.id) ??
-              (await sharedTransfer(input, prepare, combined));
+              (await sharedTransfer(input, prepare, combined).catch((error) => {
+                combined.throwIfAborted();
+                if (!referenceInput(input.url)) throw error;
+                // Discard unavailable or unverified artwork, never the story.
+                unavailableArt.add(input.id);
+                return null;
+              }));
             combined.throwIfAborted();
-            files.push(item);
-            if ('buffer' in item) transfer.push(item.buffer.buffer);
+            if (item) {
+              files.push(item);
+              if ('buffer' in item) transfer.push(item.buffer.buffer);
+            }
             bytes += input.bytes;
             report({
               bytes,
               total,
               fraction: (0.6 * bytes) / Math.max(1, total),
-              filesDone: files.length,
+              filesDone: files.length + unavailableArt.size,
               filesTotal: inputs.length,
               message: 'Downloading original files',
             });
@@ -165,7 +175,7 @@ export async function downloadBaInputs(
         },
       ),
     );
-    return { files, transfer };
+    return { files, transfer, unavailableArt };
   } catch (error) {
     stop.abort();
     throw error;

@@ -280,6 +280,14 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
         'BA_UnderFire_HardRain',
       ])
         if (!assets.effects?.[name]) {
+          if (options.missingReferenceArt) {
+            recordDiagnostic(
+              'missing-effect-texture',
+              index,
+              'Gunfire and smoke visuals are unavailable.',
+            );
+            break;
+          }
           if (tolerant) {
             recordDiagnostic(
               'missing-effect-texture',

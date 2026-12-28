@@ -1045,3 +1045,57 @@ describe('shared BA input transfers', () => {
     expect(prepare).toHaveBeenCalledTimes(BA_DOWNLOAD_CONCURRENCY);
   });
 });
+
+it('unavailable community textures do not block unrelated stories or excuse missing original files', async () => {
+  const { mock } = createCachesMock();
+  vi.stubGlobal('caches', mock);
+  const { recipe, storyBytes, charBytes, copyBytes } =
+    makeMinimalBaRecipe(9910);
+  const input = {
+    id: 4,
+    filename: 'fire2.png',
+    url: 'https://yuuka.cdn.diyigemt.com/image/ba-all-data/effectTexture/fire2.png',
+    bytes: 1627,
+    sha256: 'b'.repeat(64),
+  };
+  const url =
+    '/private/ba-jp/shared/media/effects/underfire-reference/fire2.png';
+  vi.stubGlobal('window', {
+    onlystoryDesktop: {
+      prepareOriginal: vi.fn().mockRejectedValue(Error('Host unavailable')),
+    },
+  });
+  const request = (url: string) =>
+    downloadBaInputs(
+      [{ ...input, url }],
+      undefined,
+      new AbortController().signal,
+      () => {},
+    );
+  const { unavailableArt } = await request(input.url);
+  expect(unavailableArt).toEqual(new Set([4]));
+  await expect(request('https://example.org/fire2.png')).rejects.toThrow(
+    'Host unavailable',
+  );
+  const result = await runBaWorker({
+    recipe: {
+      ...recipe,
+      inputs: [...recipe.inputs, input],
+      outputs: [...recipe.outputs, { kind: 'copy', input: 4, url }],
+      assets: { ...recipe.assets, effects: { BA_UnderFire_Fire2: url } },
+    },
+    files: [
+      new File([storyBytes], 'source.json'),
+      new File([charBytes], 'characters.json'),
+      new File([copyBytes], 'voice.ogg'),
+    ],
+    unavailableArt,
+  });
+  expect(result.installationFiles).not.toContain(url);
+  expect(result.diagnostics).toBeUndefined();
+  const scene = await (await (
+    await mock.open('onlystory.media.v1')
+  ).match(recipe.episode.content!.sceneUrl!))!.json();
+  expect(scene.omittedReferenceArt).toEqual([url]);
+  expect(scene.assets.effects).toEqual({});
+});

@@ -49,6 +49,7 @@ import {
   verifyBaInstallation,
   verifyBaReader,
 } from './downloads/ba/completeness';
+import { referenceOutput } from './downloads/ba/reference-art';
 import { canRepairBa } from './downloads/ba/repair';
 import {
   HISTORY_KEY,
@@ -664,7 +665,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             initialProgram?.files.map((file) => file.url),
           );
           let assets = episode.assets;
-          if (directFiles && isDynamicGfl1(catalogEpisode)) {
+          if (directBa) {
+            // The worker inventory includes every reference texture it wrote.
+            assets = assets.filter((path) => !referenceOutput(path));
+          } else if (directFiles && isDynamicGfl1(catalogEpisode)) {
             // The catalog lists files from a Steam export. Live compilation
             // produces its own complete inventory with different media names.
             assets = [];

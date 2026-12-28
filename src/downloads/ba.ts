@@ -104,6 +104,7 @@ interface ChapterRecipe {
 interface PreparedStage {
   recipe: ChapterRecipe;
   inputs: BaInput[];
+  unavailableArt?: Set<number>;
   reusedFiles: ReusedBaFile[];
   files: unknown[];
   transfer: Transferable[];
@@ -198,6 +199,7 @@ async function extractStage(
       recipe: chapterRecipe,
       files,
       preverifiedReused: reusedFiles,
+      unavailableArt: stage.unavailableArt,
     },
     transfer,
     {
