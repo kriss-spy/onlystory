@@ -124,7 +124,16 @@ test('live reader monitor rejects stale catalog paths and unresolved cues before
     crc: '456',
   };
   const plan = {
-    inputs: [track],
+    inputs: [
+      track,
+      {
+        role: 'video',
+        filename: '10058_Title_Video.mp4',
+        url: 'https://example.org/MediaResources/Scenario/Event/10058_Title_Video.mp4',
+        bytes: 123,
+        crc: '456',
+      },
+    ],
     assets: {
       backgrounds: { 1: {} },
       music: { 242: {} },
@@ -134,12 +143,41 @@ test('live reader monitor rejects stale catalog paths and unresolved cues before
     missing: [],
   };
   validatePlan(plan, 10058005);
+  const titleMovie = {
+    ...plan,
+    missing: [
+      {
+        kind: 'movie-soundtrack',
+        reference: 'Scenario/Event/10058_Title_Sound.ogg',
+      },
+    ],
+  };
+  validatePlan(titleMovie, 10058005);
+  assert.throws(
+    () => validatePlan({ ...titleMovie, inputs: [track] }, 10058005),
+    /lost its title movie/,
+  );
+  assert.throws(
+    () =>
+      validatePlan(
+        {
+          ...titleMovie,
+          missing: [
+            ...titleMovie.missing,
+            { kind: 'sound', reference: 'other.wav' },
+          ],
+        },
+        10058005,
+      ),
+    /unresolved references/,
+  );
   assert.throws(
     () =>
       validatePlan(
         {
           ...plan,
           inputs: [
+            plan.inputs[1],
             {
               ...track,
               url: 'https://example.org/MediaResources/audio/bgm/theme_242',
@@ -178,5 +216,19 @@ test('live reader monitor rejects stale catalog paths and unresolved cues before
       },
     }),
     /Imported 30 passages with 2 verified backgrounds/,
+  );
+});
+
+test('background-only reader sample permits omitted packs and rejects scene regressions', async () => {
+  const { validateSampleWarnings } = await import('./check-ba-live-reader.mjs');
+  const expected = [
+    'Missing BA Sound: SE_Cartoon_02',
+    'Unresolved character-bundle: iori_spr',
+    'Missing movie for 10058005:55: 10058',
+  ];
+  validateSampleWarnings(expected);
+  assert.throws(
+    () => validateSampleWarnings([...expected, 'Missing BA background: plaza']),
+    /plaza/,
   );
 });

@@ -1,3 +1,4 @@
+import { StoryLimitations } from '../components/StoryLimitations';
 import { memo, useLayoutEffect, useRef } from 'react';
 import {
   Link,
@@ -259,7 +260,10 @@ const ReadingRoute = memo(function ReadingRoute({
                           ref={at === group ? markCurrent : null}
                         >
                           <small>{i + 1}</small>
-                          {episodeTitle(episode, locale)}
+                          <span>
+                            {episodeTitle(episode, locale)}{' '}
+                            <StoryLimitations data={data} episode={episode} />
+                          </span>
                           {isRead(data, episode) && (
                             <Check aria-label={t('Read')} size={16} />
                           )}

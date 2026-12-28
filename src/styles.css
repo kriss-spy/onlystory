@@ -5017,3 +5017,50 @@ input[type='file'].sr-only,
   font-size: var(--reader-font-size, 20px);
   line-height: 1.5;
 }
+
+.story-card-link > small:has(.story-caution) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.story-caution,
+.story-limitations {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--error);
+  font-weight: 600;
+  font-size: 12px;
+  vertical-align: middle;
+  max-width: 100%;
+}
+.story-caution > svg,
+.story-limitations > svg {
+  flex: none;
+  color: currentColor;
+}
+.story-card .story-caution {
+  min-width: 0;
+}
+.story-card .story-caution > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.story-limitations {
+  display: flex;
+  text-align: start;
+  align-items: flex-start;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  padding: 10px 12px;
+  gap: 8px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.story-limitations > svg {
+  margin-top: 3px;
+}

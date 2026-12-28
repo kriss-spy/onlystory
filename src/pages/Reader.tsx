@@ -1,3 +1,4 @@
+import { StoryLimitations } from '../components/StoryLimitations';
 import { canRepairBa } from '../downloads/ba/repair';
 import { verifyBaReader } from '../downloads/ba/completeness';
 import { MEDIA_CACHE } from '../media-storage';
@@ -291,6 +292,7 @@ function EpisodeReader({
         <section>
           {cover && <EventCover cover={cover} className="gate-cover" />}
           <h1>{hasOnlineSource(episode) ? title : t('Downloader pending')}</h1>
+          {!busy && <StoryLimitations episode={episode} data={data} details />}
           {ba && !busy && (error || installation?.baIntegrity === 'failed') && (
             <div role="alert" className="error-text" data-ba-integrity="failed">
               <strong>{t('Story integrity check failed')}</strong>

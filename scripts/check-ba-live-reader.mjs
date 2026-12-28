@@ -76,8 +76,21 @@ export function validatePlan(plan, group) {
     throw Error(
       'Group 10058005 lost BGM 242, sound effects or character models',
     );
-  const unresolved = plan.missing.filter(
-    (m) => group === regressionGroup || ['background', 'bgm'].includes(m.kind),
+  // The prologue needs a video catalog entry even though the app
+  // only muxes the separate soundtrack when the user supplies it.
+  if (
+    group === regressionGroup &&
+    !plan.inputs.some(
+      (input) =>
+        input.role === 'video' && input.filename === '10058_Title_Video.mp4',
+    )
+  )
+    throw Error('Group 10058005 lost its title movie');
+  const unresolved = plan.missing.filter((m) =>
+    group === regressionGroup
+      ? m.kind !== 'movie-soundtrack' ||
+        m.reference !== 'Scenario/Event/10058_Title_Sound.ogg'
+      : ['background', 'bgm'].includes(m.kind),
   );
   if (unresolved.length)
     throw Error(
@@ -92,6 +105,22 @@ export function validatePlan(plan, group) {
       throw Error(
         `Group ${group} invalid ${input.role} catalog entry for ${input.filename}`,
       );
+}
+
+// This probe deliberately imports just the background images. The full
+// catalog plan has already checked the other assets by reference.
+export function validateSampleWarnings(warnings) {
+  const unexpected = warnings.filter(
+    (warning) =>
+      !/^Missing BA (Sound|emotion sprite|music|video): /.test(warning) &&
+      !/^Unresolved (sound|bgm|character-bundle): /.test(warning) &&
+      !/^Missing BGMId \d+ at row \d+$/.test(warning) &&
+      !/^Missing movie (for 10058005:\d+: 10058|10058 at row \d+)$/.test(
+        warning,
+      ),
+  );
+  if (unexpected.length)
+    throw Error('Unexpected sample warnings: ' + unexpected.join(', '));
 }
 
 // Run inside the application origin so Vite loads the actual reader modules,
@@ -193,7 +222,10 @@ export async function checkLiveReader(plainBytes, root, downloader, origin) {
     if (!origin) {
       server = await createServer({
         logLevel: 'error',
-        server: { host: '127.0.0.1', port: 0 },
+        // A newly discovered worker dependency can trigger a Vite page
+        // reload in the middle of the import. Isolate the monitor from HMR.
+        cacheDir: 'node_modules/.vite-ba-monitor',
+        server: { host: '127.0.0.1', port: 0, hmr: false },
       });
       await server.listen();
       origin = new URL(server.resolvedUrls.local[0]).origin;
@@ -249,6 +281,12 @@ export async function checkLiveReader(plainBytes, root, downloader, origin) {
       names: images.map((i) => i.filename),
     });
     await page.goto(origin + '/read/ba/ba-jp-' + regressionGroup);
+    const proceed = page.locator('[data-ba-continue]');
+    await proceed.waitFor();
+    validateSampleWarnings(
+      await page.locator('.ba-integrity-issues li').allTextContents(),
+    );
+    await proceed.click();
     await page
       .locator(
         '[data-testid="ba-scene"][aria-busy="false"] .ba-background[style*="blob:"]',

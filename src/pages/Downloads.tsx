@@ -1,3 +1,4 @@
+import { StoryLimitations } from '../components/StoryLimitations';
 import {
   lazy,
   memo,
@@ -341,7 +342,9 @@ function TransferRow({
   const known = job.fraction != null || !!job.filesTotal;
   return (
     <li>
-      <strong>{title}</strong>
+      <strong>
+        {title} {episode && <StoryLimitations data={data} episode={episode} />}
+      </strong>
       <div className="download-queue-status">
         <span className={job.status === 'failed' ? 'error-text' : ''}>
           {status}

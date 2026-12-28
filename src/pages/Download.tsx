@@ -1,3 +1,4 @@
+import { StoryLimitations } from '../components/StoryLimitations';
 import { useI18n } from '../i18n';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
@@ -170,6 +171,7 @@ export default function DownloadPage() {
             t('About {size} of original files.', { size: formatBytes(total) })}
         </p>
       </header>
+      <StoryLimitations data={store.data} episode={episode} details />
       {(!dynamicBa || desktop || installed || job) && (
         <section className="acquisition-card" aria-label={t('Get story')}>
           {installed ? (

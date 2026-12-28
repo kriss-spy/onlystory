@@ -1,0 +1,818 @@
+{
+  "ba-gl-10000005": {
+    "soundtrack": "10000_Title_Sound.ogg"
+  },
+  "ba-gl-10001005": {
+    "soundtrack": "10001_Title_Sound.ogg"
+  },
+  "ba-gl-10002005": {
+    "soundtrack": "10002_Title_Sound.ogg"
+  },
+  "ba-gl-10003005": {
+    "soundtrack": "10003_Title_Sound.ogg"
+  },
+  "ba-gl-10004005": {
+    "soundtrack": "10004_Title_Sound.ogg"
+  },
+  "ba-gl-10005005": {
+    "soundtrack": "10005_Title_Sound.ogg"
+  },
+  "ba-gl-10007005": {
+    "soundtrack": "10006_Title_Sound.ogg"
+  },
+  "ba-gl-10008005": {
+    "soundtrack": "10007_Title_Sound.ogg"
+  },
+  "ba-gl-10009000": {
+    "soundtrack": "10008_Title_Sound.ogg"
+  },
+  "ba-gl-10009010": {
+    "soundtrack": "10009_Title_Sound.ogg"
+  },
+  "ba-gl-10010005": {
+    "soundtrack": "10010_Title_Sound.ogg"
+  },
+  "ba-gl-10011005": {
+    "soundtrack": "10011_Title_Sound.ogg"
+  },
+  "ba-gl-10012005": {
+    "soundtrack": "10012_Title_Sound.ogg"
+  },
+  "ba-gl-10012065": {
+    "expression": true
+  },
+  "ba-gl-10013005": {
+    "soundtrack": "10013_Title_Sound.ogg"
+  },
+  "ba-gl-10013090": {
+    "background": true
+  },
+  "ba-gl-10014005": {
+    "soundtrack": "10014_Title_Sound.ogg"
+  },
+  "ba-gl-10015005": {
+    "soundtrack": "10015_Title_Sound.ogg"
+  },
+  "ba-gl-10015075": {
+    "background": true
+  },
+  "ba-gl-10016005": {
+    "soundtrack": "10016_Title_Sound.ogg"
+  },
+  "ba-gl-10017005": {
+    "soundtrack": "10017_Title_Sound.ogg"
+  },
+  "ba-gl-10018005": {
+    "soundtrack": "10018_Title_Sound.ogg"
+  },
+  "ba-gl-10019010": {
+    "musicFile": "Theme_24_Intro.ogg"
+  },
+  "ba-gl-10019020": {
+    "musicFile": "Theme_48_Verse.ogg"
+  },
+  "ba-gl-10019040": {
+    "musicFile": "Theme_85_Verse.ogg"
+  },
+  "ba-gl-10022005": {
+    "expression": true
+  },
+  "ba-gl-10023005": {
+    "soundtrack": "10019_Title_Sound.ogg"
+  },
+  "ba-gl-10024005": {
+    "soundtrack": "10024_Title_Sound.ogg"
+  },
+  "ba-gl-10025005": {
+    "soundtrack": "10025_Title_Sound.ogg"
+  },
+  "ba-gl-10026005": {
+    "soundtrack": "10026_Title_Sound.ogg"
+  },
+  "ba-gl-10027005": {
+    "soundtrack": "10027_Title_Sound.ogg"
+  },
+  "ba-gl-10028005": {
+    "soundtrack": "10028_Title_Sound.ogg"
+  },
+  "ba-gl-10028020": {
+    "expression": true
+  },
+  "ba-gl-10029005": {
+    "soundtrack": "10029_Title_Sound.ogg"
+  },
+  "ba-gl-10030005": {
+    "soundtrack": "10030_Title_Sound.ogg"
+  },
+  "ba-gl-10031005": {
+    "soundtrack": "10031_Title_Sound.ogg"
+  },
+  "ba-gl-10031080": {
+    "musicFile": "Theme_179_Short_Inst.ogg"
+  },
+  "ba-gl-10032005": {
+    "soundtrack": "10032_Title_Sound.ogg"
+  },
+  "ba-gl-10033005": {
+    "soundtrack": "10033_Title_Sound.ogg"
+  },
+  "ba-gl-10034005": {
+    "soundtrack": "10034_Title_Sound.ogg"
+  },
+  "ba-gl-10034080": {
+    "soundtrack": "10034_MV_Sound.ogg"
+  },
+  "ba-gl-10035005": {
+    "soundtrack": "10035_Title_Sound.ogg"
+  },
+  "ba-gl-10036005": {
+    "soundtrack": "10036_Title_Sound.ogg"
+  },
+  "ba-gl-10036100": {
+    "soundtrack": "10036_MV_Sound.ogg"
+  },
+  "ba-gl-10037005": {
+    "soundtrack": "10037_Title_Sound.ogg"
+  },
+  "ba-gl-10038005": {
+    "soundtrack": "10038_Title_Sound.ogg"
+  },
+  "ba-gl-10039005": {
+    "soundtrack": "10039_Title_Sound.ogg"
+  },
+  "ba-gl-10039080": {
+    "soundtrack": "10039_MV_Sound.ogg"
+  },
+  "ba-gl-10040005": {
+    "soundtrack": "10040_Title_Sound.ogg"
+  },
+  "ba-gl-10041005": {
+    "soundtrack": "10041_Title_Sound.ogg"
+  },
+  "ba-gl-10042005": {
+    "soundtrack": "10042_Title_Sound.ogg"
+  },
+  "ba-gl-10043005": {
+    "soundtrack": "10043_Title_Sound.ogg"
+  },
+  "ba-gl-1004305": {
+    "background": true
+  },
+  "ba-gl-10044005": {
+    "soundtrack": "10044_Title_Sound.ogg"
+  },
+  "ba-gl-10044060": {
+    "expression": true
+  },
+  "ba-gl-10044100": {
+    "soundtrack": "10044_ED_Sound.ogg"
+  },
+  "ba-gl-10045005": {
+    "soundtrack": "10045_Title_Sound.ogg"
+  },
+  "ba-gl-10045040": {
+    "expression": true
+  },
+  "ba-gl-10046005": {
+    "soundtrack": "10046_Title_Sound.ogg"
+  },
+  "ba-gl-10046085": {
+    "soundtrack": "10046_ED_Sound.ogg"
+  },
+  "ba-gl-10047005": {
+    "soundtrack": "10047_Title_Sound.ogg"
+  },
+  "ba-gl-10047070": {
+    "expression": true
+  },
+  "ba-gl-10048005": {
+    "soundtrack": "10048_Title_Sound.ogg"
+  },
+  "ba-gl-10049005": {
+    "soundtrack": "10049_Title_Sound.ogg"
+  },
+  "ba-gl-10049100": {
+    "soundtrack": "10049_ED_Sound.ogg"
+  },
+  "ba-gl-10049140": {
+    "expression": true
+  },
+  "ba-gl-10050005": {
+    "soundtrack": "10050_Title_Sound.ogg"
+  },
+  "ba-gl-10051005": {
+    "soundtrack": "10051_Title_Sound.ogg"
+  },
+  "ba-gl-10052153": {
+    "musicFile": "Theme_314_Short.ogg"
+  },
+  "ba-gl-10052155": {
+    "cutscene": true
+  },
+  "ba-gl-10053005": {
+    "soundtrack": "10052_Title_Sound.ogg"
+  },
+  "ba-gl-10054005": {
+    "soundtrack": "10053_Title_Sound.ogg"
+  },
+  "ba-gl-1008605": {
+    "musicFile": "Theme_179_Inst.ogg"
+  },
+  "ba-gl-1009115": {
+    "musicFile": "Theme_180_Inst.ogg"
+  },
+  "ba-gl-101010": {
+    "musicFile": "Theme_142_Short.ogg"
+  },
+  "ba-gl-101070": {
+    "expression": true
+  },
+  "ba-gl-1013403": {
+    "musicFile": "Theme_316_Light.ogg"
+  },
+  "ba-gl-103090": {
+    "musicFile": "WatashitachiNoQuest_Inst.ogg"
+  },
+  "ba-gl-103110": {
+    "musicFile": "Theme_59_Short.ogg"
+  },
+  "ba-gl-104070": {
+    "musicFile": "Theme_59_Title.ogg"
+  },
+  "ba-gl-104071": {
+    "soundtrack": "104000_ED_Sound.ogg"
+  },
+  "ba-gl-104080": {
+    "expression": true
+  },
+  "ba-gl-104090": {
+    "expression": true
+  },
+  "ba-gl-104120": {
+    "soundtrack": "104000_PV_Sound.ogg"
+  },
+  "ba-gl-11080": {
+    "expression": true
+  },
+  "ba-gl-11095": {
+    "expression": true
+  },
+  "ba-gl-11130": {
+    "expression": true
+  },
+  "ba-gl-12195": {
+    "musicFile": "TargetForLove_Short_kr.ogg"
+  },
+  "ba-gl-13160": {
+    "expression": true
+  },
+  "ba-gl-13170": {
+    "expression": true
+  },
+  "ba-gl-13280": {
+    "cutscene": true
+  },
+  "ba-gl-13290": {
+    "cutscene": true,
+    "soundtrack": "13000_SC_Sound.ogg"
+  },
+  "ba-gl-13320": {
+    "cutscene": true
+  },
+  "ba-gl-13330": {
+    "cutscene": true
+  },
+  "ba-gl-13380": {
+    "soundtrack": "13000_MV_Sound.ogg"
+  },
+  "ba-gl-13430": {
+    "musicFile": "Theme_42_Short.ogg"
+  },
+  "ba-gl-200003": {
+    "background": true
+  },
+  "ba-gl-2000706": {
+    "soundtrack": "BlueNewWorld_Sound.ogg"
+  },
+  "ba-gl-2004403": {
+    "background": true
+  },
+  "ba-gl-22050": {
+    "musicFile": "Theme_21_Blank.ogg"
+  },
+  "ba-gl-22240": {
+    "musicFile": "WatashitachiNoQuest_Inst.ogg"
+  },
+  "ba-gl-22250": {
+    "soundtrack": "22000_MV_Sound.ogg"
+  },
+  "ba-gl-27": {
+    "soundtrack": "22000_MV_Sound.ogg"
+  },
+  "ba-gl-31010": {
+    "musicFile": "Theme_21_Blank.ogg"
+  },
+  "ba-gl-32130": {
+    "background": true
+  },
+  "ba-gl-32200": {
+    "music": true
+  },
+  "ba-gl-33100": {
+    "expression": true
+  },
+  "ba-gl-33150": {
+    "musicFile": "Theme_21_Blank.ogg"
+  },
+  "ba-gl-33160": {
+    "music": true
+  },
+  "ba-gl-33190": {
+    "expression": true,
+    "music": true
+  },
+  "ba-gl-33240": {
+    "musicFile": "Theme_85_Verse.ogg"
+  },
+  "ba-gl-3401": {
+    "expression": true
+  },
+  "ba-gl-34030": {
+    "musicFile": "Theme_125_Blank.ogg"
+  },
+  "ba-gl-34230": {
+    "musicFile": "Theme_136_Song.ogg"
+  },
+  "ba-gl-42090": {
+    "expression": true
+  },
+  "ba-gl-51190": {
+    "musicFile": "Theme_181_Chorus.ogg"
+  },
+  "ba-gl-52010": {
+    "effect": true
+  },
+  "ba-gl-52270": {
+    "cutscene": true
+  },
+  "ba-gl-61": {
+    "cutscene": true
+  },
+  "ba-gl-62": {
+    "cutscene": true
+  },
+  "ba-gl-62080": {
+    "expression": true
+  },
+  "ba-gl-80000098": {
+    "background": true
+  },
+  "ba-gl-90000005": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-gl-90000025": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-gl-90000050": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-gl-90000070": {
+    "musicFile": "Theme_48_Verse.ogg"
+  },
+  "ba-gl-90000090": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-gl-90000110": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-gl-90002230": {
+    "musicFile": "Theme_316_Light.ogg"
+  },
+  "ba-gl-90002241": {
+    "soundtrack": "90002000_ED_Sound.ogg"
+  },
+  "ba-gl-90002242": {
+    "soundtrack": "90002000_ED_Sound_1.ogg"
+  },
+  "ba-gl-90100111": {
+    "soundtrack": "90100000_ED_Sound.ogg"
+  },
+  "ba-jp-10000005": {
+    "soundtrack": "10000_Title_Sound.ogg"
+  },
+  "ba-jp-10001005": {
+    "soundtrack": "10001_Title_Sound.ogg"
+  },
+  "ba-jp-10002005": {
+    "soundtrack": "10002_Title_Sound.ogg"
+  },
+  "ba-jp-10003005": {
+    "soundtrack": "10003_Title_Sound.ogg"
+  },
+  "ba-jp-10004005": {
+    "soundtrack": "10004_Title_Sound.ogg"
+  },
+  "ba-jp-10005005": {
+    "soundtrack": "10005_Title_Sound.ogg"
+  },
+  "ba-jp-10007005": {
+    "soundtrack": "10006_Title_Sound.ogg"
+  },
+  "ba-jp-10008005": {
+    "soundtrack": "10007_Title_Sound.ogg"
+  },
+  "ba-jp-10009000": {
+    "soundtrack": "10008_Title_Sound.ogg"
+  },
+  "ba-jp-10009010": {
+    "soundtrack": "10009_Title_Sound.ogg"
+  },
+  "ba-jp-10010005": {
+    "soundtrack": "10010_Title_Sound.ogg"
+  },
+  "ba-jp-10011005": {
+    "soundtrack": "10011_Title_Sound.ogg"
+  },
+  "ba-jp-10012005": {
+    "soundtrack": "10012_Title_Sound.ogg"
+  },
+  "ba-jp-10012065": {
+    "expression": true
+  },
+  "ba-jp-10013005": {
+    "soundtrack": "10013_Title_Sound.ogg"
+  },
+  "ba-jp-10013090": {
+    "background": true
+  },
+  "ba-jp-10014005": {
+    "soundtrack": "10014_Title_Sound.ogg"
+  },
+  "ba-jp-10015005": {
+    "soundtrack": "10015_Title_Sound.ogg"
+  },
+  "ba-jp-10015075": {
+    "background": true
+  },
+  "ba-jp-10016005": {
+    "soundtrack": "10016_Title_Sound.ogg"
+  },
+  "ba-jp-10017005": {
+    "soundtrack": "10017_Title_Sound.ogg"
+  },
+  "ba-jp-10018005": {
+    "soundtrack": "10018_Title_Sound.ogg"
+  },
+  "ba-jp-10019010": {
+    "musicFile": "Theme_24_Intro.ogg"
+  },
+  "ba-jp-10019020": {
+    "musicFile": "Theme_48_Verse.ogg"
+  },
+  "ba-jp-10019040": {
+    "musicFile": "Theme_85_Verse.ogg"
+  },
+  "ba-jp-10022005": {
+    "expression": true
+  },
+  "ba-jp-10023005": {
+    "soundtrack": "10019_Title_Sound.ogg"
+  },
+  "ba-jp-10024005": {
+    "videoFile": "10024_Title_Video.mp4"
+  },
+  "ba-jp-10025005": {
+    "videoFile": "10025_Title_Video.mp4"
+  },
+  "ba-jp-10026005": {
+    "videoFile": "10026_Title_Video.mp4"
+  },
+  "ba-jp-10027005": {
+    "soundtrack": "10027_Title_Sound.ogg"
+  },
+  "ba-jp-10028005": {
+    "soundtrack": "10028_Title_Sound.ogg"
+  },
+  "ba-jp-10028020": {
+    "expression": true
+  },
+  "ba-jp-10029005": {
+    "soundtrack": "10029_Title_Sound.ogg"
+  },
+  "ba-jp-10030005": {
+    "soundtrack": "10030_Title_Sound.ogg"
+  },
+  "ba-jp-10031005": {
+    "soundtrack": "10031_Title_Sound.ogg"
+  },
+  "ba-jp-10031080": {
+    "musicFile": "Theme_179_Short_Inst.ogg"
+  },
+  "ba-jp-10032005": {
+    "soundtrack": "10032_Title_Sound.ogg"
+  },
+  "ba-jp-10033005": {
+    "soundtrack": "10033_Title_Sound.ogg"
+  },
+  "ba-jp-10034005": {
+    "soundtrack": "10034_Title_Sound.ogg"
+  },
+  "ba-jp-10034080": {
+    "soundtrack": "10034_MV_Sound.ogg"
+  },
+  "ba-jp-10035005": {
+    "soundtrack": "10035_Title_Sound.ogg"
+  },
+  "ba-jp-10036005": {
+    "soundtrack": "10036_Title_Sound.ogg"
+  },
+  "ba-jp-10036100": {
+    "soundtrack": "10036_MV_Sound.ogg"
+  },
+  "ba-jp-10037005": {
+    "soundtrack": "10037_Title_Sound.ogg"
+  },
+  "ba-jp-10038005": {
+    "soundtrack": "10038_Title_Sound.ogg"
+  },
+  "ba-jp-10039005": {
+    "soundtrack": "10039_Title_Sound.ogg"
+  },
+  "ba-jp-10039080": {
+    "soundtrack": "10039_MV_Sound.ogg"
+  },
+  "ba-jp-10040005": {
+    "soundtrack": "10040_Title_Sound.ogg"
+  },
+  "ba-jp-10041005": {
+    "soundtrack": "10041_Title_Sound.ogg"
+  },
+  "ba-jp-10042005": {
+    "soundtrack": "10042_Title_Sound.ogg"
+  },
+  "ba-jp-10043005": {
+    "soundtrack": "10043_Title_Sound.ogg"
+  },
+  "ba-jp-1004305": {
+    "background": true
+  },
+  "ba-jp-10044005": {
+    "soundtrack": "10044_Title_Sound.ogg"
+  },
+  "ba-jp-10044060": {
+    "expression": true
+  },
+  "ba-jp-10044100": {
+    "soundtrack": "10044_ED_Sound.ogg"
+  },
+  "ba-jp-10045005": {
+    "soundtrack": "10045_Title_Sound.ogg"
+  },
+  "ba-jp-10045040": {
+    "expression": true
+  },
+  "ba-jp-10046005": {
+    "soundtrack": "10046_Title_Sound.ogg"
+  },
+  "ba-jp-10046080": {
+    "soundtrack": "10046_ED_Sound.ogg"
+  },
+  "ba-jp-10047005": {
+    "soundtrack": "10047_Title_Sound.ogg"
+  },
+  "ba-jp-10047070": {
+    "expression": true
+  },
+  "ba-jp-10048005": {
+    "soundtrack": "10048_Title_Sound.ogg"
+  },
+  "ba-jp-10049005": {
+    "soundtrack": "10049_Title_Sound.ogg"
+  },
+  "ba-jp-10049100": {
+    "soundtrack": "10049_ED_Sound.ogg"
+  },
+  "ba-jp-10049140": {
+    "expression": true
+  },
+  "ba-jp-10050005": {
+    "soundtrack": "10050_Title_Sound.ogg"
+  },
+  "ba-jp-10051005": {
+    "soundtrack": "10051_Title_Sound.ogg"
+  },
+  "ba-jp-10052153": {
+    "musicFile": "Theme_314_Short.ogg"
+  },
+  "ba-jp-10052155": {
+    "cutscene": true
+  },
+  "ba-jp-10053005": {
+    "soundtrack": "10052_Title_Sound.ogg"
+  },
+  "ba-jp-10054005": {
+    "soundtrack": "10053_Title_Sound.ogg"
+  },
+  "ba-jp-10055005": {
+    "soundtrack": "10055_Title_Sound.ogg"
+  },
+  "ba-jp-10055090": {
+    "soundtrack": "10055_ED_Sound.ogg"
+  },
+  "ba-jp-10056005": {
+    "soundtrack": "10056_Title_Sound.ogg"
+  },
+  "ba-jp-10057005": {
+    "soundtrack": "10057_Title_Sound.ogg"
+  },
+  "ba-jp-10058005": {
+    "soundtrack": "10058_Title_Sound.ogg"
+  },
+  "ba-jp-10058100": {
+    "soundtrack": "11058_SC_Sound.ogg"
+  },
+  "ba-jp-10058150": {
+    "soundtrack": "11058_ED_Sound.ogg"
+  },
+  "ba-jp-10059005": {
+    "soundtrack": "10059_Title_Sound.ogg"
+  },
+  "ba-jp-10060005": {
+    "soundtrack": "10060_Title_Sound.ogg"
+  },
+  "ba-jp-10060090": {
+    "musicFile": "Theme_388.ogg"
+  },
+  "ba-jp-1008605": {
+    "musicFile": "Theme_179_Inst.ogg"
+  },
+  "ba-jp-1009115": {
+    "musicFile": "Theme_180_Inst.ogg"
+  },
+  "ba-jp-101010": {
+    "musicFile": "Theme_142_Short.ogg"
+  },
+  "ba-jp-101070": {
+    "expression": true
+  },
+  "ba-jp-1013403": {
+    "musicFile": "Theme_316_Light.ogg"
+  },
+  "ba-jp-103090": {
+    "musicFile": "WatashitachiNoQuest_Inst.ogg"
+  },
+  "ba-jp-103110": {
+    "musicFile": "Theme_59_Short.ogg"
+  },
+  "ba-jp-104070": {
+    "musicFile": "Theme_59_Title.ogg"
+  },
+  "ba-jp-104071": {
+    "soundtrack": "104000_ED_Sound.ogg"
+  },
+  "ba-jp-104080": {
+    "expression": true
+  },
+  "ba-jp-104090": {
+    "expression": true
+  },
+  "ba-jp-104120": {
+    "soundtrack": "104000_PV_Sound.ogg"
+  },
+  "ba-jp-11080": {
+    "expression": true
+  },
+  "ba-jp-11095": {
+    "expression": true
+  },
+  "ba-jp-11130": {
+    "expression": true
+  },
+  "ba-jp-12195": {
+    "musicFile": "ClearMorning_Short.ogg"
+  },
+  "ba-jp-13160": {
+    "expression": true
+  },
+  "ba-jp-13170": {
+    "expression": true
+  },
+  "ba-jp-13280": {
+    "cutscene": true
+  },
+  "ba-jp-13290": {
+    "cutscene": true,
+    "soundtrack": "13000_SC_Sound.ogg"
+  },
+  "ba-jp-13320": {
+    "cutscene": true
+  },
+  "ba-jp-13330": {
+    "cutscene": true
+  },
+  "ba-jp-13380": {
+    "soundtrack": "13000_MV_Sound.ogg"
+  },
+  "ba-jp-13430": {
+    "musicFile": "Theme_42_Short.ogg"
+  },
+  "ba-jp-200003": {
+    "background": true
+  },
+  "ba-jp-2000706": {
+    "musicFile": "BlueNewWorld_Short.ogg"
+  },
+  "ba-jp-2004403": {
+    "background": true
+  },
+  "ba-jp-212161": {
+    "soundtrack": "212000_MV_Sound.ogg"
+  },
+  "ba-jp-22050": {
+    "musicFile": "Theme_21_Blank.ogg"
+  },
+  "ba-jp-221090": {
+    "expression": true
+  },
+  "ba-jp-22240": {
+    "musicFile": "WatashitachiNoQuest_Inst.ogg"
+  },
+  "ba-jp-22250": {
+    "soundtrack": "22000_MV_Sound.ogg"
+  },
+  "ba-jp-31010": {
+    "musicFile": "Theme_21_Blank.ogg"
+  },
+  "ba-jp-32130": {
+    "background": true
+  },
+  "ba-jp-33100": {
+    "expression": true
+  },
+  "ba-jp-33150": {
+    "musicFile": "Theme_21_Blank.ogg"
+  },
+  "ba-jp-33190": {
+    "expression": true
+  },
+  "ba-jp-33240": {
+    "musicFile": "Theme_85_Verse.ogg"
+  },
+  "ba-jp-3401": {
+    "expression": true
+  },
+  "ba-jp-34030": {
+    "musicFile": "Theme_125_Blank.ogg"
+  },
+  "ba-jp-34230": {
+    "musicFile": "Theme_136_Song.ogg"
+  },
+  "ba-jp-42090": {
+    "expression": true
+  },
+  "ba-jp-51190": {
+    "musicFile": "Theme_181_Chorus.ogg"
+  },
+  "ba-jp-52010": {
+    "effect": true
+  },
+  "ba-jp-52270": {
+    "cutscene": true
+  },
+  "ba-jp-62080": {
+    "expression": true
+  },
+  "ba-jp-80000098": {
+    "background": true
+  },
+  "ba-jp-90000005": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-jp-90000025": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-jp-90000050": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-jp-90000070": {
+    "musicFile": "Theme_48_Verse.ogg"
+  },
+  "ba-jp-90000090": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-jp-90000110": {
+    "musicFile": "Theme_48_Intro.ogg"
+  },
+  "ba-jp-90002230": {
+    "musicFile": "Theme_316_Light.ogg"
+  },
+  "ba-jp-90002241": {
+    "soundtrack": "90002000_ED_Sound.ogg"
+  },
+  "ba-jp-90002242": {
+    "soundtrack": "90002000_ED_Sound_1.ogg"
+  },
+  "ba-jp-90100111": {
+    "soundtrack": "90100000_ED_Sound.ogg"
+  }
+}

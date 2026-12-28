@@ -1,3 +1,4 @@
+import { StoryLimitations } from './StoryLimitations';
 import { StoryActions, useStoryMenu } from './StoryActions';
 import { useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -139,6 +140,7 @@ export function StoryList({
                         : t('Main story'),
                     value1: String(episode.order).padStart(2, '0'),
                   })}
+              <StoryLimitations data={data} episode={actual} />
             </small>
             <h2>{title}</h2>
             <p>{episode.description}</p>
