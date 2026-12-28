@@ -1,5 +1,6 @@
 import type { BaAssetPlan, BaCatalogEntry } from '../ba-live';
 import { canonicalBaScriptLine } from '../../playback/ba/script';
+import { scriptEffects } from '../../playback/ba/script-effects';
 import recipe from './recipe.json';
 
 // These reference textures are not part of the game's live media catalog.
@@ -24,6 +25,13 @@ export function planLiveEffects(
 ) {
   const required = new Set<string>();
   for (const row of rows) {
+    const effect = scriptEffects.get(Number(row.BGEffect));
+    if (effect)
+      required.add(
+        effect.kind === 'smoke'
+          ? 'FX_TEX_Smoke_RGB_15'
+          : 'FX_TEX_Bulletline_02',
+      );
     if (row.BGEffect === 3134544579 && online)
       for (const name of referenceCrc.keys()) required.add(name);
     for (const line of String(row.ScriptKr ?? '').split('\n')) {
@@ -70,7 +78,10 @@ export function planLiveEffects(
           ? path ===
             (name === 'FX_TEX_Noise_15'
               ? 'assets-_mx-effectsfreezed-texture-_mxdependency-2024-11-18_001_assets_all_1624859214.bundle'
-              : 'prologdepengroup-assets-_mx-effectsfreezed-texture-_mxprolog-2024-11-18_assets_all_3056756961.bundle')
+              : name === 'FX_TEX_Smoke_RGB_15' ||
+                  name === 'FX_TEX_Bulletline_02'
+                ? 'prologdepengroup-assets-_mx-effectsfreezed-texture-_mxprolog-2021-10-29_001_assets_all_1805945141.bundle'
+                : 'prologdepengroup-assets-_mx-effectsfreezed-texture-_mxprolog-2024-11-18_assets_all_3056756961.bundle')
           : path.includes(
               'effectsfreezed-texture-' + family + '-2025-07-02_assets_all_',
             ),

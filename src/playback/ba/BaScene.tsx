@@ -11,7 +11,8 @@ import { rowDelay } from './state';
 import { prepareBaStep, type BaPlayback } from './replay';
 import type { BaProgram } from './types';
 import { baTouchRegion } from './touch';
-import { canonicalBaScriptLine } from './script';
+import { baTimeline, cutsceneUrl } from './cutscene';
+import { BaCutscene, type CutscenePlayback } from './BaCutscene';
 import { baSoundForRow } from './source-gaps';
 import { baEmotionSounds } from './emotion-sounds';
 import { isBaScreenTextStep } from './screen-text';
@@ -53,10 +54,7 @@ export default function BaScene({
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(true);
   const [touchScript, setTouchScript] = useState('');
-  const [cutscene, setCutscene] = useState<{
-    path: string;
-    reason: string;
-  } | null>(null);
+  const [cutscene, setCutscene] = useState<CutscenePlayback | null>(null);
   const [sourceNotices, setSourceNotices] = useState<string[]>([]);
   const [viewport, setViewport] = useState({ width: 1920, height: 1080 });
   const [touchImage, setTouchImage] = useState({ width: 1920, height: 1080 });
@@ -267,10 +265,7 @@ export default function BaScene({
             setTouchScript(row.ScriptKr);
           });
         }
-        const timeline = row.ScriptKr.split('\n')
-          .map(canonicalBaScriptLine)
-          .find((line) => line.startsWith('#timelineNS;'))
-          ?.split(';')[1];
+        const timeline = baTimeline(row.ScriptKr);
         if (timeline) {
           const notice = program.warnings?.find(
             (w) => w.type === 'unsupported-cutscene' && w.path === timeline,
@@ -278,23 +273,25 @@ export default function BaScene({
           const asset =
             program.assets.cutscenes?.[timeline] ??
             (notice?.reason
-              ? { supported: false, reason: notice.reason }
+              ? { supported: false as const, reason: notice.reason }
               : undefined);
-          if (!asset || asset.supported !== false)
+          if (
+            !asset ||
+            (asset.supported &&
+              (!asset.url || asset.url !== cutsceneUrl(program.id, timeline)))
+          )
             throw new Error(`Missing cutscene declaration: ${timeline}`);
           await new Promise<void>((resolve, reject) => {
-            const stop = () => {
-              resolveTouch.current = null;
+            const stop = () =>
               reject(new DOMException('Aborted', 'AbortError'));
-            };
             controller.signal.addEventListener('abort', stop, { once: true });
-            resolveTouch.current = () => {
+            const done = () => {
+              if (controller.signal.aborted) return;
               controller.signal.removeEventListener('abort', stop);
-              resolveTouch.current = null;
               setCutscene(null);
               resolve();
             };
-            setCutscene({ path: timeline, reason: asset.reason });
+            setCutscene({ path: timeline, done, asset });
           });
         }
         if (!instant) await wait(Math.max(transition, rowDelay(row)));
@@ -371,21 +368,14 @@ export default function BaScene({
           )}
         </div>
       ) : null}
-      {cutscene ? (
-        <div className="ba-cutscene-notice" role="status">
-          <strong>{t('3D cutscene unavailable')}</strong>
-          <p>{playbackMessage(t, cutscene.reason)}</p>
-          <button
-            autoFocus
-            onClick={(event) => {
-              event.stopPropagation();
-              resolveTouch.current?.();
-            }}
-          >
-            {t('Continue story')}
-          </button>
-        </div>
-      ) : null}
+      {cutscene && (
+        <BaCutscene
+          key={cutscene.path}
+          playback={cutscene}
+          captions={program.assets.cutsceneCaptions?.[cutscene.path]}
+          reduced={reduced}
+        />
+      )}
       {sourceNotices.length ? (
         <div className="ba-source-notices" role="status">
           {[...new Set(sourceNotices)].map((notice) => (

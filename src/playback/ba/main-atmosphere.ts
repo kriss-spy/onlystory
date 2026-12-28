@@ -1,6 +1,7 @@
 import metadata from './main-background-effects.json';
 import native from './main-atmosphere-native.json';
 import { eventAtmosphere } from './atmosphere';
+import { scriptEffects } from './script-effects';
 import { underFire } from './under-fire';
 import type { BaAssets } from './types';
 
@@ -48,6 +49,14 @@ export function mainAtmospherePlan(id: number) {
       backgroundFilter: '',
       characterFilter: '',
       finite: false,
+    };
+  const cue = scriptEffects.get(id);
+  if (cue)
+    return {
+      names: [cue.token],
+      backgroundFilter: '',
+      characterFilter: '',
+      finite: cue.kind === 'gunfire',
     };
   const row = effects[id];
   if (!row) return null;
@@ -181,7 +190,8 @@ function particles(
   const ash = /Ash/.test(name);
   const cherry = /Cherry/.test(name);
   const fire = /Fire|Scatter/.test(name);
-  const smoke = /Dust|Mist/.test(name);
+  const plume = name === '[연기]';
+  const smoke = plume || /Dust|Mist/.test(name);
   const storm = /Storm/.test(name);
   const count = reduced ? 8 : rain ? 50 : storm ? 44 : 24;
   for (let i = 0; i < count; i++) {
@@ -224,11 +234,20 @@ function particles(
               ? `${2 + (i % 4)}px`
               : '3px',
       borderRadius: cherry ? '70% 10% 70% 10%' : '50%',
-      background: texture ? 'transparent' : color,
+      background: texture
+        ? 'transparent'
+        : plume
+          ? 'radial-gradient(ellipse, #f3eee6, #b9b6b288 38%, transparent 70%)'
+          : color,
       objectFit: 'contain',
       opacity: smoke ? '.2' : rain ? '.35' : '.65',
       transform: rain ? 'rotate(12deg)' : 'none',
     });
+    if (plume) {
+      item.style.maskImage =
+        'radial-gradient(ellipse, black 30%, transparent 70%)';
+      item.style.rotate = `${(i * 53) % 360}deg`;
+    }
     target.append(item);
     const up = fire || smoke || ash;
     const dx = storm ? -35 : rain ? -8 : cherry ? 22 : i % 2 ? 10 : -10;
@@ -251,7 +270,7 @@ function particles(
           transform: `translate(0,${up ? 18 : -20}vh) rotate(0deg) scale(.6)`,
           opacity: 0,
         },
-        { opacity: smoke ? 0.22 : 0.7, offset: 0.25 },
+        { opacity: plume ? 0.45 : smoke ? 0.22 : 0.7, offset: 0.25 },
         {
           transform: `translate(${dx}vw,${up ? -50 : 90}vh) rotate(${cherry ? 250 : 15}deg) scale(${smoke ? 1.5 : 1})`,
           opacity: 0,
@@ -268,6 +287,52 @@ function particles(
     target.style.background = 'linear-gradient(transparent,#dce7eb38)';
   if (fire)
     target.style.background = 'linear-gradient(transparent 60%,#ff6c2518)';
+}
+
+// The named gunfire cues run over black with their own sound and #wait.
+// Stagger tracers within that window. The last one fades before the next cue.
+function gunfire(
+  host: HTMLElement,
+  target: HTMLElement,
+  duration: number,
+  assets: BaAssets,
+  image: (url: string) => HTMLImageElement,
+) {
+  const count = duration / 100;
+  const texture = assets.effects.FX_TEX_Bulletline_02;
+  for (let i = 0; i < count; i++) {
+    const streak = texture ? image(texture) : document.createElement('span');
+    const angle = (i % 2 ? -1 : 1) * (8 + ((i * 13) % 22));
+    Object.assign(streak.style, {
+      position: 'absolute',
+      left: `${-12 + ((i * 37) % 42)}%`,
+      top: `${15 + ((i * 41) % 70)}%`,
+      width: '66%',
+      height: texture ? '5%' : '.45%',
+      background: texture
+        ? ''
+        : 'linear-gradient(90deg,transparent,#ffbb59 55%,#fff 85%,transparent)',
+      filter: 'drop-shadow(0 0 5px #ff9239)',
+      opacity: '0',
+    });
+    target.append(streak);
+    animate(
+      host,
+      streak,
+      [
+        { transform: `rotate(${angle}deg) translateX(-70%)`, opacity: 0 },
+        { opacity: 1, offset: 0.25 },
+        { opacity: 0.85, offset: 0.6 },
+        { transform: `rotate(${angle}deg) translateX(95%)`, opacity: 0 },
+      ],
+      {
+        duration: 180,
+        delay: (i * (duration - 180)) / (count - 1),
+        fill: 'both',
+      },
+      false,
+    );
+  }
 }
 
 /** Returns false only for the original dust/under-fire path or an unknown ID. */
@@ -292,6 +357,15 @@ export function mainAtmosphere(
   host.dataset.atmosphere = plan.names.join(' + ');
   host.dataset.composition = 'browser';
   if (plan.finite) host.dataset.finite = 'true';
+  const cue = scriptEffects.get(id);
+  if (cue) {
+    const target = layer(host, cue.token);
+    if (cue.kind === 'smoke')
+      particles(host, target, cue.token, assets, image, reduced);
+    else if (!instant && !reduced)
+      gunfire(host, target, cue.duration, assets, image);
+    return true;
+  }
   if (
     plan.names.length === 1 &&
     ['BG_Dust_L', 'BG_UnderFire'].includes(plan.names[0])

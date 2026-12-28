@@ -1,3 +1,4 @@
+import type { BaCutsceneCaption } from '../playback/ba/cutscene';
 import { joinEventChapters, removeEmptyBaGroups } from './ba-event-chapters';
 import type { CompilerDiagnostic, Episode, GameId } from '../model';
 import type { CoverArt } from '../covers';
@@ -61,6 +62,7 @@ export interface BaLiveRecipe {
     DataList: Record<string, unknown>[];
   };
   cachedTables?: {
+    cutsceneCaptions?: BaCutsceneCaption[];
     videos?: Record<string, unknown>[];
     backgrounds?: Record<string, unknown>[];
     bgm?: Record<string, unknown>[];

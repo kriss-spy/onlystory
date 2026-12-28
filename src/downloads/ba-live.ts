@@ -1,3 +1,9 @@
+import { captionTimeline, baTimeline } from '../playback/ba/cutscene';
+import {
+  addCutsceneRenders,
+  captionKeys,
+  timelineCaptions,
+} from './ba/cutscenes';
 import { sha256 } from './ba/output-cache.mjs';
 import { planLiveVideos, videoSchema } from './ba/live-videos';
 import { globalMediaSchema, globalTrack } from './ba/global-tables';
@@ -24,7 +30,7 @@ import {
 } from './ba/live-characters';
 import { liveEmotionSounds } from '../playback/ba/emotion-sounds';
 import { canonicalBaScriptLine } from '../playback/ba/script';
-import type { BaActorAsset } from '../playback/ba/types';
+import type { BaActorAsset, BaAssets } from '../playback/ba/types';
 import type { CompilerDiagnostic, Episode } from '../model';
 import { builtInEpisodeIds } from '../content';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
@@ -156,6 +162,8 @@ export interface BaAssetPlan {
     emotions: Record<string, string>;
     effects: Record<string, string>;
     videos: Record<string, string>;
+    cutscenes?: BaAssets['cutscenes'];
+    cutsceneCaptions?: BaAssets['cutsceneCaptions'];
     popups: Record<string, string>;
     transitions: Record<string, Record<string, unknown>>;
     files: { url: string; bytes: number; sha256: string }[];
@@ -316,21 +324,23 @@ export async function checkBaCatalogVersion(
   return catalogVersion(endpoint, extractBaServerInfo(serverInfo, endpoint));
 }
 
-// Earlier Global snapshots contain text and characters but no media
-// tables. Refresh those recipes once even when the database is unchanged.
-function staleGlobalRecipes(region: BaRegion, root: string) {
-  if (
-    region !== 'gl' ||
-    root !== globalSnapshotRoot ||
-    getActiveBaSchema(region).source !== 'bundled'
-  )
-    return [];
+// Refresh older recipes once, including installations synced before
+// timeline caption localization was retained. Never mix release roots.
+function staleBaRecipes(region: BaRegion, root: string) {
+  if (getActiveBaSchema(region).source !== 'bundled') return [];
   return Object.values(getUserCatalogSnapshot().recipes).filter(
     (r): r is BaLiveRecipe =>
       r.kind === 'ba-live' &&
-      r.region === 'gl' &&
+      r.region === region &&
       r.resourceBaseUrl === root &&
-      !r.cachedTables?.backgrounds?.length,
+      ((region === 'gl' &&
+        root === globalSnapshotRoot &&
+        !r.cachedTables?.backgrounds?.length) ||
+        (r.cachedTables?.cutsceneCaptions === undefined &&
+          (r.group === 52270 || r.group === 61) &&
+          !!r.cachedSource?.content.some(
+            (row) => baTimeline(String(row.ScriptKr ?? '')) === captionTimeline,
+          ))),
   );
 }
 
@@ -347,7 +357,7 @@ function catalogVersion(
   return {
     upToDate:
       currentVersion === latestVersion &&
-      !staleGlobalRecipes(region, resourceBaseUrl).length &&
+      !staleBaRecipes(region, resourceBaseUrl).length &&
       (!previous?.region || previous.region === region) &&
       (!previous?.resourceBaseUrl ||
         previous.resourceBaseUrl === resourceBaseUrl),
@@ -653,7 +663,7 @@ const METADATA_TABLE_FIELDS: Record<string, ReadonlySet<string>> = {
     'ScenarioGroupId',
   ]),
   VideoExcel: new Set(['Id', 'VideoPath', 'SoundPath']),
-  LocalizeExcel: new Set(['Key', 'Jp']),
+  LocalizeExcel: new Set(['Key', 'Jp', 'En']),
 };
 
 function projectSchemaType(
@@ -930,6 +940,7 @@ async function buildBaDiscoveryFromTables(params: {
   allGroupIds: ReadonlySet<number>;
   characters: Record<string, any>[];
   localize: ReadonlyMap<number, string>;
+  captionEnglish?: Record<number, string>;
   modes: Record<string, any>[];
   eventSeasons: Record<string, any>[];
   eventScenarios: Record<string, any>[];
@@ -1109,7 +1120,16 @@ async function buildBaDiscoveryFromTables(params: {
   const recipes: Record<string, BaLiveRecipe> = {};
 
   const sharedCharacters = { DataList: characters };
-  const sharedTables = { videos, backgrounds, bgm, transitions };
+  const sharedTables = {
+    videos,
+    backgrounds,
+    bgm,
+    transitions,
+    cutsceneCaptions: timelineCaptions(
+      loc,
+      (key) => params.captionEnglish?.[scriptNameHash(key)],
+    ),
+  };
 
   for (const item of discovered.values()) {
     const episodeId = `ba-${region}-${item.group}`;
@@ -1307,9 +1327,12 @@ export async function discoverBaStoriesFromDatabase(
       schema,
     );
     const localize = new Map<number, string>();
+    const captionEnglish: Record<number, string> = {};
+    const captionIds = new Set(captionKeys.map(scriptNameHash));
     for (const row of localizeRows) {
       if (typeof row.Key === 'number' && typeof row.Jp === 'string') {
         localize.set(row.Key, row.Jp);
+        if (row.En && captionIds.has(row.Key)) captionEnglish[row.Key] = row.En;
       }
     }
 
@@ -1373,6 +1396,7 @@ export async function discoverBaStoriesFromDatabase(
       allGroupIds: new Set(groupRows.keys()),
       characters,
       localize,
+      captionEnglish,
       modes,
       eventSeasons,
       eventScenarios,
@@ -1439,7 +1463,7 @@ export async function syncBaLiveCatalog(
     (ep) => ep.game === 'ba',
   ).length;
 
-  const stale = staleGlobalRecipes(region, check.resourceBaseUrl);
+  const stale = staleBaRecipes(region, check.resourceBaseUrl);
   if (check.upToDate && !options.force && !stale.length) {
     return {
       skipped: true,
@@ -1584,6 +1608,7 @@ export async function syncBaLiveCatalog(
       allGroupIds: new Set(extracted.allGroupIds),
       characters: extracted.characters,
       localize: new Map(extracted.localizeEntries),
+      captionEnglish: extracted.captionEnglish,
       modes: extracted.modes,
       eventSeasons: extracted.eventSeasons,
       eventScenarios: extracted.eventScenarios,
@@ -2160,6 +2185,7 @@ export function planBaChapterAssets(params: {
 
 export interface DynamicBaImportOptions {
   movieSoundtracks?: File[];
+  cutsceneRenders?: File[];
   fetchImpl?: typeof fetch;
   desktopFetch?: (
     url: string,
@@ -2374,7 +2400,24 @@ async function installDynamicBaChapter(
       );
     }
   }
+  const captions = recipe.cachedTables?.cutsceneCaptions;
+  if (
+    captions?.length &&
+    recipe.cachedSource.content.some(
+      (row) => baTimeline(String(row.ScriptKr ?? '')) === captionTimeline,
+    )
+  )
+    plan.assets.cutsceneCaptions = { [captionTimeline]: captions };
   const local = !!localFiles?.length;
+  const renders = await addCutsceneRenders(
+    plan,
+    episode.id,
+    recipe.cachedSource.content,
+    local ? localFiles : (options.cutsceneRenders ?? []),
+    local,
+    signal,
+  );
+  for (const [id, file] of renders) supplements.set(id, file);
   if (!local) {
     const missing = plan.missing.find(
       (m) =>
@@ -2411,7 +2454,9 @@ async function installDynamicBaChapter(
   };
   const { installBaRecipe } = await import('./ba');
   const result = await installBaRecipe(workerRecipe, signal, report, {
-    local: local ? (input) => localByUrl.get(input.url) : undefined,
+    local: local
+      ? (input) => renders.get(input.id) ?? localByUrl.get(input.url)
+      : undefined,
     prepare: desktopPrepare,
     supplements,
   });

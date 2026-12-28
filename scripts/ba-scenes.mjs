@@ -18,12 +18,36 @@ import {
   applyBaSourceCorrections,
   baSourceCorrections,
 } from '../src/playback/ba/source-corrections.ts';
-import backgroundEffects from '../src/playback/ba/background-effects.json' with { type: 'json' };
+import { scriptNameHash } from './ba-script-name.mjs';
+import { supportsBackgroundEffect } from '../src/playback/ba/script-effects.ts';
+import { baTimeline, cutsceneUrl } from '../src/playback/ba/cutscene.ts';
 import { canonicalBaScriptLine } from '../src/playback/ba/script.ts';
 import {
   emotionComposition,
   isDotEmotion,
 } from '../src/playback/ba/emotion-composition.ts';
+
+// The two adjacent values in 62100 are the Japanese preview and episode
+// title from 62105:160 and 62110:0. They are not effect names.
+function misplacedEffectTitles(group, rows) {
+  const titles = ['次回;弟子たち', '第11話;弟子たち'];
+  if (
+    group !== 62100 ||
+    rows[0]?.ScriptKr !== '#title;10화;둥지' ||
+    !titles.every(
+      (title, index) => rows[index]?.BGEffect === scriptNameHash(title),
+    )
+  )
+    return [];
+  return titles.map((title, row) => ({
+    group,
+    row,
+    field: 'BGEffect',
+    from: rows[row].BGEffect,
+    to: 0,
+    evidence: `Matches TextJp “${title}” at ${row ? '62110:0' : '62105:160'}.`,
+  }));
+}
 
 export function compileBaScenes(source, chapter, assets, options = {}) {
   const tolerant = options?.tolerant === true;
@@ -33,11 +57,23 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
       row === undefined ? { code, detail } : { code, row, detail },
     );
   };
+  // Pinned releases record the two title cells as declared source gaps.
+  // Keep their stored scene rows reproducible when verifying those manifests.
+  const titles = tolerant
+    ? misplacedEffectTitles(source.GroupId, source.content)
+    : [];
   const sourceCorrections = [
+    ...titles,
     ...baSourceCorrections(source.GroupId),
     ...actorCueCorrections(source.GroupId, source.content),
   ];
   source = applyBaSourceCorrections(source);
+  if (titles.length) {
+    const content = source.content.slice();
+    for (const { row, to } of titles)
+      content[row] = { ...content[row], BGEffect: to };
+    source = { ...source, content };
+  }
   if (tolerant && source.GroupId === 11080)
     source = {
       ...source,
@@ -167,7 +203,7 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
     }
     if (
       row.BGEffect &&
-      !(row.BGEffect in backgroundEffects) &&
+      !supportsBackgroundEffect(source.GroupId, index, row) &&
       !matchingBaSourceGap(
         assets.sourceGaps,
         source.GroupId,
@@ -228,10 +264,23 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
         throw new Error(`Missing BA video at ${index}: ${video}`);
       }
     }
-    const cutscene = /(?:^|\n)#timelineNS;([^\n;]+)/i.exec(row.ScriptKr)?.[1];
+    const cutscene = baTimeline(row.ScriptKr);
     if (cutscene) {
       const declared = assets.cutscenes?.[cutscene];
-      if (
+      if (declared?.supported === true) {
+        if (
+          !declared.url ||
+          declared.url !== cutsceneUrl(chapter.id, cutscene) ||
+          !assets.files?.some((file) => file.url === declared.url)
+        )
+          throw Error(`Invalid BA cutscene render at ${index}: ${cutscene}`);
+        if (cutscene === 'ScCutScene/ScCutScene_90002000_02')
+          recordDiagnostic(
+            'noninteractive-cutscene',
+            index,
+            'The cutscene recording does not support the original touch and slide interactions.',
+          );
+      } else if (
         !declared ||
         declared.supported !== false ||
         !declared.reason?.trim()

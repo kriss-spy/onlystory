@@ -8,6 +8,8 @@ import { readerUrl, routeId } from '../reading-routes';
 import { episodeTitle } from '../localized-titles';
 import { isInstalled, useStore } from '../store';
 import { EmptyState, formatBytes } from '../components/Primitives';
+import { cutsceneFiles } from '../playback/ba/cutscene';
+import { getDynamicRecipe } from '../downloads/user-catalog';
 import { selectedOriginals } from '../downloads/ba';
 import { loadBaRecipe, type BaRecipe } from '../downloads/ba-catalog';
 import { requiredBaInputs } from '../downloads/ba/output-cache.mjs';
@@ -70,6 +72,27 @@ export default function DownloadPage() {
     );
   const ba = isBaImport(episode),
     desktop = !!window.onlystoryDesktop;
+  const recipe = dynamicBa ? getDynamicRecipe(episode.id) : undefined;
+  const renders =
+    recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local'
+      ? [...cutsceneFiles(recipe.cachedSource?.content ?? []).keys()]
+      : [];
+  const acceptsRenders =
+    renders.length > 0 && desktop && recipe?.kind === 'ba-live';
+  const recordingHelp = renders.length > 0 && (
+    <>
+      <p>
+        {t(
+          'Choose MP4 recordings with these exact names. Include scene audio without the story background music.',
+        )}
+      </p>
+      <ul>
+        {renders.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+    </>
+  );
   const acceptsSoundtracks =
     dynamicBa &&
     desktop &&
@@ -239,34 +262,59 @@ export default function DownloadPage() {
           )}
         </section>
       )}
-      {acceptsSoundtracks && (
+      {(acceptsRenders || (acceptsSoundtracks && (installed || !busy))) && (
         <section className="acquisition-card" aria-labelledby="movie-tracks">
-          <h2 id="movie-tracks">{t('Movie soundtracks')}</h2>
-          <p>
-            {t(
-              'Choose the original Ogg files to include them when downloading this story again.',
-            )}
-          </p>
-          <ul>
-            {episode.dynamicSource?.diagnostics
-              ?.filter((d) => d.code === 'missing-movie-soundtrack')
-              .map((d) => (
-                <li key={d.detail}>{d.detail}</li>
-              ))}
-          </ul>
+          <h2 id="movie-tracks">
+            {t(acceptsRenders ? 'Cutscene recordings' : 'Movie soundtracks')}
+          </h2>
+          {acceptsRenders && recordingHelp}
+          {acceptsRenders && installed && (
+            <p className="field-note">
+              {t(
+                'Select all recordings and any separate movie soundtracks again. This replaces the previous import.',
+              )}
+            </p>
+          )}
+          {acceptsSoundtracks && (
+            <>
+              <p>
+                {t(
+                  'Choose the original Ogg files to include them when downloading this story again.',
+                )}
+              </p>
+              <ul>
+                {episode.dynamicSource?.diagnostics
+                  ?.filter((d) => d.code === 'missing-movie-soundtrack')
+                  .map((d) => (
+                    <li key={d.detail}>{d.detail}</li>
+                  ))}
+              </ul>
+            </>
+          )}
           <label className="button">
             <FolderOpen size={16} />
-            {t('Choose soundtracks and download')}
+            {t(
+              acceptsRenders
+                ? 'Choose files and download'
+                : 'Choose soundtracks and download',
+            )}
             <input
               type="file"
               multiple
-              accept=".ogg"
+              accept={acceptsRenders ? '.mp4,.ogg' : '.ogg'}
               className="sr-only"
               disabled={busy}
               onChange={(event) => {
-                const tracks = Array.from(event.target.files ?? []);
+                const selection = Array.from(event.target.files ?? []);
                 event.target.value = '';
-                if (tracks.length) store.download(episode, undefined, tracks);
+                const tracks = selection.filter((file) =>
+                  /\.ogg$/i.test(file.name),
+                );
+                const clips = selection.filter(
+                  (file) => !/\.ogg$/i.test(file.name),
+                );
+                if (selection.length)
+                  store.download(episode, undefined, tracks, clips);
               }}
             />
           </label>
@@ -286,6 +334,7 @@ export default function DownloadPage() {
               'Select a folder with original Blue Archive media files, or import text directly in best-effort mode.',
             )}
           </p>
+          {!acceptsRenders && recordingHelp}
           <div className="button-row">
             <label className="button">
               <FolderOpen size={16} />

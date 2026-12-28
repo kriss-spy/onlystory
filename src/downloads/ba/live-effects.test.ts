@@ -130,3 +130,39 @@ it('matches Global emotion, effect and sound bundles using the Global filenames'
   expect(plan.assets.emotions.Emoji_Exclamation).toBeTruthy();
   expect(plan.assets.effects.FX_TEX_Hit_01).toBeTruthy();
 });
+
+it('extracts smoke and tracer textures from the matching regional bundle only once', () => {
+  const jp =
+    'prologdepengroup-assets-_mx-effectsfreezed-texture-_mxprolog-2025-07-02_assets_all_1825571283.bundle';
+  const gl =
+    'prologdepengroup-assets-_mx-effectsfreezed-texture-_mxprolog-2021-10-29_001_assets_all_1805945141.bundle';
+  const other =
+    'prologdepengroup-assets-_mx-effectsfreezed-texture-_mxprolog-2024-11-18_assets_all_3056756961.bundle';
+  for (const region of ['jp', 'gl'] as const) {
+    const bundleCatalog = (region === 'gl' ? [other, gl] : [jp]).map(
+      (name) => ({
+        ...media,
+        name,
+        assetType: 'bundle' as const,
+        url: 'local://' + name,
+        ...(region === 'gl' ? { md5: 'a'.repeat(32) } : {}),
+        memberPaths: [name],
+      }),
+    );
+    const plan = planBaChapterAssets({
+      ...base,
+      region,
+      bundleCatalog,
+      rows: [1851682098, 1851682098, 2461497518, 1621451241, 2298143578].map(
+        (BGEffect) => ({ ScriptKr: '', BGEffect }),
+      ),
+    });
+    expect(plan.inputs).toHaveLength(1);
+    expect(plan.outputs.map((o) => o.name)).toEqual([
+      'FX_TEX_Smoke_RGB_15',
+      'FX_TEX_Bulletline_02',
+    ]);
+    for (const output of plan.outputs)
+      expect(output.member).toBe(region === 'jp' ? jp : gl);
+  }
+});

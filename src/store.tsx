@@ -140,6 +140,7 @@ interface Store {
     episode: Episode,
     files?: File[],
     movieSoundtracks?: File[],
+    cutsceneRenders?: File[],
   ) => void;
   cancel: (id: string) => void;
   remove: (episode: Episode | Episode[]) => void;
@@ -497,6 +498,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       catalogEpisode: Episode,
       originals?: File[],
       movieSoundtracks?: File[],
+      cutsceneRenders?: File[],
     ) => {
       let episode = catalogEpisode;
       if (
@@ -555,7 +557,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     ...progress,
                   },
                 })),
-              { movieSoundtracks },
+              { movieSoundtracks, cutsceneRenders },
             );
           } else if (isBaImport(episode)) {
             const { importBaChapter } = await import('./downloads/ba');

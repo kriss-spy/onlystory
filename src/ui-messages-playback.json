@@ -35,6 +35,31 @@
     "zh-CN": "正在加载原始场景…",
     "ja": "オリジナルシーンを読み込み中…"
   },
+  "Cutscene subtitles": { "zh-CN": "过场动画字幕", "ja": "カットシーンの字幕" },
+  "Select all recordings and any separate movie soundtracks again. This replaces the previous import.": {
+    "zh-CN": "请重新选择所有录像和单独的影片音轨。此次导入将替换之前的内容。",
+    "ja": "録画と別ファイルの動画音声をすべて選び直してください。前回のインポートを置き換えます。"
+  },
+  "Cutscene recordings": {
+    "zh-CN": "过场动画录像",
+    "ja": "カットシーンの録画"
+  },
+  "Choose files and download": {
+    "zh-CN": "选择文件并下载",
+    "ja": "ファイルを選択してダウンロード"
+  },
+  "Choose MP4 recordings with these exact names. Include scene audio without the story background music.": {
+    "zh-CN": "请选择与以下名称完全相符的 MP4 录像。保留场景音频，去掉剧情背景音乐。",
+    "ja": "下記の名前と一致する MP4 録画を選択してください。シーンの音声は残し、ストーリーの BGM は除いてください。"
+  },
+  "The cutscene recording could not be played.": {
+    "zh-CN": "无法播放过场动画录像。",
+    "ja": "カットシーンの録画を再生できませんでした。"
+  },
+  "The cutscene recording does not support the original touch and slide interactions.": {
+    "zh-CN": "过场动画录像不支持原版的触摸和滑动操作。",
+    "ja": "録画では元のタッチとスライド操作はできません。"
+  },
   "3D cutscene unavailable": {
     "zh-CN": "3D 过场动画不可用",
     "ja": "3D カットシーンを再生できません"

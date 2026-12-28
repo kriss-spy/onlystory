@@ -1,3 +1,5 @@
+import type { BaCutsceneCaption } from './cutscene';
+
 export interface BaRow {
   GroupId?: number;
   row: number;
@@ -34,6 +36,9 @@ export interface BaSpineBackgroundAsset {
   x?: number;
   y?: number;
 }
+export type BaCutsceneAsset =
+  { supported: false; reason: string } | { supported: true; url: string };
+
 export interface BaAssets {
   version: number;
   gameVersion: string;
@@ -52,7 +57,8 @@ export interface BaAssets {
   effects: Record<string, string>;
   popups?: Record<string, string>;
   videos?: Record<string, string>;
-  cutscenes?: Record<string, { supported: false; reason: string }>;
+  cutsceneCaptions?: Record<string, BaCutsceneCaption[]>;
+  cutscenes?: Record<string, BaCutsceneAsset>;
   sourceGaps?: {
     group: number;
     row: number;

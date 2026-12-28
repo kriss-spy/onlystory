@@ -1,4 +1,5 @@
-import atmosphere from '../../playback/ba/main-background-effects.json';
+import { supportsBackgroundEffect } from '../../playback/ba/script-effects';
+import { cutsceneUrl } from '../../playback/ba/cutscene';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { canonicalBaScriptLine } from '../../playback/ba/script';
@@ -29,6 +30,8 @@ export function assertBaAssets(assets: BaAssets) {
   const requireFile = (url: string) => {
     if (!urls.has(url)) incomplete(url || 'missing media reference');
   };
+  for (const scene of Object.values(assets.cutscenes ?? {}))
+    if (scene.supported) requireFile(scene.url);
   for (const track of Object.values(assets.music ?? {})) requireFile(track.url);
   for (const collection of [
     assets.sounds,
@@ -127,6 +130,9 @@ function checkReferences(
   )
     incomplete('story and scene do not match');
   const urls = assertBaAssets(scene.assets);
+  for (const [path, asset] of Object.entries(scene.assets.cutscenes ?? {}))
+    if (asset.supported && asset.url !== cutsceneUrl(episode.id, path))
+      incomplete('invalid cutscene location: ' + path);
   for (const node of chapter.nodes) {
     if (node.voice && !urls.has(node.voice)) incomplete(node.voice);
     if (node.video && !urls.has(node.video)) incomplete(node.video);
@@ -282,8 +288,7 @@ function checkSceneRows(episode: Episode, scene: Scene, sourceRows?: number) {
       };
       if (
         row.BGEffect &&
-        row.BGEffect !== 3134544579 &&
-        !Object.hasOwn(atmosphere, row.BGEffect) &&
+        !supportsBackgroundEffect(group, row.row, row) &&
         !matchingBaSourceGap(
           assets.sourceGaps,
           group,

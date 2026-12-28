@@ -1,4 +1,4 @@
-import atmosphere from './main-background-effects.json' with { type: 'json' };
+import { supportsBackgroundEffect } from './script-effects.ts';
 import type { BaActor, BaAssets, BaRow, BaState } from './types';
 import { resolveBaExpression } from './expressions';
 import { canonicalBaScript, canonicalBaScriptLine } from './script';
@@ -50,7 +50,7 @@ export function applyBaRow(
   // A script can name an effect without a browser renderer. The preflight
   // reports it, and accepting the warning must still allow the row to play.
   state.effect =
-    (row.BGEffect !== 3134544579 && !Object.hasOwn(atmosphere, row.BGEffect)) ||
+    !supportsBackgroundEffect(row.GroupId, row.row, row) ||
     matchingBaSourceGap(
       assets?.sourceGaps,
       row.GroupId,

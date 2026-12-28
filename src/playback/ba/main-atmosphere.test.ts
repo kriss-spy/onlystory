@@ -1,3 +1,5 @@
+import { scriptNameHash } from '../../../scripts/ba-script-name.mjs';
+import { applyBaRow, initialBaState, rowDelay } from './state';
 import { describe, expect, it } from 'vitest';
 import labels from './background-effects.json';
 import metadata from './main-background-effects.json';
@@ -87,4 +89,42 @@ it('renders the JP 10058100 snowstorm while keeping the flashback filter off act
   expect(plan.backgroundFilter).toContain('sepia(.18)');
   expect(plan.characterFilter).toBe('');
   expect(plan.finite).toBe(false);
+});
+
+it('distinguishes script labels from native prefabs and honors the timed gunfire rows', () => {
+  for (const [GroupId, row, BGEffect, token, Sound, duration] of [
+    [1004002, 115, 1851682098, '[연기]', '', 0],
+    [1004002, 116, 1851682098, '[연기]', '', 0],
+    [90001010, 41, 2461497518, '[총성2]', 'SE_SMG_01', 500],
+    [90001010, 42, 1621451241, '[총성3]', 'SE_Rapid_01', 1000],
+    [90001080, 7, 2298143578, '[총격 3]', 'SE_Rapid_02', 1500],
+  ] as const) {
+    const cue = {
+      GroupId,
+      row,
+      BGEffect,
+      Sound,
+      ScriptKr: duration ? `#wait;${duration}` : '#all;hide',
+      TextJp: '',
+      BGName: 0,
+      BGMId: 0,
+      Transition: 0,
+    };
+    expect(scriptNameHash(token)).toBe(BGEffect);
+    expect(mainAtmospherePlan(BGEffect)).toMatchObject({
+      names: [token],
+      finite: duration > 0,
+    });
+    expect(rowDelay(cue)).toBe(duration);
+    const state = applyBaRow(initialBaState(), cue);
+    expect(state.effect).toBe(BGEffect);
+    expect(applyBaRow(state, { ...cue, BGEffect: 0 }).effect).toBe(0);
+    expect(applyBaRow(state, { ...cue, GroupId: 1 }).effect).toBe(0);
+    if (duration) {
+      expect(applyBaRow(state, { ...cue, Sound: '' }).effect).toBe(0);
+      expect(applyBaRow(state, { ...cue, ScriptKr: '#wait;200' }).effect).toBe(
+        0,
+      );
+    }
+  }
 });

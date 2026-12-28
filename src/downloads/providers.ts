@@ -77,6 +77,7 @@ export interface DesktopBaCatalogExtractionResult {
   allGroupIds: number[];
   characters: Record<string, any>[];
   localizeEntries: [number, string][];
+  captionEnglish?: Record<number, string>;
   modes: Record<string, any>[];
   eventSeasons: Record<string, any>[];
   eventScenarios: Record<string, any>[];

@@ -498,8 +498,15 @@ function collectNeededLocalizeKeys(modes, eventSeasons, eventScenarios) {
   return keys;
 }
 
-function decodeFilteredLocalize(db, schema, neededKeys) {
-  if (!neededKeys.size) return [];
+function decodeFilteredLocalize(db, schema, neededKeys, captionEnglish) {
+  // The 52000_01 Timeline reads these strings outside ScenarioScript.
+  const captions = new Set();
+  for (let i = 1; i <= 9; i++) {
+    const key = scriptNameHash('ScCutScene_52000_01_01_Original_00' + i);
+    captions.add(key);
+    neededKeys.add(key);
+  }
+  const enDecoder = compileDecoder(schema, 'LocalizeExcel', new Set(['En']));
   const keyDecoder = compileDecoder(schema, 'LocalizeExcel', new Set(['Key']));
   const jpDecoder = compileDecoder(schema, 'LocalizeExcel', new Set(['Jp']));
   if (!keyDecoder || !jpDecoder) return [];
@@ -516,6 +523,10 @@ function decodeFilteredLocalize(db, schema, neededKeys) {
       if (typeof Key !== 'number' || !neededKeys.has(Key)) continue;
       const { Jp } = jpDecoder(record.Bytes);
       if (typeof Jp === 'string') entries.push([Key, Jp]);
+      if (captions.has(Key) && enDecoder) {
+        const { En } = enDecoder(record.Bytes);
+        if (En) captionEnglish[Key] = En;
+      }
     } catch {
       // Isolate individual malformed rows.
     }
@@ -651,10 +662,12 @@ async function extractBaCatalogFromFile(srcPath, options) {
       eventSeasons,
       eventScenarios,
     );
+    const captionEnglish = {};
     const localizeEntries = decodeFilteredLocalize(
       db,
       schema,
       neededLocalizeKeys,
+      captionEnglish,
     );
 
     const hasNewGroups = groupRows.size > 0;
@@ -695,6 +708,7 @@ async function extractBaCatalogFromFile(srcPath, options) {
       allGroupIds: Array.from(allGroupIds),
       characters,
       localizeEntries,
+      captionEnglish,
       modes,
       eventSeasons,
       eventScenarios,

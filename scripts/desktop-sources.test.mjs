@@ -1321,6 +1321,12 @@ test('main-process BA database extractor streams SQLCipher decrypt, queries node
       encodeLocalizeRow(scriptNameHash('Event_Name_801'), '夏のイベント'),
     );
     insertLoc.run(
+      encodeLocalizeRow(
+        scriptNameHash('ScCutScene_52000_01_01_Original_009'),
+        '字幕',
+      ),
+    );
+    insertLoc.run(
       encodeLocalizeRow(scriptNameHash('Unrelated_UI_String'), '不要な文字列'),
     );
     db.close();
@@ -1419,9 +1425,10 @@ test('main-process BA database extractor streams SQLCipher decrypt, queries node
     [991002],
   );
   assert.equal(extracted.groupRows[0][1][0].TextJp, '新しいエピソード');
-  // Only the referenced Event_Name_801 string crosses IPC; unrelated strings are filtered out.
+  // Event titles and Timeline captions cross IPC. Unrelated UI strings stay out.
   assert.deepEqual(extracted.localizeEntries, [
     [scriptNameHash('Event_Name_801'), '夏のイベント'],
+    [scriptNameHash('ScCutScene_52000_01_01_Original_009'), '字幕'],
   ]);
   // Temp directory is completely cleaned up after extraction.
   assert.deepEqual(await fs.readdir(tempRoot), []);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { compileBaScenes, compileBaSceneSteps } from './ba-scenes.mjs';
+import { baSourceGaps } from '../src/playback/ba/source-gaps.ts';
 import { compileStory } from './ba-story.mjs';
 import {
   TextureAtlas,
@@ -466,4 +467,93 @@ test('Himari can repeat her current S2 bank only after a matching placement on t
     source.content[0].ScriptKr = ScriptKr;
     assert.equal(compile().diagnostics[0].code, 'unknown-expression');
   }
+});
+
+test('62100 keeps its title and actors while recording two misplaced episode 11 title hashes', () => {
+  const content = [
+    { ScriptKr: '#title;10화;둥지', TextJp: '第10話;巣', BGEffect: 819177196 },
+    { ScriptKr: '#2;a\n#4;a\n#wait;1000', TextJp: '', BGEffect: 4089754957 },
+  ];
+  const original = structuredClone(content);
+  const compile = (GroupId, rows) =>
+    compileBaScenes(
+      { GroupId, content: rows },
+      { id: 'ba-jp-' + GroupId, nodes: [{ id: 'end' }] },
+      { version: 1, region: 'JP' },
+      { tolerant: true },
+    );
+  const scene = compile(62100, content);
+  assert.equal(scene.diagnostics, undefined);
+  assert.deepEqual(
+    scene.steps[0].rows,
+    original.map((data, row) => ({ ...data, row, BGEffect: 0 })),
+  );
+  assert.deepEqual(
+    scene.sourceCorrections.map((c) => [c.row, c.field, c.from, c.to]),
+    [
+      [0, 'BGEffect', 819177196, 0],
+      [1, 'BGEffect', 4089754957, 0],
+    ],
+  );
+  assert.deepEqual(content, original);
+  const pinned = compileBaScenes(
+    { GroupId: 62100, content },
+    { id: 'ba-jp-62100', nodes: [{ id: 'end' }] },
+    { version: 1, region: 'JP', sourceGaps: baSourceGaps(62100) },
+  );
+  assert.deepEqual(
+    pinned.steps[0].rows.map((row) => row.BGEffect),
+    [819177196, 4089754957],
+  );
+  for (const mismatch of [
+    compile(62110, content),
+    compile(62100, [content[0], { ...content[1], BGEffect: 123 }]),
+  ]) {
+    assert.equal(
+      mismatch.diagnostics.filter((x) => x.code === 'unsupported-bg-effect')
+        .length,
+      2,
+    );
+    assert.equal(mismatch.steps[0].rows[0].BGEffect, 819177196);
+  }
+});
+
+test('a timeline recording must be inventoried in this chapter, and interactive scenes still warn', () => {
+  const path = 'ScCutScene/ScCutScene_90002000_02';
+  const source = {
+    GroupId: 10052155,
+    content: [
+      {
+        GroupId: 10052155,
+        ScriptKr: '#timelineNS;' + path,
+        TextJp: '',
+        SelectionGroup: 0,
+      },
+    ],
+  };
+  const chapter = compileStory(source, { DataList: [] });
+  const url =
+    '/private/ba-live/10052155/media/cutscenes/ScCutScene_90002000_02.mp4';
+  const compile = (location, files) =>
+    compileBaScenes(
+      source,
+      chapter,
+      {
+        version: 1,
+        region: 'JP',
+        characters: {},
+        cutscenes: { [path]: { supported: true, url: location } },
+        files,
+      },
+      { tolerant: true },
+    );
+  assert.throws(() => compile(url, []), /Invalid BA cutscene render/);
+  const other = url.replace('ba-live', 'ba-gl');
+  assert.throws(
+    () => compile(other, [{ url: other }]),
+    /Invalid BA cutscene render/,
+  );
+  const program = compile(url, [{ url }]);
+  assert.equal(program.diagnostics[0].code, 'noninteractive-cutscene');
+  assert.equal(program.steps[0].rows[0].ScriptKr, source.content[0].ScriptKr);
 });
