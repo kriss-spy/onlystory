@@ -147,7 +147,10 @@ test(
               const resolution = resolveBaExpression(
                 face,
                 asset.expressionNames,
+                asset.model,
               );
+              if (resolution.mode === 'layered')
+                assert.ok(data.findAnimation(resolution.base));
               if (resolution.mode === 'hold') {
                 assert.ok(
                   declaredGaps.has(`${rowIndex}:${asset.model}:${face}`),
@@ -169,7 +172,10 @@ test(
                 );
               else {
                 assert.equal(resolution.mode, 'neutral');
-                assert.ok(['00', '01'].includes(face));
+                assert.ok(
+                  ['00', '01'].includes(face) ||
+                    asset.expressionNames.length === 1,
+                );
                 assert.ok(
                   data.findAnimation('Idle_01'),
                   `Neutral NPC keeps Idle_01: ${name}`,

@@ -117,13 +117,22 @@ export function applyBaRow(
       };
       const expressions = assets?.characters[a]?.expressionNames;
       const resolution = expressions
-        ? resolveBaExpression(b, expressions, assets?.characters[a]?.model)
+        ? resolveBaExpression(
+            b,
+            expressions,
+            assets?.characters[a]?.model,
+            actor.face,
+          )
         : null;
+      // A composite pose needs its own key so seeking and placement-only
+      // cues retain both tracks, even when the top animation is unchanged.
       Object.assign(actor, {
         face: resolution
           ? resolution.mode === 'hold' || resolution.mode === 'unchanged'
             ? actor.face
-            : resolution.animation
+            : resolution.mode === 'layered'
+              ? b
+              : resolution.animation
           : (b ?? actor.face),
         requestedFace: b,
         position: Number(command),

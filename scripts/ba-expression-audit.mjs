@@ -4,7 +4,10 @@
 //
 // Usage: node scripts/ba-expression-audit.mjs 10005005,10005010,...
 import fs from 'node:fs/promises';
-import { resolveBaExpression } from '../src/playback/ba/expressions.ts';
+import {
+  previousBaBankFace,
+  resolveBaExpression,
+} from '../src/playback/ba/expressions.ts';
 import { canonicalBaScriptLine } from '../src/playback/ba/script.ts';
 import { applyBaSourceCorrections } from '../src/playback/ba/source-corrections.ts';
 import { enrichBaExpressions } from './ba-expressions.mjs';
@@ -41,6 +44,7 @@ for (const group of groups) {
         value,
         character.expressionNames,
         character.model,
+        previousBaBankFace(source.content, index, command, action, value),
       );
       if (
         resolution.mode === 'hold' &&

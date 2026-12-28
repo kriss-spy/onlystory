@@ -187,7 +187,11 @@ test(
           for (const line of row.ScriptKr.split('\n')) {
             const [slot, actor, face] = canonicalBaScriptLine(line).split(';');
             if (!/^[1-5]$/.test(slot) || actor !== name) continue;
-            const resolution = resolveBaExpression(face, asset.expressionNames);
+            const resolution = resolveBaExpression(
+              face,
+              asset.expressionNames,
+              asset.model,
+            );
             if (resolution.mode === 'hold')
               assert.ok(
                 program.warnings?.some(

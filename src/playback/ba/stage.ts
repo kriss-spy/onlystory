@@ -275,6 +275,7 @@ export class BaStage {
           actor.requestedFace,
           this.expressions[actor.name],
           this.assets.characters[actor.name].model,
+          actor.face,
         ).mode === 'hold'
       )
         this.expressionWarnings.add(
@@ -284,6 +285,7 @@ export class BaStage {
         const resolution = resolveBaExpression(
           actor.face,
           this.expressions[actor.name],
+          this.assets.characters[actor.name].model,
         );
         if (actor.face && resolution.mode === 'hold') {
           this.expressionWarnings.add(
@@ -292,7 +294,7 @@ export class BaStage {
           continue;
         }
         if (
-          actor.face &&
+          resolution.animation &&
           !model.skeleton.data.findAnimation(resolution.animation)
         )
           throw new Error(
@@ -301,7 +303,10 @@ export class BaStage {
         model.animation.clearTrack(2);
         model.animation.clearTrack(1);
         model.skeleton.setToSetupPose();
-        if (resolution.animation)
+        if (resolution.mode === 'layered') {
+          model.animation.setAnimation(1, resolution.base, true);
+          model.animation.setAnimation(2, resolution.animation, true);
+        } else if (resolution.animation)
           model.animation.setAnimation(1, resolution.animation, true);
         model.face = actor.face;
       }

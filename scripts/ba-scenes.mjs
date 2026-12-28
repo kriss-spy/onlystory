@@ -6,7 +6,10 @@ import { actorCueCorrections } from '../src/playback/ba/actor-cues.ts';
 import emotionNames from '../src/playback/ba/emotions.json' with { type: 'json' };
 import emotionGaps from '../src/playback/ba/emotion-gaps.json' with { type: 'json' };
 import expressionGaps from '../src/playback/ba/expression-gaps.json' with { type: 'json' };
-import { resolveBaExpression } from '../src/playback/ba/expressions.ts';
+import {
+  previousBaBankFace,
+  resolveBaExpression,
+} from '../src/playback/ba/expressions.ts';
 import {
   matchingBaSourceGap,
   validateBaSourceGaps,
@@ -345,6 +348,7 @@ export function compileBaScenes(source, chapter, assets, options = {}) {
           value,
           asset.expressionNames,
           asset.model,
+          previousBaBankFace(source.content, index, command, action, value),
         );
         if (resolution.mode === 'hold') {
           const isDeclaredGap = expressionGaps.some(

@@ -436,3 +436,34 @@ test('live 11080 uses the real fade transition for a misplaced Sound while keepi
   );
   assert.equal(absent.diagnostics[0].code, 'missing-sound');
 });
+
+test('Himari can repeat her current S2 bank only after a matching placement on the same branch', () => {
+  const source = {
+    GroupId: 90000095,
+    content: [
+      '3;히마리;S2_03\n#wait;1000',
+      '3;히마리;S2\n#3;em;[...]\n#wait;3000',
+    ].map((ScriptKr) => ({ GroupId: 90000095, SelectionGroup: 0, ScriptKr })),
+  };
+  const chapter = { id: 'ba-jp-90000095', nodes: [{ id: '90000095:end' }] };
+  const assets = {
+    version: 1,
+    region: 'JP',
+    characters: {
+      히마리: {
+        model: 'CH0159_spr',
+        expressionNames: ['03', 'Eye_Close_S2_01', 'S2_03'],
+      },
+    },
+  };
+  const compile = () =>
+    compileBaScenes(source, chapter, assets, { tolerant: true });
+  assert.equal(compile().diagnostics, undefined);
+  source.content[0].SelectionGroup = 1;
+  assert.equal(compile().diagnostics[0].code, 'unknown-expression');
+  source.content[0].SelectionGroup = 0;
+  for (const ScriptKr of ['3;히마리;03', '5;히마리;S2_03', '#wait;1000']) {
+    source.content[0].ScriptKr = ScriptKr;
+    assert.equal(compile().diagnostics[0].code, 'unknown-expression');
+  }
+});
