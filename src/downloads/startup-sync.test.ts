@@ -264,7 +264,7 @@ describe('Startup metadata sync coordinator', () => {
     const syncBa = vi.fn();
 
     const errorIsolated = await runCatalogMetadataSync({
-      trigger: 'manual',
+      trigger: 'startup',
       syncPjsk: async () => {
         throw new Error('PJSK master request failed (503)');
       },
@@ -382,10 +382,9 @@ describe('Startup metadata sync coordinator', () => {
     expect(unchangedSnap.games.ba.skippedUnchanged).toBe(true);
     expect(unchangedSnap.games.ba.version).toBe('r96_v1');
 
-    // 2. Desktop with force: true -> runs syncBa even when version check reports upToDate
+    // A manual sync must rescan even if the version is unchanged.
     const forcedSnap = await runCatalogMetadataSync({
       trigger: 'manual',
-      force: true,
       games: ['ba'],
       checkBaVersion: checkUnchanged,
       syncBa: syncBaSpy,
@@ -538,7 +537,7 @@ describe('Startup metadata sync coordinator', () => {
     );
 
     const run1 = runCatalogMetadataSync({
-      trigger: 'startup',
+      trigger: 'manual',
       syncPjsk,
       syncGfl1: noopGfl1,
       isDesktop: () => false,

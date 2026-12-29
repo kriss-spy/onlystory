@@ -16,7 +16,12 @@ import { decodeGfl1Story } from '../playback/gfl1/story';
 import { passageUrl, startSave } from '../model';
 import { groupStoryEvents, storySections } from '../catalog';
 import { hasOnlineSource, isDynamicGfl1 } from './providers';
-import { clearUserCatalog, getUserCatalogSnapshot } from './user-catalog';
+import { runCatalogMetadataSync } from './startup-sync';
+import {
+  clearUserCatalog,
+  getUserCatalogSnapshot,
+  removeUserEpisodes,
+} from './user-catalog';
 
 function createMemoryCache(): Cache {
   const store = new Map<string, Response>();
@@ -161,7 +166,7 @@ describe('GFL1 live catalog & downloader', () => {
     );
   });
 
-  it('syncs catalog and downloads/compiles a GFL1 chapter into Cache Storage', async () => {
+  function gfl1Fetch(): typeof fetch {
     const responses = new Map<string, string>([
       [
         `${GFL1_DATA_BASE}version.json`,
@@ -188,6 +193,7 @@ describe('GFL1 live catalog & downloader', () => {
             campaign: -1,
             title: 'story_util-2',
             start: '-1-1-99999',
+            end: '-1-1-99998',
             story_playback_sub_id: 1,
           },
         ]),
@@ -214,15 +220,35 @@ describe('GFL1 live catalog & downloader', () => {
       ],
     ]);
 
-    const fakeFetch: typeof fetch = async (input) => {
+    return async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       const body = responses.get(url);
       if (body === undefined) return new Response('Not found', { status: 404 });
       return new Response(body, { status: 200 });
     };
+  }
 
+  it('restores only the removed GFL1 story on manual sync at the same version', async () => {
+    const fetchImpl = gfl1Fetch();
+    await syncGfl1LiveCatalog({ fetchImpl });
+    const [kept, removed] = getUserCatalogSnapshot().episodes;
+    await removeUserEpisodes([removed.id], { cleanupCache: false });
+
+    const sync = (trigger: 'startup' | 'manual') =>
+      runCatalogMetadataSync({ games: ['gfl1'], trigger, fetchImpl });
+    expect((await sync('startup')).games.gfl1.skippedUnchanged).toBe(true);
+    expect(getUserCatalogSnapshot().episodes).toEqual([kept]);
+    expect((await sync('manual')).addedEpisodes).toBe(1);
+    const { episodes, recipes } = getUserCatalogSnapshot();
+    expect(episodes.map((e) => e.id)).toEqual([kept.id, removed.id]);
+    expect(episodes[0]).toBe(kept);
+    expect(recipes[removed.id]?.kind).toBe('gfl1-live');
+  });
+
+  it('syncs catalog and downloads/compiles a GFL1 chapter into Cache Storage', async () => {
+    const fakeFetch = gfl1Fetch();
     const sync1 = await syncGfl1LiveCatalog({ fetchImpl: fakeFetch });
-    expect(sync1.addedEpisodes).toBe(1);
+    expect(sync1.addedEpisodes).toBe(2);
     expect(sync1.skippedUnchanged).toBe(false);
 
     const sync2 = await syncGfl1LiveCatalog({ fetchImpl: fakeFetch });

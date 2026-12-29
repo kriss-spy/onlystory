@@ -109,7 +109,7 @@ await verifyRestart({
           'onlystory.v1',
           JSON.stringify({
             version: 1,
-            preferences: { autoSyncOnStartup: false },
+            preferences: { autoSyncOnStartup: true },
           }),
         );
         localStorage.setItem(
@@ -130,9 +130,8 @@ await verifyRestart({
       { story, version },
     );
     await page.goto(origin + '/downloads/storage');
-    await page
-      .getByRole('button', { name: 'Check for updates', exact: true })
-      .click();
+    // The mock server has no database. An unchanged startup check must
+    // reuse the saved snapshot without requesting a full manual rescan.
     await expect(page.locator('.sync-status-summary')).toContainText(
       'JP snapshot ' + version,
       { timeout: 15000 },

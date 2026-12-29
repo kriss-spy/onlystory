@@ -310,7 +310,9 @@ export async function runCatalogMetadataSync(
   options: CatalogSyncRunOptions = {},
 ): Promise<CatalogSyncSnapshot> {
   const trigger = options.trigger ?? 'manual';
-  const force = options.force === true;
+  // A matching server version cannot tell us whether local listings were
+  // removed. Manual sync rescans for missing stories, including on upgrades.
+  const force = options.force ?? trigger === 'manual';
   const targetGames = normalizeGames(options.games);
   const isBrowserTest = options.isBrowserTest ?? defaultIsBrowserTest;
 

@@ -13,6 +13,7 @@ import {
 import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
+  removeUserEpisodes,
   resetUserCatalogForTests,
   upsertUserCatalog,
 } from './user-catalog';
@@ -298,6 +299,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     resetCatalogSyncForTests();
     const sync = () =>
       runCatalogMetadataSync({
+        trigger: 'startup',
         games: ['ba'],
         isOnline: () => true,
         isDesktop: () => true,
@@ -384,7 +386,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(getUserCatalogSnapshot().syncState.ba).toBeUndefined();
   });
 
-  it('checks BA catalog version and skips re-downloading ExcelDB.db when unchanged', async () => {
+  it('skips unchanged JP data at startup and restores removed stories on manual sync', async () => {
     const dbBytes = await createMinimalExcelDb(990001);
     const serverInfo = {
       ConnectionGroups: [
@@ -457,6 +459,28 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(getDynamicRecipe('ba-jp-990001')).not.toHaveProperty(
       'chineseChecked',
     );
+
+    await removeUserEpisodes(['ba-jp-990001'], { cleanupCache: false });
+    const options = {
+      games: ['ba'] as ['ba'],
+      isDesktop: () => true,
+      isOnline: () => true,
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      readCatalogAsset: mockReadAsset,
+    };
+    const startup = await runCatalogMetadataSync({
+      ...options,
+      trigger: 'startup',
+    });
+    expect(startup.games.ba.skippedUnchanged).toBe(true);
+    expect(getDynamicRecipe('ba-jp-990001')).toBeUndefined();
+    const manual = await runCatalogMetadataSync({
+      ...options,
+      trigger: 'manual',
+    });
+    expect(manual.games.ba.addedEpisodes).toBe(1);
+    expect(getDynamicRecipe('ba-jp-990001')?.kind).toBe('ba-live');
+    resetCatalogSyncForTests();
   });
 
   it('uses desktop native extractBaCatalog fast-path without transferring ExcelDB.db bytes to the renderer', async () => {

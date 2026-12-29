@@ -4,9 +4,11 @@ import {
   downloadDynamicPjskChapter,
   syncPjskLiveCatalog,
 } from './pjsk-live';
+import { runCatalogMetadataSync } from './startup-sync';
 import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
+  removeUserEpisodes,
   resetUserCatalogForTests,
   upsertUserCatalog,
 } from './user-catalog';
@@ -140,7 +142,7 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
     );
   });
 
-  it('syncs PJSK live catalog and dynamically imports & compiles a discovered chapter in tolerant mode', async () => {
+  function concertFetch(): typeof fetch {
     const scenarioJson = {
       ScenarioId: 'event_951_01',
       FirstBackground: 'bg_stage_01',
@@ -196,6 +198,12 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
                     title: 'Curtain Rise',
                     scenarioId: 'event_951_01',
                   },
+                  {
+                    id: 95102,
+                    episodeNo: 2,
+                    title: 'Encore',
+                    scenarioId: 'event_951_02',
+                  },
                 ],
               },
             ]),
@@ -228,17 +236,39 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
         () => new Response(new Uint8Array([73, 68, 51])),
     };
 
-    const mockFetch = vi.fn(async (url: string) => {
-      const handler = routes[url];
+    return async (input) => {
+      const handler = routes[String(input)];
       if (!handler) return new Response('Not Found', { status: 404 });
       return typeof handler === 'function' ? handler() : handler;
-    });
+    };
+  }
 
+  it('restores only the removed Project SEKAI story on manual sync at the same version', async () => {
+    const fetchImpl = concertFetch();
+    const first = await syncPjskLiveCatalog({ fetchImpl });
+    const [kept, removed] = getUserCatalogSnapshot().episodes;
+    await removeUserEpisodes([removed.id], { cleanupCache: false });
+
+    const result = await runCatalogMetadataSync({
+      games: ['pjsk'],
+      trigger: 'manual',
+      fetchImpl,
+    });
+    expect(result.games.pjsk.version).toBe(first.version);
+    expect(result.addedEpisodes).toBe(1);
+    const { episodes, recipes } = getUserCatalogSnapshot();
+    expect(episodes.map((e) => e.id)).toEqual([kept.id, removed.id]);
+    expect(episodes[0]).toBe(kept);
+    expect(recipes[removed.id]?.kind).toBe('pjsk-live');
+  });
+
+  it('syncs PJSK live catalog and dynamically imports & compiles a discovered chapter in tolerant mode', async () => {
+    const fetchImpl = concertFetch();
     const syncResult = await syncPjskLiveCatalog({
       region: 'cn',
-      fetchImpl: mockFetch as unknown as typeof fetch,
+      fetchImpl,
     });
-    expect(syncResult.discoveredEpisodes).toBe(1);
+    expect(syncResult.discoveredEpisodes).toBe(2);
     expect(syncResult.discoveredEvents).toBe(1);
 
     const episode = getUserCatalogSnapshot().episodes.find(
@@ -253,7 +283,7 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
       cache,
       new AbortController().signal,
       () => {},
-      { fetchImpl: mockFetch as unknown as typeof fetch },
+      { fetchImpl },
     );
 
     const recipe = getDynamicRecipe(episode.id)!;

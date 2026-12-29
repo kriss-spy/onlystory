@@ -33,7 +33,9 @@ The desktop app downloads **Blue Archive**, **Project SEKAI** and **Girls' Front
 
 Search for a collection, filter by school or sort by release order. The **JP**, **CN** and **EN** badges show which dialogue languages are available.
 
-Onlystory checks for new stories on startup. Open **Downloads → Storage** to sync manually. **BA snapshot** means the reader is using a saved Blue Archive catalog that may lack recent stories. You can retry with **Sync Blue Archive** on desktop or in a browser connected to an Onlystory library server.
+Onlystory checks for new stories on startup. In **Downloads → Storage**, use a game’s sync button to restore missing catalog entries. **Check for updates** rescans all supported games. Both actions check for missing stories even when the catalog version is unchanged. Download removed media separately.
+
+**BA snapshot** means the reader is using a saved Blue Archive catalog that may lack recent stories. You can retry with **Sync Blue Archive** on desktop or in a browser connected to an Onlystory library server.
 
 | Event stories in dark mode                                                                                                                                | Group stories in light mode                                                                                                       |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |

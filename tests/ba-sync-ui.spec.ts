@@ -14,6 +14,52 @@ test.beforeEach(async ({ page }) => {
   }, data);
 });
 
+test('a saved JP sync adds to the bundled collections on startup', async ({
+  page,
+}) => {
+  const library: { collectionId: string }[] = JSON.parse(
+    readFileSync('scripts/ba-library.json', 'utf8'),
+  );
+  const bundled = new Set(library.map((story) => story.collectionId));
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'onlystory.user-catalog.v1',
+      JSON.stringify({
+        version: 1,
+        episodes: [
+          {
+            id: 'ba-jp-99999999',
+            game: 'ba',
+            collectionId: 'ba-jp-event-99999999',
+            category: 'Event',
+            origin: 'game',
+            story: 'Synced event',
+            title: 'Synced story',
+            order: 1,
+            date: '2099-01-01',
+            assets: [],
+            capabilities: [],
+            nodes: [],
+            textLocales: ['ja'],
+            description: '',
+            minutes: 1,
+            availability: 'remote',
+            acquisition: 'ba-live-v1',
+          },
+        ],
+        syncState: {
+          ba: { region: 'jp', version: 'JP 1.76', discoveredCount: 1 },
+        },
+      }),
+    );
+  });
+  await page.goto('/games/ba');
+  await expect(page.getByText('Synced event', { exact: true })).toBeVisible();
+  await expect(
+    page.locator('.catalog-content-heading [role=status]'),
+  ).toHaveText(String(bundled.size + 1));
+});
+
 test('a browser on the library server can sync Blue Archive', async ({
   page,
 }) => {
@@ -149,6 +195,23 @@ test('mixed desktop sync reports the BA snapshot and failed game alongside succe
           fetchAllowlisted: async () => {
             throw new Error('HTTP 404');
           },
+          extractBaCatalog: async () => {
+            const scans = Number(sessionStorage.getItem('baScans') ?? 0);
+            sessionStorage.setItem('baScans', String(scans + 1));
+            return {
+              groupRows: [],
+              allGroupIds: [],
+              characters: [],
+              localizeEntries: [],
+              modes: [],
+              eventSeasons: [],
+              eventScenarios: [],
+              backgrounds: [],
+              bgm: [],
+              transitions: [],
+              totalGroupsInDb: 0,
+            };
+          },
         },
       });
     },
@@ -195,6 +258,9 @@ test('mixed desktop sync reports the BA snapshot and failed game alongside succe
     .click();
   const indicator = page.locator('.sync-status-button');
   await expect(indicator).toHaveAttribute('data-sync-status', 'error');
+  expect(await page.evaluate(() => sessionStorage.getItem('baScans'))).toBe(
+    '1',
+  );
   await expect(indicator).toContainText('+1');
   const summary = page.locator('.sync-status-summary');
   const toast = page.locator('.toast');
@@ -215,6 +281,9 @@ test('mixed desktop sync reports the BA snapshot and failed game alongside succe
     .getByRole('button', { name: 'Sync Blue Archive', exact: true })
     .click();
   await expect(indicator).toHaveAttribute('data-sync-status', 'snapshot');
+  expect(await page.evaluate(() => sessionStorage.getItem('baScans'))).toBe(
+    '2',
+  );
   await expect(toast).toContainText('live version unavailable');
   await expect(summary).not.toContainText(/up to date|Frontline|SEKAI/);
 });
