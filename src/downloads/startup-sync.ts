@@ -2,6 +2,7 @@ import { baLibraryTransport, hasBaLibraryServer } from './ba-library-server';
 import type { BaRegion } from './ba-config';
 import {
   checkBaCatalogVersion,
+  hasPendingJapanTranslations,
   syncBaLiveCatalog,
   type BaCatalogVersionCheck,
   type BaLiveSyncOptions,
@@ -523,7 +524,11 @@ export async function runCatalogMetadataSync(
       });
       if (isStale()) return snapshot.games.ba;
 
-      if (versionCheck.upToDate && !force) {
+      if (
+        versionCheck.upToDate &&
+        !force &&
+        !(region === 'jp' && hasPendingJapanTranslations())
+      ) {
         const prev = getUserCatalogSnapshot().syncState.ba;
         return {
           status: isBaSnapshot(versionCheck.latestVersion)

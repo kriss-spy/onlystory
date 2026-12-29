@@ -18,6 +18,7 @@ import {
 } from '../desktop/source-downloader.cjs';
 import { extractBaCatalog, scriptNameHash } from '../desktop/ba-database.cjs';
 import jpSchema from './ba-jp-schema-1.73.json' with { type: 'json' };
+import cnSnapshot from '../desktop/cn-snapshot.json' with { type: 'json' };
 import Module from 'node:module';
 import { MediaConverter } from '../desktop/media-converter.cjs';
 import ffmpeg from 'ffmpeg-static';
@@ -658,6 +659,42 @@ test('allowlisted-host downloader enforces strict HTTPS host/path/IP/redirect/CR
     globalThis.fetch = originalFetch;
     await fs.rm(directory, { recursive: true, force: true });
   }
+});
+
+test('BA CN downloads are restricted to the pinned publisher database', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'onlystory-cn-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const downloader = new SourceDownloader(directory, []);
+  const { url } = cnSnapshot;
+  assert.equal(validateAllowlistedUrl(url).href, url);
+  for (const other of [url + '?extra=1', url + '#extra', url + '/other'])
+    assert.throws(() => validateAllowlistedUrl(other), /CN database URL/);
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    Response.redirect('https://storage.sekai.best/test'),
+  );
+  for (const invalid of [
+    { bytes: cnSnapshot.bytes + 1 },
+    { crc: '0' },
+    { sha256: '0'.repeat(64) },
+  ])
+    await assert.rejects(
+      downloader.readCatalogAsset({ ...cnSnapshot, ...invalid }),
+      /Invalid Blue Archive CN snapshot/,
+    );
+  assert.equal(request.mock.callCount(), 0);
+  await assert.rejects(
+    downloader.readCatalogAsset(cnSnapshot),
+    /CN database redirect/,
+  );
+  assert.ok(
+    request.mock.calls.every(({ arguments: [target] }) => target === url),
+  );
+  request.mock.mockImplementation(async () => new Response('truncated'));
+  await assert.rejects(
+    downloader.readCatalogAsset(cnSnapshot),
+    /Catalog checksum mismatch/,
+  );
+  assert.deepEqual(await fs.readdir(path.join(directory, 'dynamic')), []);
 });
 
 test('catalog connection retries are bounded and preserve HTTP errors and cancellation', async (t) => {
@@ -1451,21 +1488,25 @@ test('main-process BA database extractor streams SQLCipher decrypt, queries node
   );
   assert.deepEqual(await fs.readdir(tempRoot), []);
 
-  // 3. Invalid request validation rejects bad region / keys / schema.
-  await assert.rejects(
+  // Other regions are unsupported. CN accepts only the pinned mainland
+  // database, never a JP or Global URL with a different region label.
+  const invalid = (region) =>
     extractBaCatalog(
       downloader,
       {
         spec,
-        region: 'cn',
+        region,
         keyCandidates: [rotatedKey],
         allowRemoteKey: false,
         schema: jpSchema,
         allowShiftProbe: false,
       },
       tempRoot,
-    ),
-    /Invalid Blue Archive region/,
+    );
+  await assert.rejects(invalid('unknown'), /Invalid Blue Archive region/);
+  await assert.rejects(
+    invalid('cn'),
+    /Invalid Blue Archive mainland snapshot request/,
   );
 });
 

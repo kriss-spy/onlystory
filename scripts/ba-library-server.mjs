@@ -1,6 +1,8 @@
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { resolve } from 'node:path';
+import cnSnapshot from '../desktop/cn-snapshot.json' with { type: 'json' };
+import { serveBaRussian } from '../desktop/ba-russian.cjs';
 import {
   SourceDownloader,
   validateAllowlistedUrl,
@@ -37,7 +39,7 @@ function catalogUrl(value) {
 export function baLibraryServer(
   downloader = new SourceDownloader(resolve('.cache/ba-sync'), []),
 ) {
-  // Only files named by a catalog read by this server can enter the disk cache.
+  // Accept only the bundled CN pin or entries from a server-read catalog.
   // Never trust a browser-supplied checksum, file name, or download URL.
   const databases = new Map();
   async function catalog(url, allowSnapshot) {
@@ -77,6 +79,7 @@ export function baLibraryServer(
   }
   return async (req, res) => {
     const { pathname, searchParams } = new URL(req.url, 'http://localhost');
+    if (pathname === '/api/ba/russian') return serveBaRussian(req, res);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const json = (status, value) => {
@@ -118,7 +121,7 @@ export function baLibraryServer(
       }
       if (pathname !== '/api/ba/database')
         return json(404, { error: 'Unknown sync request.' });
-      const spec = databases.get(url);
+      const spec = url === cnSnapshot.url ? cnSnapshot : databases.get(url);
       if (
         !spec ||
         String(spec.bytes) !== searchParams.get('bytes') ||

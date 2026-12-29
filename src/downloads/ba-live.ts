@@ -1,3 +1,9 @@
+import {
+  needsChinese,
+  readChineseDatabase,
+  attachJapanChinese,
+} from './ba/live-chinese';
+import routes from '../ba-route-data.json';
 import { captionTimeline, baTimeline } from '../playback/ba/cutscene';
 import {
   addCutsceneRenders,
@@ -60,11 +66,13 @@ import {
 } from './ba-config';
 import {
   getDynamicRecipe,
+  hydrateUserCatalog,
   getUserCatalogSnapshot,
   setGameSyncState,
   updateEpisodeDiagnostics,
   upsertUserCatalog,
   type BaLiveRecipe,
+  type DynamicRecipeRecord,
 } from './user-catalog';
 import type {
   DesktopAllowlistedFetchResult,
@@ -104,6 +112,7 @@ export interface BaCatalogEntry {
 }
 
 export interface BaAssetPlanInput {
+  musicFallback?: BaSourceGap[];
   sha256?: string;
   pinnedId?: number;
   id: number;
@@ -1222,6 +1231,10 @@ async function buildBaDiscoveryFromTables(params: {
       return false;
     },
   );
+  if (region === 'gl') {
+    const { setGlobalLanguages } = await import('./ba/live-english');
+    await setGlobalLanguages(fresh, recipes);
+  }
   return {
     episodes: fresh,
     recipes,
@@ -1443,39 +1456,16 @@ export interface BaLiveSyncResult {
   syncedAt: string;
 }
 
-/**
- * Blue Archive discovery using desktop or library-server transport.
- * Checks version first via checkBaCatalogVersion() and skips re-downloading
- * ExcelDB.db when unchanged unless `force: true`.
- */
-export async function syncBaLiveCatalog(
-  options: BaLiveSyncOptions = {},
-): Promise<BaLiveSyncResult> {
+// Discovery is read-only. The supplemental Global scan must never add Global
+// library entries or replace the selected JP version and media roots.
+async function readLiveDiscovery(
+  options: BaLiveSyncOptions,
+  check: BaCatalogVersionCheck,
+  existingIds: Set<string>,
+  refreshMediaTables = false,
+) {
   const region = options.region ?? 'jp';
-  let check = options.versionCheck;
-  if (!check) {
-    options.onProgress?.('Checking Blue Archive catalog version…');
-    check = await checkBaCatalogVersion(options);
-  }
-  options.signal?.throwIfAborted();
   const syncedAt = new Date().toISOString();
-  const currentBaCount = getUserCatalogSnapshot().episodes.filter(
-    (ep) => ep.game === 'ba',
-  ).length;
-
-  const stale = staleBaRecipes(region, check.resourceBaseUrl);
-  if (check.upToDate && !options.force && !stale.length) {
-    return {
-      skipped: true,
-      upToDate: true,
-      version: check.latestVersion,
-      discoveredEpisodes: 0,
-      discoveredEvents: 0,
-      totalUserEpisodes: currentBaCount,
-      syncedAt: getUserCatalogSnapshot().syncState.ba?.lastSyncedAt ?? syncedAt,
-    };
-  }
-
   options.onProgress?.('Fetching Blue Archive TableCatalog…');
   let tableCatalogJson;
   try {
@@ -1497,10 +1487,7 @@ export async function syncBaLiveCatalog(
       !isMissingBaMetadata(error)
     )
       throw error;
-    return syncBaLiveCatalog({
-      ...options,
-      versionCheck: catalogVersion(endpoint.config, jpSnapshot),
-    });
+    return undefined;
   }
   const tableEntries = parseBaTableCatalog(
     tableCatalogJson,
@@ -1515,10 +1502,6 @@ export async function syncBaLiveCatalog(
     throw new Error('TableCatalog does not contain ExcelDB.db.');
   }
 
-  const existingIds = new Set<string>([
-    ...builtInEpisodeIds,
-    ...getUserCatalogSnapshot().episodes.map((ep) => ep.id),
-  ]);
   const excelSpec: DesktopCatalogAssetSpec = {
     url: excelEntry.url,
     bytes: excelEntry.bytes,
@@ -1567,7 +1550,11 @@ export async function syncBaLiveCatalog(
     // skips existing openers, so also skip their already-included scripts.
     const existingGroups: number[] = [];
     for (const ep of getUserCatalogSnapshot().episodes) {
-      if (ep.id.startsWith(groupPrefix) && ep.content?.continuation)
+      if (
+        ep.id.startsWith(groupPrefix) &&
+        ep.content?.continuation &&
+        existingIds.has(ep.id)
+      )
         existingGroups.push(ep.content.continuation.group);
     }
     for (const id of existingIds) {
@@ -1584,7 +1571,7 @@ export async function syncBaLiveCatalog(
         keyCandidates,
         allowRemoteKey: !isCustomEndpoint,
         schema: videoSchema(schema, region === 'gl'),
-        refreshMediaTables: stale.length > 0,
+        refreshMediaTables,
         allowShiftProbe: activeSchema.source === 'bundled',
         existingGroups,
       });
@@ -1664,22 +1651,254 @@ export async function syncBaLiveCatalog(
   }
 
   options.signal?.throwIfAborted();
+  return discovered;
+}
+
+type PendingBaStories = Pick<BaDatabaseDiscoveryResult, 'episodes' | 'recipes'>;
+
+function needsJapanEnglish(recipe?: DynamicRecipeRecord) {
+  return (
+    (recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local') &&
+    recipe.region === 'jp' &&
+    !!recipe.cachedSource &&
+    !recipe.englishVerified
+  );
+}
+
+export function hasPendingJapanTranslations() {
+  return Object.values(getUserCatalogSnapshot().recipes).some(
+    (recipe) => needsJapanEnglish(recipe) || needsChinese(recipe),
+  );
+}
+
+// Only JP live sync can fetch extra data. Folder imports and Global sync
+// can still pair both regions from rows already available on the device.
+async function addJapanTranslations(
+  pending: PendingBaStories,
+  options?: BaLiveSyncOptions,
+) {
+  const current = getUserCatalogSnapshot();
+  const recipes = { ...current.recipes, ...pending.recipes };
+  const allowChinese =
+    !!options && getActiveBaEndpoint('jp').source === 'bundled';
+  const candidate = (ep: Episode) =>
+    needsJapanEnglish(recipes[ep.id]) ||
+    (allowChinese && needsChinese(recipes[ep.id]));
+  const previous = current.episodes.filter(candidate).map((ep) => ({ ...ep }));
+  const fresh = pending.episodes.filter(candidate);
+  const candidates = [...previous, ...fresh];
+  if (!candidates.length) return { upgrades: [], englishCatalog: undefined };
+  const { attachJapanEnglish } = await import('./ba/live-english');
+  await attachJapanEnglish(candidates, recipes, {
+    episodes: [...current.episodes, ...pending.episodes],
+    recipes,
+  });
+  let englishCatalog = fresh.length
+    ? undefined
+    : current.syncState.ba?.englishCatalog;
+  if (
+    options &&
+    candidates.some((ep) => needsJapanEnglish(recipes[ep.id])) &&
+    getActiveBaEndpoint('jp').source === 'bundled' &&
+    getActiveBaEndpoint('gl').source === 'bundled'
+  ) {
+    options.onProgress?.('Checking Global English translations…');
+    const globalOptions = {
+      ...options,
+      region: 'gl' as const,
+      onProgress: undefined,
+    };
+    try {
+      const check = await checkBaCatalogVersion(globalOptions);
+      const key = JSON.stringify([
+        check.latestVersion,
+        check.resourceBaseUrl,
+        getActiveBaSchema('gl').schema.gameVersion,
+      ]);
+      if (options.force || key !== englishCatalog) {
+        const global = await readLiveDiscovery(globalOptions, check, new Set());
+        if (global) {
+          await attachJapanEnglish(candidates, recipes, global);
+          englishCatalog = key;
+        }
+      }
+    } catch (error) {
+      // Unavailable Global data must not block JP. Keep the prior marker
+      // so the next sync retries even if the JP version is unchanged.
+      options.signal?.throwIfAborted();
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+    }
+    options.signal?.throwIfAborted();
+  }
+  if (allowChinese && candidates.some((ep) => needsChinese(recipes[ep.id]))) {
+    options.onProgress?.('Checking mainland Simplified Chinese translations…');
+    try {
+      const db = await readChineseDatabase(options);
+      await attachJapanChinese(candidates, recipes, db, options.signal);
+    } catch (error) {
+      // Leave unchecked scripts eligible for retry, independently of Global.
+      options.signal?.throwIfAborted();
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+    }
+    options.signal?.throwIfAborted();
+  }
+  for (const ep of candidates) {
+    const recipe = recipes[ep.id];
+    if (
+      (recipe.kind === 'ba-live' || recipe.kind === 'ba-local') &&
+      recipe !== current.recipes[ep.id]
+    )
+      pending.recipes[ep.id] = recipe;
+  }
+  return {
+    upgrades: previous.filter(
+      (ep) => recipes[ep.id] !== current.recipes[ep.id],
+    ),
+    englishCatalog,
+  };
+}
+
+/**
+ * Blue Archive discovery using desktop or library-server transport.
+ * Checks version first via checkBaCatalogVersion() and skips re-downloading
+ * ExcelDB.db when unchanged unless `force: true`.
+ */
+export async function syncBaLiveCatalog(
+  options: BaLiveSyncOptions = {},
+): Promise<BaLiveSyncResult> {
+  const region = options.region ?? 'jp';
+  let check = options.versionCheck;
+  if (!check) {
+    options.onProgress?.('Checking Blue Archive catalog version…');
+    check = await checkBaCatalogVersion(options);
+  }
+  options.signal?.throwIfAborted();
+  const syncedAt = new Date().toISOString();
+  const currentBaCount = getUserCatalogSnapshot().episodes.filter(
+    (ep) => ep.game === 'ba',
+  ).length;
+
+  const stale = staleBaRecipes(region, check.resourceBaseUrl);
+  if (check.upToDate && !options.force && !stale.length) {
+    const previous = getUserCatalogSnapshot().syncState.ba;
+    let skipped = true;
+    if (region === 'jp' && previous && hasPendingJapanTranslations()) {
+      const pending: PendingBaStories = { episodes: [], recipes: {} };
+      const { upgrades, englishCatalog } = await addJapanTranslations(
+        pending,
+        options,
+      );
+      options.signal?.throwIfAborted();
+      if (upgrades.length || englishCatalog !== previous.englishCatalog) {
+        skipped = false;
+        await upsertUserCatalog({
+          episodes: upgrades,
+          recipes: pending.recipes,
+          syncState: { ba: { ...previous, englishCatalog } },
+        });
+      }
+    }
+    return {
+      skipped,
+      upToDate: true,
+      version: check.latestVersion,
+      discoveredEpisodes: 0,
+      discoveredEvents: 0,
+      totalUserEpisodes: currentBaCount,
+      syncedAt: getUserCatalogSnapshot().syncState.ba?.lastSyncedAt ?? syncedAt,
+    };
+  }
+
+  const catalog = getUserCatalogSnapshot();
+  const existingIds = new Set([
+    ...builtInEpisodeIds,
+    ...catalog.episodes.map((ep) => ep.id),
+  ]);
+  // A later Global release can fill missing translations for known groups.
+  // Keep the normal fast path for chapters which already have English.
+  const recheck = new Map<string, Episode>();
+  if (region === 'gl') {
+    for (const episode of catalog.episodes) {
+      const recipe = catalog.recipes[episode.id];
+      if (
+        recipe?.kind === 'ba-live' &&
+        recipe.region === 'gl' &&
+        !builtInEpisodeIds.has(episode.id) &&
+        !recipe.englishVerified
+      ) {
+        existingIds.delete(episode.id);
+        recheck.set(episode.id, episode);
+      }
+    }
+  }
+  const discovered = await readLiveDiscovery(
+    options,
+    check,
+    existingIds,
+    stale.length > 0,
+  );
+  if (!discovered) {
+    return syncBaLiveCatalog({
+      ...options,
+      versionCheck: catalogVersion(
+        getActiveBaEndpoint(region).config,
+        jpSnapshot,
+      ),
+    });
+  }
+  const upgrades: Episode[] = [];
+  if (recheck.size) {
+    discovered.episodes = discovered.episodes.filter((episode) => {
+      const previous = recheck.get(episode.id);
+      if (!previous) return true;
+      const prior = catalog.recipes[episode.id];
+      const next = discovered.recipes[episode.id];
+      const rows = next.cachedSource?.content;
+      const old = prior?.kind === 'ba-live' && prior.cachedSource?.content;
+      // Never move a saved row or change the branch under an installed scene.
+      if (
+        next.englishVerified &&
+        previous.content?.url === episode.content?.url &&
+        rows &&
+        (!old ||
+          (old.length === rows.length &&
+            old.every(
+              (r, i) =>
+                r.TextJp === rows[i].TextJp &&
+                r.ScriptKr === rows[i].ScriptKr &&
+                r.SelectionGroup === rows[i].SelectionGroup,
+            )))
+      ) {
+        upgrades.push({ ...previous, textLocales: episode.textLocales });
+      } else delete discovered.recipes[episode.id];
+      return false;
+    });
+    discovered.newEventCount = new Set(
+      discovered.episodes.map((e) => e.collectionId),
+    ).size;
+  }
   for (const recipe of stale)
-    discovered.recipes[recipe.episodeId] = {
+    discovered.recipes[recipe.episodeId] ??= {
       ...recipe,
       cachedTables: discovered.mediaTables,
     };
+  const translations = await addJapanTranslations(
+    discovered,
+    region === 'jp' ? options : undefined,
+  );
+  options.signal?.throwIfAborted();
   const totalUserEpisodes =
     getUserCatalogSnapshot().episodes.filter((ep) => ep.game === 'ba').length +
     discovered.episodes.length;
   // Commit the new version and its rows together, with one IndexedDB write.
   await upsertUserCatalog({
-    episodes: discovered.episodes,
+    episodes: [...discovered.episodes, ...upgrades, ...translations.upgrades],
     recipes: discovered.recipes,
     builtInIds: builtInEpisodeIds,
     syncState: {
       ba: {
         region,
+        englishCatalog: translations.englishCatalog,
         lastSyncedAt: syncedAt,
         version: check.latestVersion,
         catalogUrl: check.tableCatalogUrl,
@@ -1988,8 +2207,26 @@ export function planBaChapterAssets(params: {
           `${bgmPath}.ogg`,
           bgmPath,
         ]);
+        // Decagrammaton uses separate intro and verse files. Do not
+        // substitute the full track or keep playing the previous cue.
+        const segment =
+          routes.chapters[0].includes(group) &&
+          ((bgmId === 1201 && bgmPath === 'Audio/BGM/Theme_48_Intro') ||
+            (bgmId === 1202 && bgmPath === 'Audio/BGM/Theme_48_Verse'));
+        const gaps = (reason: string): BaSourceGap[] =>
+          rows.flatMap((source, row) =>
+            source.BGMId === bgmId
+              ? [{ group, row, field: 'BGMId', value: bgmId, reason }]
+              : [],
+          );
+        const fallback = segment
+          ? gaps(
+              'A music segment is unavailable. This section will play without music.',
+            )
+          : undefined;
         if (entry) {
           const inputId = addInput(entry, 'bgm');
+          if (fallback) inputs[inputId].musicFallback = fallback;
           const outUrl = `${prefix}/bgm_${bgmId}.ogg`;
           outputs.push({
             kind: 'copy',
@@ -2003,6 +2240,8 @@ export function planBaChapterAssets(params: {
             loopStart: Number(bgmRow?.LoopStartTime ?? 0),
             loopEnd: Number(bgmRow?.LoopEndTime ?? 0),
           };
+        } else if (fallback) {
+          (assets.sourceGaps ??= []).push(...fallback);
         } else if (
           region === 'gl' &&
           bgmId === 1 &&
@@ -2011,17 +2250,11 @@ export function planBaChapterAssets(params: {
         ) {
           // The Global database names Theme_01, but its release manifest
           // omits this track. A supplied original still takes precedence.
-          for (const [index, source] of rows.entries()) {
-            if (source.BGMId === bgmId)
-              (assets.sourceGaps ??= []).push({
-                group,
-                row: index,
-                field: 'BGMId',
-                value: bgmId,
-                reason:
-                  'Theme_01 is missing from the Global catalog. This section will play without music.',
-              });
-          }
+          (assets.sourceGaps ??= []).push(
+            ...gaps(
+              'Theme_01 is missing from the Global catalog. This section will play without music.',
+            ),
+          );
         } else {
           missing.push({ kind: 'bgm', reference: bgmPath });
         }
@@ -2228,7 +2461,14 @@ async function installDynamicBaChapter(
   options: DynamicBaImportOptions,
   batch: BaCatalogBatch,
 ): Promise<string[]> {
-  const recipe = getDynamicRecipe(episode.id);
+  let recipe = getDynamicRecipe(episode.id);
+  if (
+    (recipe?.kind === 'ba-live' || recipe?.kind === 'ba-local') &&
+    !recipe.cachedSource
+  ) {
+    await hydrateUserCatalog();
+    recipe = getDynamicRecipe(episode.id);
+  }
   if (!recipe || (recipe.kind !== 'ba-live' && recipe.kind !== 'ba-local')) {
     throw new Error('Missing dynamic recipe for this Blue Archive chapter.');
   }
@@ -2450,6 +2690,10 @@ async function installDynamicBaChapter(
     inlineSource: {
       source: recipe.cachedSource,
       names: recipe.cachedCharacters,
+      english:
+        recipe.region === 'jp' && recipe.englishVerified
+          ? (await import('./ba/live-english')).japanEnglishSource(recipe)
+          : undefined,
     },
   };
   const { installBaRecipe } = await import('./ba');
@@ -2509,8 +2753,10 @@ export async function discoverAndImportBaLocalFolder(
   });
 
   if (discovered.episodes.length) {
+    const { upgrades } = await addJapanTranslations(discovered);
+    options.signal?.throwIfAborted();
     await upsertUserCatalog({
-      episodes: discovered.episodes,
+      episodes: [...discovered.episodes, ...upgrades],
       recipes: discovered.recipes,
       builtInIds: builtInEpisodeIds,
     });

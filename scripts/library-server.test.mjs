@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -7,6 +8,99 @@ import { tmpdir } from 'node:os';
 import { libraryMiddleware } from './library-server.mjs';
 import { compressedRecipeMiddleware } from './compressed-recipes.mjs';
 import { gzipSync } from 'node:zlib';
+import cnSnapshot from '../desktop/cn-snapshot.json' with { type: 'json' };
+import russian from '../desktop/ba-russian.json' with { type: 'json' };
+import { downloadBaRussian } from '../desktop/ba-russian.cjs';
+
+test('BA Russian download restricts release redirects and verifies the pinned ZIP', async (t) => {
+  const request = globalThis.fetch;
+  const server = createServer(libraryMiddleware('.', undefined));
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const api = `http://127.0.0.1:${server.address().port}/api/ba/russian`;
+  const headers = { 'X-Onlystory-Sync': '1' };
+  const fetched = [];
+  let location = 'https://example.org/file.zip';
+  let body = new Uint8Array(russian.bytes);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    fetched.push(String(url));
+    assert.equal(options.redirect, 'manual');
+    if (url === russian.url) return Response.redirect(location, 302);
+    return new Response(body);
+  });
+  assert.equal((await request(api)).status, 403);
+  assert.equal(
+    (
+      await request(api, {
+        headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' },
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await request(api, { headers, method: 'POST' })).status, 405);
+  assert.equal(
+    (await request(api + '?url=https://example.org', { headers })).status,
+    400,
+  );
+  for (const query of [
+    '?version=2.0.0',
+    '?version=1.0.1&url=bad',
+    '?version=1.0.1&version=1.0.0',
+  ]) {
+    assert.equal((await request(api + query, { headers })).status, 400);
+  }
+  assert.deepEqual(fetched, []);
+  assert.equal((await request(api, { headers })).status, 502);
+  assert.deepEqual(fetched, [russian.url]);
+  location = 'https://release-assets.githubusercontent.com/asset?signature=1';
+  await assert.rejects(downloadBaRussian(), /checksum mismatch/);
+  assert.deepEqual(fetched.slice(1), [russian.url, location]);
+  body = new Uint8Array(russian.bytes + 1);
+  await assert.rejects(downloadBaRussian(), /exceeds the expected size/);
+});
+
+test('Russian updates resolve only verified compatible assets on the project release', async (t) => {
+  const body = Buffer.from('sample');
+  const asset = {
+    name: 'Onlystory-BA-ru-1.1.0.zip',
+    size: body.length,
+    state: 'uploaded',
+    digest: 'sha256:' + createHash('sha256').update(body).digest('hex'),
+    browser_download_url: 'https://example.org/ignored.zip',
+  };
+  const channel = {
+    tag_name: russian.tag,
+    draft: false,
+    prerelease: false,
+    published_at: '2026-12-29',
+    assets: [asset],
+  };
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (
+      url ===
+      'https://api.github.com/repos/kriss-spy/onlystory/releases/tags/' +
+        russian.tag
+    )
+      return Response.json(channel);
+    assert.equal(
+      url,
+      'https://github.com/kriss-spy/onlystory/releases/download/ba-ru-v1/Onlystory-BA-ru-1.1.0.zip',
+    );
+    return new Response(body);
+  });
+  assert.deepEqual(
+    await downloadBaRussian(undefined, '1.1.0'),
+    new Uint8Array(body),
+  );
+  await assert.rejects(downloadBaRussian(undefined, '1.1.1'), /Unknown/);
+  await assert.rejects(downloadBaRussian(undefined, '1.1.0\/evil'), /Invalid/);
+  asset.digest = 'sha256:' + '0'.repeat(64);
+  await assert.rejects(downloadBaRussian(undefined, '1.1.0'), /checksum/);
+  asset.digest = '';
+  await assert.rejects(downloadBaRussian(undefined, '1.1.0'), /Unknown/);
+  channel.draft = true;
+  await assert.rejects(downloadBaRussian(undefined, '1.1.0'), /Unexpected/);
+});
 
 test('development recipe responses preserve compressed integrity bytes without HTTP auto-decompression', async () => {
   const root = mkdtempSync(resolve(tmpdir(), 'onlystory-recipes-'));
@@ -182,6 +276,43 @@ test('BA sync only serves verified databases from an approved, same-origin catal
     throw Error('Catalog checksum mismatch');
   };
   assert.equal((await get(database + '42')).status, 502);
+});
+
+test('BA CN sync accepts only the bundled database pin without a catalog request', async (t) => {
+  const root = mkdtempSync(resolve(tmpdir(), 'onlystory-cn-sync-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = resolve(root, 'ExcelDB.db');
+  writeFileSync(file, 'test');
+  const requests = [];
+  const baDownloader = {
+    async ensureCatalogAsset(spec) {
+      requests.push(spec);
+      return { file, bytes: 4 };
+    },
+  };
+  const server = createServer(
+    libraryMiddleware(root, root, [], { baDownloader }),
+  );
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const api = `http://127.0.0.1:${server.address().port}/api/ba/database?`;
+  const { url, bytes, crc } = cnSnapshot;
+  const database = (changes) =>
+    api + new URLSearchParams({ url, bytes: String(bytes), crc, ...changes });
+  const get = (changes) =>
+    fetch(database(changes), { headers: { 'X-Onlystory-Sync': '1' } });
+  assert.equal((await fetch(database())).status, 403);
+  for (const changes of [
+    { bytes: '4' },
+    { crc: '42' },
+    { url: url + '/other' },
+  ])
+    assert.equal((await get(changes)).status, 409);
+  assert.deepEqual(requests, []);
+  const response = await get();
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'test');
+  assert.deepEqual(requests, [cnSnapshot]);
 });
 
 test('JP binary table metadata identifies ExcelDB and rejects incomplete entries', async () => {

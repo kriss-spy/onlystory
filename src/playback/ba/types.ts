@@ -2,6 +2,7 @@ import type { BaCutsceneCaption } from './cutscene';
 
 export interface BaRow {
   GroupId?: number;
+  SelectionGroup?: number;
   row: number;
   ScriptKr: string;
   TextJp: string;
@@ -82,7 +83,7 @@ export interface BaAssets {
 export interface BaProgram {
   version: 1;
   id: string;
-  rowLocales?: { en?: string[] };
+  rowLocales?: { en?: string[]; 'zh-CN'?: string[]; ru?: string[] };
   steps: { id: string; rows: BaRow[]; afterRows?: BaRow[] }[];
   assets: BaAssets;
   warnings?: {

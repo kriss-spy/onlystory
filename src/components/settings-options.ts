@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { allEpisodes, episodeById, gameById } from '../content';
 import { catalogTitleLocales } from '../localized-titles';
-import type { GameOverrides, Locale } from '../model';
+import type { GameOverrides, UiLocale } from '../model';
 import { usePlaybackPreferences, useStore } from '../store';
 
 export const settingsSections = [
@@ -19,14 +19,8 @@ export const appearances = [
   ['dark', 'Dark'],
 ] as const;
 
-export const localeNames = { en: 'English', 'zh-CN': '中文', ja: '日本語' };
-export const languageNames = {
-  en: 'English',
-  'zh-CN': 'Chinese',
-  ja: 'Japanese',
-};
-export const locales = Object.keys(localeNames) as Locale[];
-
+export { languageNames, localeNames, locales } from '../text-languages';
+export const uiLocales: UiLocale[] = ['en', 'zh-CN', 'ja'];
 // The drawer and quick commands share the same game overrides and available languages.
 export function useSettingsOptions() {
   const { data, preferences } = useStore();
@@ -39,13 +33,13 @@ export function useSettingsOptions() {
   const catalogLocales = useMemo(
     () =>
       scope === 'defaults'
-        ? new Set<string>(locales)
+        ? new Set<string>(uiLocales)
         : catalogTitleLocales(episodes, scope),
     [scope, episodes],
   );
   const textLocales = useMemo(() => {
     if (currentStory) return currentStory.textLocales ?? [];
-    if (scope === 'defaults') return locales;
+    if (scope === 'defaults') return uiLocales;
     return [
       ...new Set(
         episodes

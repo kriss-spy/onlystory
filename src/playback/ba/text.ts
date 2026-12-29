@@ -1,4 +1,16 @@
-import type { Episode, StoryNode } from '../../model';
+import type { Episode, Preferences, StoryNode } from '../../model';
+
+// Resolve the language for this chapter only. A later chapter can still use
+// the preferred translation, even if this download had to fall back to JP.
+export function baReadingPreferences(
+  episode: Episode,
+  preferences: Preferences,
+): Preferences {
+  return episode.content?.format === 'ba-text-v1' &&
+    !episode.textLocales?.includes(preferences.textLocale)
+    ? { ...preferences, textLocale: 'ja' }
+    : preferences;
+}
 
 export function decodeBaChapter(input: unknown, episode: Episode): Episode {
   // Discovery sees raw text rows. Command-only openings, choices and the

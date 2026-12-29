@@ -7,7 +7,7 @@ import {
 } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from './store';
-import type { Locale } from './model';
+import type { UiLocale } from './model';
 import messages from './ui-messages.json';
 import extraMessages from './ui-messages-extra.json';
 import playbackMessages from './ui-messages-playback.json';
@@ -22,12 +22,12 @@ const translations = {
 
 export type TranslationParams = Record<string, string | number>;
 export function translate(
-  locale: Locale,
+  locale: UiLocale,
   source: string,
   params: TranslationParams = {},
 ) {
   const entry = (
-    translations as Record<string, Partial<Record<Locale, string>>>
+    translations as Record<string, Partial<Record<UiLocale, string>>>
   )[source];
   const message = locale === 'en' ? source : (entry?.[locale] ?? source);
   return message.replace(/\{(\w+)\}/g, (placeholder, key: string) =>
@@ -36,7 +36,7 @@ export function translate(
 }
 
 const I18nContext = createContext({
-  locale: 'en' as Locale,
+  locale: 'en' as UiLocale,
   t: (source: string, params?: TranslationParams) =>
     translate('en', source, params),
 });

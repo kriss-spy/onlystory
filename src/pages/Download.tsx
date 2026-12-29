@@ -1,3 +1,4 @@
+import { referenceInput } from '../downloads/ba/reference-art';
 import { StoryLimitations } from '../components/StoryLimitations';
 import { useI18n } from '../i18n';
 import { useEffect, useMemo, useState } from 'react';
@@ -143,6 +144,9 @@ export default function DownloadPage() {
       ? 0
       : (baRecipe?.inputs.reduce((n, a) => n + a.bytes, 0) ?? 0)
     : (pjskDownloadById.get(episode.id)?.downloadBytes ?? 0);
+  const missingRequired = baRecipe?.inputs.some(
+    (input) => !matched.has(input.id) && !referenceInput(input.url),
+  );
   const choose = (selected: FileList | null) => {
     if (!selected) return;
     const incoming = [...selected];
@@ -419,7 +423,7 @@ export default function DownloadPage() {
             </label>
             <button
               className="primary-button"
-              disabled={busy || matched.size !== baRecipe.inputs.length}
+              disabled={busy || missingRequired}
               onClick={() => store.download(episode, files)}
             >
               {state?.readAfter === true
@@ -438,9 +442,11 @@ export default function DownloadPage() {
           </p>
           <details open={!desktop && !installed}>
             <summary>
-              {t('Source files · {count} remaining', {
-                count: baRecipe.inputs.length - matched.size,
-              })}
+              {!missingRequired && matched.size < baRecipe.inputs.length
+                ? t('Source files · Only optional files remaining')
+                : t('Source files · {count} remaining', {
+                    count: baRecipe.inputs.length - matched.size,
+                  })}
             </summary>
             <label className="check">
               <input
@@ -466,6 +472,7 @@ export default function DownloadPage() {
                     </a>
                     <span>
                       {formatBytes(input.bytes)}
+                      {referenceInput(input.url) ? t(' · Optional') : ''}
                       {matched.has(input.id) ? t(' · Selected') : ''}
                     </span>
                   </li>

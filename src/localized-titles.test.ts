@@ -57,6 +57,36 @@ describe('verified catalog titles', () => {
       'source',
     );
   });
+  it('keeps Russian catalog and text preferences scoped to BA across backups', () => {
+    const data = emptyData();
+    data.preferences.games = { ba: { catalogLocale: 'ru', textLocale: 'ru' } };
+    const restored = parseData(JSON.parse(JSON.stringify(data))).preferences;
+    expect(gamePreferences(restored, 'ba')).toMatchObject(
+      data.preferences.games.ba!,
+    );
+    expect(gamePreferences(restored, 'gfl1').textLocale).toBe(
+      data.preferences.textLocale,
+    );
+    const unsupported = parseData({
+      version: 1,
+      preferences: { uiLocale: 'ru', voice: 'ru' },
+    }).preferences;
+    expect(unsupported.voice).toBe(data.preferences.voice);
+    expect(unsupported.uiLocale).toBeUndefined();
+  });
+  it('finds Russian BA titles by Cyrillic search independently of the display language', () => {
+    const story = {
+      game: 'ba',
+      origin: 'game',
+      title: '序章',
+      titleLocales: { ru: 'Пролог' },
+    } as Episode;
+    expect(catalogTitleLocales([story], 'ba').has('ru')).toBe(true);
+    expect(localizedTitle(story.title, story.titleLocales, 'ru')).toBe(
+      'Пролог',
+    );
+    expect(matchesSearch('пролог', titleSearchValues(story))).toBe(true);
+  });
   it('roundtrips scoped language choices and validates backups', () => {
     const data = emptyData();
     data.preferences.catalogLocale = 'en';

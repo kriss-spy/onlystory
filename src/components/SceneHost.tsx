@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react';
 import { lazy, Suspense } from 'react';
-import type { Episode } from '../model';
+import type { Episode, Locale } from '../model';
 import { Gfl2Scene } from '../playback/gfl2/Gfl2Scene';
 import { Stage } from './Stage';
 import { Gfl1Scene } from '../playback/gfl1/Gfl1Scene';
@@ -12,6 +12,7 @@ const BaScene = lazy(() => import('../playback/ba/BaScene'));
 
 export function SceneHost({
   episode,
+  textLocale,
   fastForward = false,
   textOnly = false,
   seekVersion = 0,
@@ -25,6 +26,7 @@ export function SceneHost({
   ...props
 }: ComponentProps<typeof Stage> & {
   episode: Episode;
+  textLocale: Locale;
   fastForward?: boolean;
   textOnly?: boolean;
   seekVersion?: number;
@@ -97,6 +99,7 @@ export function SceneHost({
       >
         <BaScene
           payload={episode.renderer.payload}
+          textLocale={textLocale}
           nodeId={props.node.id}
           fastForward={fastForward}
           seekVersion={seekVersion}

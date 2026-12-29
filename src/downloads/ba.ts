@@ -1,3 +1,4 @@
+import { referenceInput } from './ba/reference-art';
 import { Semaphore, pipelineGate, withBaPipelineSlot } from './ba/pipeline';
 import recipe from './ba/recipe.json';
 import type { DownloadProgress } from './pjsk';
@@ -104,7 +105,7 @@ interface ChapterRecipe {
 interface PreparedStage {
   recipe: ChapterRecipe;
   inputs: BaInput[];
-  unavailableArt?: Set<number>;
+  unavailableInputs?: Set<number>;
   reusedFiles: ReusedBaFile[];
   files: unknown[];
   transfer: Transferable[];
@@ -113,6 +114,29 @@ interface PreparedStage {
 interface Installation {
   installationFiles: string[];
   diagnostics?: CompilerDiagnostic[];
+}
+
+function prepareLocalInputs(
+  inputs: BaInput[],
+  find: (input: BaInput) => File | undefined,
+) {
+  const files: File[] = [];
+  const unavailableInputs = new Set<number>();
+  for (const input of inputs) {
+    const file = find(input);
+    if (!file && referenceInput(input.url)) {
+      unavailableInputs.add(input.id);
+      continue;
+    }
+    if (!file || file.size !== input.bytes)
+      throw Error(
+        'Some original files are missing or have the wrong size. Check the source list.',
+      );
+    files.push(
+      file.name === input.filename ? file : new File([file], input.filename),
+    );
+  }
+  return { files, transfer: [], unavailableInputs };
 }
 
 // Both source formats use the same receipt checks, transfer budget, offline
@@ -144,19 +168,7 @@ export async function installBaRecipe(
     );
   signal.throwIfAborted();
   const prepared = source.local
-    ? {
-        files: inputs.map((input) => {
-          const file = source.local!(input);
-          if (!file || file.size !== input.bytes)
-            throw Error(
-              'Some original files are missing or have the wrong size. Check the source list.',
-            );
-          return file.name === input.filename
-            ? file
-            : new File([file], input.filename);
-        }),
-        transfer: [],
-      }
+    ? prepareLocalInputs(inputs, source.local)
     : await downloadBaInputs(
         inputs,
         source.prepare,
@@ -199,7 +211,7 @@ async function extractStage(
       recipe: chapterRecipe,
       files,
       preverifiedReused: reusedFiles,
-      unavailableArt: stage.unavailableArt,
+      unavailableInputs: stage.unavailableInputs,
     },
     transfer,
     {

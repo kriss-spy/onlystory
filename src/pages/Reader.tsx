@@ -22,6 +22,8 @@ import type { Gfl1Program } from '../playback/gfl1/story';
 import type { BaProgram } from '../playback/ba/types';
 import { baVoiceKey, useImportedBaVoice } from '../playback/ba/imported-voices';
 import { isBaScreenTextStep } from '../playback/ba/screen-text';
+import { baReadingPreferences } from '../playback/ba/text';
+import { dialoguePauses } from '../playback/ba/scene-text';
 import type { CSSProperties, Dispatch, SetStateAction } from 'react';
 import {
   Link,
@@ -105,6 +107,7 @@ import { EmptyState, IconButton, Panel } from '../components/Primitives';
 import { SceneHost } from '../components/SceneHost';
 import { StoryProgress } from '../components/StoryProgress';
 import { episodeTitle, localizedTitle } from '../localized-titles';
+import { localeNames } from '../text-languages';
 import { battleNotice } from '../battle-notices';
 import { useI18n } from '../i18n';
 import { createSceneMarkerSelector } from '../scene-markers';
@@ -115,6 +118,19 @@ type PlaybackControl = {
   skipping: boolean;
   setSkipping: Dispatch<SetStateAction<boolean>>;
 };
+const languageShortcuts = {
+  en: 'English: E',
+  ja: 'Japanese: J',
+  'zh-CN': 'Chinese: C',
+  ru: 'Russian: R',
+};
+const baModeLabels = {
+  ru: { text: 'Russian · Text mode', scene: 'Russian · Original scenes' },
+  ja: { text: 'Japanese · Text mode', scene: 'Japanese · Original scenes' },
+  en: { text: 'English · Text mode', scene: 'English · Original scenes' },
+  'zh-CN': { text: 'Chinese · Text mode', scene: 'Chinese · Original scenes' },
+} as const;
+
 export function ReaderRoute() {
   const { t } = useI18n();
   const { userCatalog } = useStore();
@@ -138,7 +154,10 @@ export function ReaderRoute() {
     <EpisodeReader
       key={
         episode.content?.format === 'ba-text-v1'
-          ? episode.id + episode.content.url
+          ? episode.id +
+            episode.content.url +
+            episode.textLocales?.join() +
+            (episode.russianPackVersion ?? '')
           : episode.id
       }
       episode={episode}
@@ -586,7 +605,11 @@ function Reader({
   const store = useStore();
   const event = eventForEpisode(episode);
 
-  const p = usePlaybackPreferences();
+  const preferences = usePlaybackPreferences();
+  const p = useMemo(
+    () => baReadingPreferences(episode, preferences),
+    [episode, preferences],
+  );
   const textOnly = episode.readingMode === 'text' || p.layout === 'text';
   const ui = useUi();
   const narrow = useNarrow();
@@ -808,6 +831,7 @@ function Reader({
   const canSkip =
     canFastForward(node) || (node.kind === 'end' && !!following?.id);
   const { text, speaker } = passageText(node, p);
+  const pauses = useMemo(() => dialoguePauses(node, p), [node, p]);
   useEffect(() => {
     if (sceneRegion.current) sceneRegion.current.scrollTop = 0;
     if (dialogueRegion.current) dialogueRegion.current.scrollTop = 0;
@@ -1554,23 +1578,23 @@ function Reader({
           </small>
         </div>
         <span className="sample-label">
-          {episode.game === 'gfl1' && episode.origin === 'game'
-            ? textOnly
-              ? t('English · Text mode')
-              : t('English · Original scenes')
-            : textOnly
-              ? t(
-                  episode.textLocales?.includes('ja')
-                    ? 'Japanese · Text mode'
-                    : 'Chinese · Text mode',
-                )
-              : episode.origin === 'game'
-                ? episode.game === 'ba'
-                  ? t('Japanese · Original scenes')
-                  : episode.preview
+          {episode.game === 'ba' && episode.origin === 'game'
+            ? t(baModeLabels[p.textLocale][textOnly ? 'text' : 'scene'])
+            : episode.game === 'gfl1' && episode.origin === 'game'
+              ? textOnly
+                ? t('English · Text mode')
+                : t('English · Original scenes')
+              : textOnly
+                ? t(
+                    episode.textLocales?.includes('ja')
+                      ? 'Japanese · Text mode'
+                      : 'Chinese · Text mode',
+                  )
+                : episode.origin === 'game'
+                  ? episode.preview
                     ? t('Chinese · Original opening')
                     : t('Chinese · Original scenes')
-                : t('Design fixture')}
+                  : t('Design fixture')}
         </span>
         {episode.origin === 'game' ? (
           <IconButton
@@ -1656,6 +1680,7 @@ function Reader({
         >
           <SceneHost
             episode={episode}
+            textLocale={p.textLocale}
             onReadyChange={setSceneReady}
             voiceLevel={voiceLevel}
             fastForward={skipping}
@@ -1769,6 +1794,7 @@ function Reader({
           <div
             className={`dialogue-window window-${node.scene.window ?? 'dialogue'}`}
             ref={dialogueRegion}
+            data-skipping={skipping || undefined}
             style={
               node.scene.fontScale
                 ? ({
@@ -1806,10 +1832,7 @@ function Reader({
               key={revealKey}
               text={text}
               speed={p.textSpeed}
-              pauses={
-                node.scene.textPausesLocales?.[p.textLocale] ??
-                node.scene.textPauses
-              }
+              pauses={pauses}
               paused={!textReady || !!panel || !!ui.active}
               complete={complete}
               onComplete={finishReveal}
@@ -1956,14 +1979,18 @@ function Reader({
             <select
               aria-label={t('Reading language')}
               value={p.textLocale}
-              title={t('Chinese: C · Japanese: J · English: E')}
+              title={episode
+                .textLocales!.map((locale) => t(languageShortcuts[locale]))
+                .join(' · ')}
               onChange={(event) =>
                 setReadingLanguage(event.target.value as typeof p.textLocale)
               }
             >
               {episode.textLocales!.map((locale) => (
                 <option key={locale} value={locale}>
-                  {{ en: 'English', ja: '日本語', 'zh-CN': '中文' }[locale]}
+                  {episode.game === 'ba' && locale === 'zh-CN'
+                    ? '简体中文'
+                    : localeNames[locale]}
                 </option>
               ))}
             </select>

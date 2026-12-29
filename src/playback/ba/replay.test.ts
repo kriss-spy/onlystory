@@ -48,6 +48,42 @@ const playback = (...path: string[]): BaPlayback => ({
   playerName: 'Reader',
 });
 
+it('replays translated captions, places and titles without changing JP rows or the chosen branch', () => {
+  const translated = structuredClone(program);
+  translated.rowLocales!['zh-CN'] = [
+    '你好[wa:400]，老师',
+    '',
+    '左',
+    '',
+    '右',
+    '阿拜多斯',
+    '序章;开端',
+  ];
+  translated.steps[3].rows = [row(5, '#place;학교'), row(6, '#title;서장')];
+  const before = {
+    ...playback('choice', 'right'),
+    program: translated,
+    completed: initialBaState(),
+  };
+  const step = prepareBaStep(before, {
+    ...playback('choice', 'right', 'join'),
+    program: translated,
+    textLocale: 'zh-CN',
+  })!;
+  const exited = step.leaving.reduce(step.apply, step.state);
+  expect(exited.captions.map((caption) => caption.text)).toEqual([
+    '你好，老师',
+    '右',
+  ]);
+  expect(exited.captions[0].pauses).toEqual([{ offset: 2, delay: 400 }]);
+  expect(exited.music).toBe(30);
+  const place = step.apply(exited, step.current.rows[0]);
+  expect(place.place).toBe('阿拜多斯');
+  expect(step.apply(place, step.current.rows[1]).title).toBe('序章\n开端');
+  expect(step.current.rows.map((r) => r.TextJp)).toEqual(['日本語', '日本語']);
+  expect(translated.rowLocales?.en).toEqual(program.rowLocales?.en);
+});
+
 it.each(['left', 'right'])(
   'matches full replay through the %s branch and runs its exit cues once',
   (branch) => {

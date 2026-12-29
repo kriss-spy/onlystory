@@ -543,6 +543,18 @@ describe('Dynamic User Catalog', () => {
     localStorage.clear();
     vi.resetModules();
     const fresh = await import('./user-catalog');
+    const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+    const header = await fresh.hydrateUserCatalog('metadata');
+    expect(get.mock.calls).toEqual([['snapshot']]);
+    expect(header.episodes[0].id).toBe(baEpisode.id);
+    expect(fresh.getDynamicRecipe(baEpisode.id)).toMatchObject({
+      cachedSource: undefined,
+    });
+    await fresh.setGameSyncState('pjsk', {
+      lastSyncedAt: '2026-12-03',
+      discoveredCount: 0,
+    });
+    expect(get.mock.calls).toContainEqual([['ba-source', 0]]);
     const restored = await fresh.hydrateUserCatalog();
     expect(restored.recipes[baEpisode.id]).toMatchObject({
       cachedSource: { GroupId: 11010, content: [{ TextJp: 'Hello' }] },

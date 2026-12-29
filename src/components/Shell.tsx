@@ -257,6 +257,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         c: 'language-zh-CN',
         j: 'language-ja',
         e: 'language-en',
+        r: 'language-ru',
         u: 'hide',
       };
       const command =

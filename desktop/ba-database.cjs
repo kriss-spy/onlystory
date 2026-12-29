@@ -9,6 +9,7 @@ const {
   timingSafeEqual,
 } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const cnSnapshot = require('./cn-snapshot.json');
 
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
 const PAGE_SIZE = 4096;
@@ -498,7 +499,13 @@ function collectNeededLocalizeKeys(modes, eventSeasons, eventScenarios) {
   return keys;
 }
 
-function decodeFilteredLocalize(db, schema, neededKeys, captionEnglish) {
+function decodeFilteredLocalize(
+  db,
+  schema,
+  neededKeys,
+  captionEnglish,
+  field = 'Jp',
+) {
   // The 52000_01 Timeline reads these strings outside ScenarioScript.
   const captions = new Set();
   for (let i = 1; i <= 9; i++) {
@@ -508,8 +515,8 @@ function decodeFilteredLocalize(db, schema, neededKeys, captionEnglish) {
   }
   const enDecoder = compileDecoder(schema, 'LocalizeExcel', new Set(['En']));
   const keyDecoder = compileDecoder(schema, 'LocalizeExcel', new Set(['Key']));
-  const jpDecoder = compileDecoder(schema, 'LocalizeExcel', new Set(['Jp']));
-  if (!keyDecoder || !jpDecoder) return [];
+  const textDecoder = compileDecoder(schema, 'LocalizeExcel', new Set([field]));
+  if (!keyDecoder || !textDecoder) return [];
   let stmt;
   try {
     stmt = db.prepare('SELECT Bytes FROM "LocalizeDBSchema" ORDER BY rowid');
@@ -521,8 +528,8 @@ function decodeFilteredLocalize(db, schema, neededKeys, captionEnglish) {
     try {
       const { Key } = keyDecoder(record.Bytes);
       if (typeof Key !== 'number' || !neededKeys.has(Key)) continue;
-      const { Jp } = jpDecoder(record.Bytes);
-      if (typeof Jp === 'string') entries.push([Key, Jp]);
+      const text = textDecoder(record.Bytes)[field];
+      if (typeof text === 'string') entries.push([Key, text]);
       if (captions.has(Key) && enDecoder) {
         const { En } = enDecoder(record.Bytes);
         if (En) captionEnglish[Key] = En;
@@ -668,6 +675,7 @@ async function extractBaCatalogFromFile(srcPath, options) {
       schema,
       neededLocalizeKeys,
       captionEnglish,
+      options.region === 'cn' ? 'Kr' : 'Jp',
     );
 
     const hasNewGroups = groupRows.size > 0;
@@ -736,12 +744,17 @@ function validateExtractionRequest(request) {
     throw Error('Invalid Blue Archive catalog extraction request.');
   }
   const { region, keyCandidates, schema, existingGroups } = request;
-  if (region !== 'jp' && region !== 'gl') {
+  // The pinned mainland release is plain SQLite. Only permit this
+  // text-only extraction for the verified file, with no remote key lookup.
+  if (region === 'cn') {
+    if (request.spec?.url !== cnSnapshot.url || request.allowRemoteKey)
+      throw Error('Invalid Blue Archive mainland snapshot request.');
+  } else if (region !== 'jp' && region !== 'gl') {
     throw Error('Invalid Blue Archive region.');
   }
   if (
     !Array.isArray(keyCandidates) ||
-    keyCandidates.length === 0 ||
+    (keyCandidates.length === 0 && region !== 'cn') ||
     keyCandidates.length > 8 ||
     !keyCandidates.every(
       (key) => typeof key === 'string' && /^[a-f0-9]{64}$/i.test(key),
@@ -792,6 +805,7 @@ async function extractBaCatalog(downloader, request, tempRoot) {
     : undefined;
 
   return extractBaCatalogFromFile(ensured.file, {
+    region: request.region,
     keyCandidates: request.keyCandidates,
     schema: request.schema,
     allowShiftProbe: Boolean(request.allowShiftProbe),

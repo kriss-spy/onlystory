@@ -1,3 +1,8 @@
+import {
+  restoreRussianPack,
+  russianPack,
+  subscribeRussian,
+} from './downloads/ba/russian';
 import { migrateContinuationProgress } from './downloads/ba-continuation-progress';
 import { PjskSourceChangedError } from './downloads/pjsk-recipe';
 import {
@@ -30,6 +35,7 @@ import {
 import {
   getUserCatalogSnapshot,
   hydrateUserCatalog,
+  hydrateStartupCatalog,
   removeUserCollection,
   removeUserEpisodes,
   subscribeUserCatalog,
@@ -187,9 +193,19 @@ const controllers = new Map<string, AbortController>();
 export function AppProvider({ children }: { children: ReactNode }) {
   const localLibrary = useLocalLibrary();
   const navigate = useNavigate();
-  const userCatalog = useSyncExternalStore(
+  const catalog = useSyncExternalStore(
     subscribeUserCatalog,
     getUserCatalogSnapshot,
+  );
+  const russian = useSyncExternalStore(subscribeRussian, russianPack);
+  useEffect(() => {
+    void restoreRussianPack();
+  }, []);
+  // Notify views memoized by episode list when the optional pack changes.
+  // Never write its transient language flags into the synced catalog.
+  const userCatalog = useMemo(
+    () => (russian ? { ...catalog, episodes: [...catalog.episodes] } : catalog),
+    [catalog, russian],
   );
   const catalogSync = useSyncExternalStore(
     subscribeCatalogSync,
@@ -258,7 +274,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let canceled = false;
     let cancelScheduled: (() => void) | undefined;
-    void hydrateUserCatalog().then(() => {
+    void hydrateStartupCatalog().then(() => {
       if (canceled || startupSyncStarted.current) return;
       if (latestData.current.preferences.autoSyncOnStartup === false) return;
       cancelScheduled = scheduleStartupMetadataSync({
@@ -322,7 +338,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!('caches' in window)) return;
       await Promise.all([
         migrateMediaCache().catch(() => {}),
-        hydrateUserCatalog(),
+        hydrateStartupCatalog(),
       ]);
       const verifiedBaSizes = new Map<string, number>();
       const cache = await caches.open(CACHE_NAME);

@@ -59,6 +59,66 @@ function deferNextFetch() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('keeps installed BA translations offline even when the local catalog is missing or stale', async () => {
+  const id = 'ba-jp-990077';
+  const url = '/private/ba-live/990077/chapter.json';
+  const sceneUrl = '/private/ba-live/990077/scene.json';
+  const entryNodeId = '990077:0';
+  const episode = {
+    id,
+    game: 'ba',
+    acquisition: 'ba-live-v1',
+    entryNodeId,
+    content: { format: 'ba-text-v1', count: 2, url, sceneUrl },
+    textLocales: ['ja', 'en', 'zh-CN'],
+    assets: [url, sceneUrl],
+  } as Episode;
+  const base = { speaker: '', scene: { background: 'platform', actors: [] } };
+  const nodes = [
+    {
+      ...base,
+      id: entryNodeId,
+      kind: 'text',
+      source: { script: '990077', row: 0, contentId: 990077 },
+      text: { ja: 'こんにちは', en: 'Hello', 'zh-CN': '你好' },
+      next: '990077:end',
+    },
+    {
+      ...base,
+      id: '990077:end',
+      kind: 'end',
+      text: { ja: '', en: '', 'zh-CN': '' },
+    },
+  ];
+  for (const locale of ['en', 'zh-CN'] as const) {
+    const rowLocales = { [locale]: [nodes[0].text[locale]] };
+    cacheWith({
+      [url]: {
+        version: 1,
+        format: 'ba-text-v1',
+        id,
+        entryNodeId,
+        nodes,
+        rowLocales,
+      },
+      [sceneUrl]: {
+        version: 1,
+        id,
+        rowLocales,
+        steps: nodes.map(({ id }) => ({ id, rows: [] })),
+        assets: { files: [], music: {}, voices: {}, sounds: {} },
+      },
+    });
+    for (const textLocales of [episode.textLocales, ['ja' as const]]) {
+      const chapter = await loadEpisode({ ...episode, textLocales }, true);
+      expect(chapter.textLocales).toEqual(['ja', locale]);
+      expect(chapter.nodes).toEqual(nodes);
+      expect(chapter.renderer?.payload).toMatchObject({ rowLocales });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  }
+});
+
 it('evicts the least recently used of eight decoded chapters and rereads it offline', async () => {
   const chapters = pjskDownloads.slice(0, 9).map(({ episode }) => episode);
   cacheChapters(chapters);

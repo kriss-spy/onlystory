@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { canonicalBaScript } from '../src/playback/ba/script';
 import {
@@ -7,6 +7,12 @@ import {
   planBaChapterAssets,
 } from '../src/downloads/ba-live';
 import { decodeBaChapter } from '../src/playback/ba/text';
+import cnSnapshot from '../desktop/cn-snapshot.json' with { type: 'json' };
+import {
+  attachJapanChinese,
+  readChineseDatabase,
+} from '../src/downloads/ba/live-chinese';
+import { localizeBaChinese } from './ba-localization.mjs';
 import { compileStory } from './ba-story.mjs';
 import { compileBaSceneSteps } from './ba-scenes.mjs';
 
@@ -68,6 +74,45 @@ for (const [region, hash] of Object.entries(databases)) {
         diagnostics: {},
         failures: [],
       };
+      const cnFile =
+        process.env.BA_CN_DATABASE ||
+        '.cache/ba-sync/dynamic/' + cnSnapshot.sha256;
+      if (
+        region === 'jp' &&
+        (process.env.BA_CN_DATABASE || existsSync(cnFile))
+      ) {
+        const cn = await readChineseDatabase({
+          readCatalogAsset: async () => readFileSync(cnFile),
+        });
+        await attachJapanChinese(episodes, recipes, cn);
+        report.chinese = {
+          version: cnSnapshot.version,
+          rawGroups: cn.groups.size,
+          missing: 0,
+          withheld: 0,
+          matched: 0,
+          passages: 0,
+          choices: 0,
+        };
+        for (const ep of episodes) {
+          const recipe = recipes[ep.id];
+          const continuation = ep.content.continuation;
+          if (recipe.cachedSource.chinese) report.chinese.matched++;
+          else if (
+            !cn.groups.has(recipe.group) ||
+            (continuation && !cn.groups.has(continuation.group))
+          )
+            report.chinese.missing++;
+          else report.chinese.withheld++;
+        }
+        console.log(
+          'Mainland Simplified Chinese',
+          report.chinese.matched,
+          'of',
+          episodes.length,
+        );
+        expect(report.chinese.matched).toBeGreaterThan(0);
+      }
       for (const episode of episodes) {
         const recipe = recipes[episode.id],
           source = recipe.cachedSource;
@@ -81,6 +126,29 @@ for (const [region, hash] of Object.entries(databases)) {
             tolerant: true,
           });
           chapter.id = episode.id;
+          if (source.chinese) {
+            const graph = () =>
+              chapter.nodes.map((node) => [
+                node.id,
+                node.next,
+                node.choices?.map((choice) => [choice.id, choice.next]),
+              ]);
+            const before = graph();
+            localizeBaChinese(chapter, source, source.chinese);
+            expect(graph()).toEqual(before);
+            for (const node of chapter.nodes) {
+              if (!node.source) continue;
+              if (node.kind === 'choice') {
+                if (
+                  node.choices.some((choice) => !choice.label['zh-CN']?.trim())
+                )
+                  throw Error('Empty Chinese choice ' + node.id);
+                report.chinese.choices++;
+              } else if (node.text['zh-CN']) report.chinese.passages++;
+              else if (node.kind === 'text' && node.text.ja?.trim())
+                throw Error('Empty Chinese passage ' + node.id);
+            }
+          }
           const steps = compileBaSceneSteps(source, chapter);
           if (
             steps.length !== chapter.nodes.length ||
@@ -134,6 +202,7 @@ for (const [region, hash] of Object.entries(databases)) {
           decodeBaChapter(chapter, episode);
           report.chapters.push({
             id: episode.id,
+            ...(report.chinese && { chinese: !!source.chinese }),
             nodes: chapter.nodes.length,
             diagnostics: chapter.diagnostics?.map(({ code, row }) => ({
               code,

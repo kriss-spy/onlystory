@@ -124,13 +124,30 @@ export function joinEventChapters(
         /^\d+ passages/,
         count + ' passages',
       );
+      const englishText =
+        first.cachedSource.englishText &&
+        second.cachedSource.englishText &&
+        first.englishCharacters === second.englishCharacters
+          ? [
+              ...first.cachedSource.englishText,
+              ...second.cachedSource.englishText,
+            ]
+          : undefined;
       recipes[parent.id] = {
         ...first,
+        // Check the combined chapter against both original CN groups.
+        chineseChecked: undefined,
+        // A legacy catalog may have verified the two parts separately.
+        englishVerified:
+          first.region === 'jp'
+            ? !!englishText
+            : first.englishVerified && second.englishVerified,
         contentUrl,
         sceneUrl,
         cachedSource: {
           GroupId: group,
           content: mergeEventRows(rows, second.cachedSource.content),
+          englishText,
         },
       };
       delete recipes[part.id];

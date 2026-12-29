@@ -44,6 +44,12 @@ function add(directory, prefix = '') {
 }
 add('dist');
 addFile('serve.mjs', fs.readFileSync('scripts/serve-web.mjs'));
+for (const name of [
+  'desktop/ba-russian.cjs',
+  'desktop/ba-russian.json',
+  'desktop/ba-russian-release.mjs',
+])
+  addFile(name, fs.readFileSync(new URL('../' + name, import.meta.url)));
 addFile(
   'START-HERE.txt',
   Buffer.from(

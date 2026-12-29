@@ -11,6 +11,9 @@ import {
   upsertUserCatalog,
 } from './user-catalog';
 import { compilePjskEpisode } from '../../scripts/pjsk-program.mjs';
+import { loadEpisode } from '../content';
+import { startSave } from '../model';
+import { decodePjskText } from '../playback/pjsk/text';
 import { decodeScenario } from '../../scripts/pjsk-scenario-core.mjs';
 
 function createStorageMock() {
@@ -259,9 +262,28 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
       expect(installedFiles).toContain(recipe.programUrl);
       expect(installedFiles).toContain(recipe.textUrl);
       const program = await store.get(recipe.programUrl)!.json();
-      const text = await store.get(recipe.textUrl)!.json();
+      const text = await store.get(recipe.textUrl)!.clone().json();
       expect(text.format).toBe('pjsk-text-v1');
       expect(text.nodes[0].text.en).toBe('Welcome to the live concert!');
+      vi.stubGlobal('window', globalThis);
+      vi.stubGlobal('caches', { open: async () => cache });
+      const chapter = await loadEpisode(episode, true);
+      expect(startSave(chapter).frames[0].node).toBe(program.steps[0].id);
+      expect(chapter.entryNodeId).toBe('event_951_01:1');
+      expect(chapter.content?.count).toBe(program.steps.length);
+      expect(chapter.assets).toContain(recipe.programUrl);
+      expect(episode.content?.count).toBe(0);
+      for (const invalid of [
+        { ...text, assets: ['/private/pjsk/live/other/program.json'] },
+        { ...text, nodes: text.nodes.slice(0, -1) },
+        {
+          ...text,
+          nodes: [{ ...text.nodes[0], id: 'other:1' }, text.nodes[1]],
+        },
+      ])
+        expect(() => decodePjskText(invalid, episode)).toThrow(
+          'does not match',
+        );
       // Unknown effect 999 & missing optional voice degraded gracefully with diagnostics!
       expect(
         program.diagnostics.some((d: any) => d.code === 'unknown-effect'),

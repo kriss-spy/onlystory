@@ -1494,10 +1494,16 @@ kbd {
   border-radius: 7px;
   box-shadow: 0 14px 45px
     rgb(7 23 30 / calc(var(--dialogue-opacity, 1) * 0.125));
+  --dialogue-limit: 48%;
   height: var(--dialogue-height);
-  max-height: 48%;
+  max-height: var(--dialogue-limit);
   overflow: auto;
-  scrollbar-gutter: stable;
+}
+/* Grow upward for longer passages without moving the stage. Fast-forward
+   keeps a fixed footprint as passages change in quick succession. */
+.layout-scene .dialogue-window:not([data-skipping]) {
+  height: auto;
+  min-height: min(var(--dialogue-height), var(--dialogue-limit));
 }
 .speaker-row {
   display: flex;
@@ -1582,7 +1588,7 @@ kbd {
   bottom: auto;
   border-radius: 0;
   border-width: 1px 0 0;
-  max-height: 28%;
+  --dialogue-limit: 28%;
   padding: 13px 24px;
   flex-shrink: 0;
 }
@@ -2173,7 +2179,7 @@ input.reader-progress {
     right: 13px;
     bottom: 17px;
     padding: 15px 18px;
-    max-height: 52%;
+    --dialogue-limit: 52%;
   }
   .dialogue-window > p {
     font-size: min(var(--reader-font-size), 27px);
@@ -2351,7 +2357,7 @@ input.reader-progress {
   .dialogue-window {
     bottom: 12px;
     padding: 12px 20px;
-    max-height: 65%;
+    --dialogue-limit: 65%;
   }
   .dialogue-window > p {
     font-size: 18px;
@@ -5005,7 +5011,7 @@ input[type='file'].sr-only,
   margin-top: 8px;
 }
 
-.story-choices:has(.ba-quiz-question) {
+.reader-page:not(.layout-desk) .story-choices:has(.ba-quiz-question) {
   max-height: 76%;
   overflow-y: auto;
 }

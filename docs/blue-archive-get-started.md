@@ -32,9 +32,9 @@ You can browse other collections while downloads run. If you quit before a queue
 
 ## Choose your language
 
-Use the **Reading language** selector at the bottom of the reader to switch between Japanese and English where available. It keeps your current passage. Japanese voices remain Japanese when you choose English text.
+Use the **Reading language** selector at the bottom of the reader to choose Japanese, English, **简体中文** (Simplified Chinese) or **Русский** (Russian) where available. Switching keeps your current passage and Japanese voices. If a chapter lacks your preferred translation, it opens in Japanese. The next matching chapter uses your preference again.
 
-The **EN** badge on a collection or story indicates verified official global English text. A collection can have English for only some of its stories. Stories without matched English retain Japanese dialogue and titles; this does not mean the download failed.
+The **EN** badge on a collection or story indicates verified official global English text. A collection can have English for only some of its stories. The reader lists the available languages for each story. Catalog titles have separate language settings.
 
 These settings are independent:
 
@@ -44,7 +44,15 @@ These settings are independent:
 | App language     | Settings → Language | App menus, buttons and help                          |
 | Catalog language | Settings → Language | Collection and story titles where translations exist |
 
-The catalog follows an archived Japanese release snapshot. Its order and English coverage do not tell you whether a story has reached your global server.
+**Sync Blue Archive** automatically checks JP stories for official Global English and mainland Simplified Chinese (蔚蓝档案) translations. The next successful JP sync also updates matching downloads for offline reading. It keeps your progress and existing media.
+
+### Russian fan translation
+
+From the Blue Archive catalog or reader, open **Settings → Language → Русский** and choose **Download Russian** (about 2 MiB). This installs [Guayano420vibe’s fan translation](https://github.com/kriss-spy/onlystory/issues/32) for the JP main story with Onlystory’s corrections and selects Russian dialogue. Choose **Update Russian translation** to get later corrections without updating the app.
+
+For a manual install or static web hosting, save the `Onlystory-BA-ru` ZIP from [Onlystory’s Russian pack release](https://github.com/kriss-spy/onlystory/releases/tag/ba-ru-v1) and choose **Import ZIP**. Leave it zipped. Version 1.0.0 and the original issue ZIP can be imported offline. Later versions need a connection to verify the first import.
+
+The pack works offline with downloaded stories. **R** switches to Russian in supported chapters. To also translate titles, select **Русский** under **Catalog language**. The pack leaves app menus, voices and progress unchanged. **Remove Russian translation** deletes the local pack without deleting any chapters.
 
 ## Set up the reader
 
@@ -75,7 +83,7 @@ Some original native 3D cutscenes cannot play in the reader. When a notice offer
 
 Open **Downloads → Storage → Sync Blue Archive** to discover new stories in the desktop app or a browser connected to an Onlystory library server. A static web host cannot sync the Blue Archive catalog. Use **Import BA local folder** on the same screen to discover stories from your own files.
 
-The first browser sync transfers about 220 MB for JP or 330 MB for Global. Choose the region under **Blue Archive schema & endpoint config**. If the publisher’s version service is unavailable, the server can use the matching verified database for the bundled schema. A version marked **snapshot** may omit recent releases. After the first sync, automatic startup checks skip the database when its version is unchanged.
+The first JP sync transfers about 710 MB including the Global and mainland databases. Existing JP libraries with English need about 161 MB for the first Chinese check. A Global-only sync transfers about 330 MB. If either translation source is unavailable, JP sync still works and retries the missing source on a later check. If the publisher’s version service is unavailable, the server can use the matching verified database for the bundled schema. A version marked **snapshot** may omit recent releases. After the first sync, automatic startup checks skip the database when its version is unchanged.
 
 Catalog sync adds story listings. Playing a pinned story in the browser requires you to download the listed original files yourself, then select those files or their folder for import. The desktop app fetches them directly. Both prepare stories locally, but their downloaded libraries are separate.
 

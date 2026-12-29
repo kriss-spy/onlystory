@@ -1,3 +1,4 @@
+import type { BaChinese } from '../../scripts/ba-localization.mjs';
 import type { BaCutsceneCaption } from '../playback/ba/cutscene';
 import { joinEventChapters, removeEmptyBaGroups } from './ba-event-chapters';
 import type { CompilerDiagnostic, Episode, GameId } from '../model';
@@ -13,6 +14,7 @@ export interface GameSyncState {
   version?: string;
   catalogUrl?: string;
   discoveredCount: number;
+  englishCatalog?: string;
   schemaVersion?: string;
   resourceBaseUrl?: string;
   tableCatalogUrl?: string;
@@ -53,9 +55,15 @@ export interface BaLiveRecipe {
   schemaVersion?: string;
   contentUrl: string;
   sceneUrl: string;
+  chineseChecked?: string;
+  englishVerified?: boolean;
+  englishCharacters?: { DataList: Record<string, unknown>[] };
   /** Optional cached source rows and character table for local-folder or live discovery. */
   cachedSource?: {
     GroupId: number;
+    // Verified translation data travels with the partitioned JP rows in IndexedDB.
+    englishText?: string[];
+    chinese?: BaChinese;
     content: Record<string, unknown>[];
   };
   cachedCharacters?: {
@@ -100,6 +108,10 @@ const emptySnapshot = (): UserCatalogSnapshot => ({
 let snapshot: UserCatalogSnapshot = readLocalFallback() ?? emptySnapshot();
 let revision = 0;
 let hydrated = false;
+// Publish the header for browsing without ever using it as the basis of a
+// full write. Event joins and language checks still need the complete rows.
+let preview: UserCatalogSnapshot | null = null;
+let previewPromise: Promise<UserCatalogSnapshot> | null = null;
 let hydratingPromise: Promise<UserCatalogSnapshot> | null = null;
 const listeners = new Set<() => void>();
 
@@ -210,10 +222,16 @@ function writeLocalFallback(value: UserCatalogSnapshot, changes: PendingEdits) {
       if (recipe.kind === 'pjsk-live' || recipe.kind === 'gfl1-live') {
         slimRecipes[id] = recipe;
       } else {
-        const { cachedSource, cachedCharacters, cachedTables, ...rest } =
-          recipe;
+        const {
+          cachedSource,
+          cachedCharacters,
+          englishCharacters,
+          cachedTables,
+          ...rest
+        } = recipe;
         void cachedSource;
         void cachedCharacters;
+        void englishCharacters;
         void cachedTables;
         slimRecipes[id] = rest;
       }
@@ -262,7 +280,9 @@ function hasAdditions(value: UserCatalogSnapshot, stored: UserCatalogSnapshot) {
   );
 }
 
-async function readIdb(): Promise<UserCatalogSnapshot | null> {
+async function readIdb(
+  metadataOnly = false,
+): Promise<UserCatalogSnapshot | null> {
   const db = await openIdb();
   if (!db) return null;
   try {
@@ -275,7 +295,7 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
         req.onsuccess = () => {
           if (!req.result) return;
           loaded = normalizeSnapshot(req.result);
-          const partCount = req.result.sourceParts ?? 0;
+          const partCount = metadataOnly ? 0 : (req.result.sourceParts ?? 0);
           // Older snapshots already contain the source rows inline.
           for (let part = 0; part < partCount; part++) {
             const read = store.get(['ba-source', part]);
@@ -289,7 +309,7 @@ async function readIdb(): Promise<UserCatalogSnapshot | null> {
           }
         };
         tx.oncomplete = () => {
-          if (loaded) {
+          if (loaded && !metadataOnly) {
             if (hasAdditions(snapshot, loaded)) pendingEdits = null;
             if (hasAdditions(loaded, snapshot)) pendingLocal = null;
           }
@@ -461,16 +481,53 @@ export function subscribeUserCatalog(listener: () => void): () => void {
 }
 
 export function getUserCatalogSnapshot(): UserCatalogSnapshot {
-  return snapshot;
+  return preview ?? snapshot;
 }
 
 export function getUserCatalogRevision(): number {
   return revision;
 }
 
-export async function hydrateUserCatalog(): Promise<UserCatalogSnapshot> {
+// Browsing can start from the header. Delay source-heavy migrations until the
+// UI has had a chance to paint, but finish them before sync or verification.
+let startupHydration: Promise<UserCatalogSnapshot> | null = null;
+export function hydrateStartupCatalog() {
+  return (startupHydration ??= hydrateUserCatalog('metadata')
+    .then(async () => {
+      if (preview && !hydratingPromise)
+        await new Promise<void>((resolve) => {
+          if (typeof window.requestIdleCallback === 'function')
+            window.requestIdleCallback(() => resolve(), { timeout: 1000 });
+          else window.setTimeout(resolve, 0);
+        });
+      return hydrateUserCatalog();
+    })
+    .finally(() => {
+      startupHydration = null;
+    }));
+}
+
+export async function hydrateUserCatalog(
+  mode: 'metadata' | 'full' = 'full',
+): Promise<UserCatalogSnapshot> {
   if (hydrated) return snapshot;
   if (hydratingPromise) return hydratingPromise;
+  if (mode === 'metadata') {
+    if (preview) return preview;
+    const initial = snapshot;
+    previewPromise ??= readIdb(true)
+      .then((header) => {
+        if (header && !hydrated && !hydratingPromise && initial === snapshot) {
+          preview = header;
+          notifyListeners();
+        }
+        return getUserCatalogSnapshot();
+      })
+      .finally(() => {
+        previewPromise = null;
+      });
+    return previewPromise;
+  }
   hydratingPromise = (async () => {
     const idbData = await readIdb();
     const localData = readLocalFallback();
@@ -480,6 +537,17 @@ export async function hydrateUserCatalog(): Promise<UserCatalogSnapshot> {
       // Any additions made while the compiler loads must survive hydration.
       const skipped: string[] = [];
       await removeEmptyBaGroups(loaded.episodes, loaded.recipes, skipped);
+      if (
+        Object.values(loaded.recipes).some(
+          (recipe) =>
+            isBaRecipe(recipe) && recipe.region === 'gl' && recipe.cachedSource,
+        )
+      ) {
+        const { setGlobalLanguages, attachJapanEnglish } =
+          await import('./ba/live-english');
+        await setGlobalLanguages(loaded.episodes, loaded.recipes);
+        await attachJapanEnglish(loaded.episodes, loaded.recipes, loaded);
+      }
       // Merge anything added in-memory before hydration finished
       const mergedEpisodes = new Map<string, Episode>();
       for (const ep of loaded.episodes) mergedEpisodes.set(ep.id, ep);
@@ -509,7 +577,24 @@ export async function hydrateUserCatalog(): Promise<UserCatalogSnapshot> {
             (e) => e.game === 'ba',
           ).length;
       }
+      // A slim localStorage card can predate verification of its IndexedDB rows.
+      for (const episode of merged.episodes) {
+        const recipe = merged.recipes[episode.id];
+        if (
+          isBaRecipe(recipe) &&
+          recipe.cachedSource &&
+          (recipe.englishVerified !== undefined || recipe.chineseChecked)
+        ) {
+          episode.textLocales = recipe.englishVerified ? ['ja', 'en'] : ['ja'];
+          if (recipe.cachedSource.chinese) episode.textLocales.push('zh-CN');
+        }
+      }
+      preview = null;
       snapshot = merged;
+      notifyListeners();
+    }
+    if (preview) {
+      preview = null;
       notifyListeners();
     }
     hydrated = true;
@@ -526,7 +611,7 @@ export async function hydrateUserCatalog(): Promise<UserCatalogSnapshot> {
  */
 export function mergeEpisodesWithUserCatalog(
   builtIn: readonly Episode[],
-  userEpisodes: readonly Episode[] = snapshot.episodes,
+  userEpisodes: readonly Episode[] = getUserCatalogSnapshot().episodes,
 ): Episode[] {
   if (!userEpisodes.length) return [...builtIn];
   const seen = new Set(builtIn.map((episode) => episode.id));
@@ -591,6 +676,7 @@ function applyUpsert(
 export async function upsertUserCatalog(
   input: UpsertUserCatalogInput,
 ): Promise<{ added: number; updated: number; snapshot: UserCatalogSnapshot }> {
+  if (preview || previewPromise) await hydrateUserCatalog();
   const { added, updated, next, baSourcesChanged } = applyUpsert(
     snapshot,
     input,
@@ -606,6 +692,7 @@ export async function setGameSyncState(
   game: GameId,
   state: GameSyncState,
 ): Promise<UserCatalogSnapshot> {
+  if (preview || previewPromise) await hydrateUserCatalog();
   const edit: MetadataEdit = (current) => ({
     ...current,
     syncState: { ...current.syncState, [game]: state },
@@ -619,6 +706,7 @@ export async function updateEpisodeDiagnostics(
   episodeId: string,
   diagnostics: CompilerDiagnostic[],
 ): Promise<void> {
+  if (preview || previewPromise) await hydrateUserCatalog();
   const current = snapshot.episodes.find((ep) => ep.id === episodeId);
   if (!current) return;
   const source = current.dynamicSource;
@@ -661,14 +749,14 @@ export async function updateEpisodeDiagnostics(
 export function getDynamicRecipe(
   episodeId: string,
 ): DynamicRecipeRecord | undefined {
-  return snapshot.recipes[episodeId];
+  return getUserCatalogSnapshot().recipes[episodeId];
 }
 
 export function getUserCover(
   game: string,
   collectionId: string,
 ): CoverArt | undefined {
-  return snapshot.covers[`${game}:${collectionId}`];
+  return getUserCatalogSnapshot().covers[`${game}:${collectionId}`];
 }
 
 // Cache matching ignores fragments but preserves the origin and query.
@@ -784,6 +872,7 @@ export async function removeUserEpisodes(
   episodeIds: readonly string[],
   options: RemoveUserEpisodesOptions = {},
 ): Promise<{ removedIds: string[]; deletedCacheEntries: number }> {
+  if (preview || previewPromise) await hydrateUserCatalog();
   const removeSet = new Set(episodeIds);
   const removedEpisodes = snapshot.episodes.filter((ep) =>
     removeSet.has(ep.id),
@@ -827,6 +916,7 @@ export async function removeUserCollection(
   collectionId: string,
   options: RemoveUserEpisodesOptions = {},
 ): Promise<{ removedIds: string[]; deletedCacheEntries: number }> {
+  if (preview || previewPromise) await hydrateUserCatalog();
   const ids = snapshot.episodes
     .filter(
       (ep) =>
@@ -839,6 +929,7 @@ export async function removeUserCollection(
 export async function clearUserCatalog(
   options: RemoveUserEpisodesOptions = {},
 ): Promise<{ removedIds: string[]; deletedCacheEntries: number }> {
+  if (preview || previewPromise) await hydrateUserCatalog();
   const ids = snapshot.episodes.map((ep) => ep.id);
   const result = await removeUserEpisodes(ids, options);
   await persistSnapshot(emptySnapshot());
@@ -847,6 +938,9 @@ export async function clearUserCatalog(
 
 export async function resetUserCatalogForTests(): Promise<void> {
   snapshot = emptySnapshot();
+  preview = null;
+  previewPromise = null;
+  startupHydration = null;
   hydrated = false;
   pendingEdits = [];
   pendingLocal = [];

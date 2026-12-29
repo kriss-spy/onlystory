@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMediaUrl } from '../../hooks';
 import { useI18n } from '../../i18n';
+import type { Locale } from '../../model';
 import { usePlaybackPreferences } from '../../store';
 import { playbackMessage } from '../messages';
-import { cutsceneFilename, type BaCutsceneCaption } from './cutscene';
+import {
+  captionLanguage,
+  cutsceneFilename,
+  type BaCutsceneCaption,
+} from './cutscene';
 import type { BaCutsceneAsset } from './types';
 
 export interface CutscenePlayback {
@@ -14,21 +19,22 @@ export interface CutscenePlayback {
 
 export function BaCutscene({
   playback,
+  textLocale,
   captions,
   reduced,
 }: {
   playback: CutscenePlayback;
+  textLocale: Locale;
   captions?: BaCutsceneCaption[];
   reduced: boolean;
 }) {
   const { t } = useI18n();
   const { path, asset, done } = playback;
-  const { textLocale, soundVolume } = usePlaybackPreferences();
+  const { soundVolume } = usePlaybackPreferences();
   const src = useMediaUrl(asset.supported ? asset.url : undefined);
   const video = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(false);
-  const language =
-    textLocale === 'en' && captions?.every((cue) => cue.en) ? 'en' : 'ja';
+  const language = captionLanguage(captions, textLocale);
   useEffect(() => {
     if (video.current) video.current.volume = soundVolume;
   }, [soundVolume, src, language]);

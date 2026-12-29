@@ -27,6 +27,14 @@
     "zh-CN": "导入时会校验文件内容。",
     "ja": "インポート時にファイル内容を検証します。"
   },
+  " · Optional": {
+    "zh-CN": " · 可选",
+    "ja": " · 任意"
+  },
+  "Source files · Only optional files remaining": {
+    "zh-CN": "源文件 · 仅剩可选文件",
+    "ja": "元ファイル · 残りは任意ファイルのみ"
+  },
   "Source files · {count} remaining": {
     "zh-CN": "源文件 · 剩余 {count} 个",
     "ja": "元ファイル · 残り {count} 個"
@@ -903,9 +911,21 @@
     "zh-CN": "正在同步蔚蓝档案…",
     "ja": "ブルーアーカイブを同期中…"
   },
-  "The live version check was unavailable. This Blue Archive snapshot may omit recent releases.": {
-    "zh-CN": "无法检查最新版本。当前蔚蓝档案快照可能不包含最近发布的剧情。",
-    "ja": "最新バージョンを確認できませんでした。このブルーアーカイブのスナップショットには最近のストーリーが含まれない場合があります。"
+  "This Blue Archive snapshot may omit recent releases. Sync again to check for updates.": {
+    "zh-CN": "当前蔚蓝档案快照可能不包含最近发布的剧情。请再次同步以检查更新。",
+    "ja": "このブルーアーカイブのスナップショットには最近のストーリーが含まれない場合があります。再度同期して更新を確認してください。"
+  },
+  "The first JP sync downloads about 710 MB, including English and Simplified Chinese translations. Media files are separate.": {
+    "zh-CN": "首次同步日服约需下载 710 MB，包含国际服英文和国服简体中文翻译。媒体文件需另外获取。",
+    "ja": "日本版の初回同期では、グローバル版の英訳と中国本土版の簡体字中国語訳を含む約 710 MB をダウンロードします。メディアは別途取得します。"
+  },
+  "Checking mainland Simplified Chinese translations…": {
+    "zh-CN": "正在检查国服简体中文翻译…",
+    "ja": "中国本土版の簡体字中国語訳を確認しています…"
+  },
+  "Checking Global English translations…": {
+    "zh-CN": "正在检查国际服英文翻译…",
+    "ja": "グローバル版の英訳を確認しています…"
   },
   "The first Blue Archive sync downloads a story database (about {size} MB). Media files are separate.": {
     "zh-CN": "首次同步蔚蓝档案将下载剧情数据库（约 {size} MB），媒体文件需另外获取。",
@@ -922,6 +942,10 @@
   "Blue Archive last synced: {time} ({version})": {
     "zh-CN": "蔚蓝档案上次同步：{time}（{version}）",
     "ja": "ブルーアーカイブ最終同期：{time}（{version}）"
+  },
+  "Girls' Frontline 1 last synced: {time}": {
+    "zh-CN": "少女前线1上次同步：{time}",
+    "ja": "ドルフロ1 最終同期：{time}"
   },
   "Import BA local folder": {
     "zh-CN": "导入蔚蓝档案本地文件夹",
@@ -1183,6 +1207,10 @@
     "zh-CN": "Blue Archive {version}（无法获取实时版本）",
     "ja": "Blue Archive {version}（最新バージョンを取得できません）"
   },
+  "Blue Archive {version} ({catalog} catalog unavailable)": {
+    "zh-CN": "蔚蓝档案 {version}（无法获取 {catalog} 版本的目录）",
+    "ja": "ブルーアーカイブ {version}（{catalog} のカタログを取得できません）"
+  },
   "Sync error": {
     "zh-CN": "同步出错",
     "ja": "同期エラー"
@@ -1246,6 +1274,10 @@
   "Blue Archive sync error: {error}": {
     "zh-CN": "蔚蓝档案同步错误：{error}",
     "ja": "ブルーアーカイブ同期エラー：{error}"
+  },
+  "Girls' Frontline 1 sync error: {error}": {
+    "zh-CN": "少女前线1同步错误：{error}",
+    "ja": "ドルフロ1 同期エラー：{error}"
   },
   "Queue": {
     "zh-CN": "队列",
@@ -1450,5 +1482,61 @@
   "Try a character name, school or part of a title in English or Japanese.": {
     "zh-CN": "试试用英语或日语搜索角色名、学校或部分标题。",
     "ja": "キャラクター名、学校名、タイトルの一部を英語または日本語で検索してみてください。"
+  },
+  "Fan translation": {
+    "zh-CN": "粉丝翻译",
+    "ja": "ファン翻訳"
+  },
+  "JP main story translated by {name}. Installing selects Russian dialogue.": {
+    "zh-CN": "由 {name} 翻译日服主线剧情。安装后将切换为俄语对白。",
+    "ja": "日本版メインストーリーの翻訳者は {name} です。インストールするとセリフがロシア語になります。"
+  },
+  "Download Russian (about 2 MiB)": {
+    "zh-CN": "下载俄语翻译（约 2 MiB）",
+    "ja": "ロシア語をダウンロード（約 2 MiB）"
+  },
+  "Remove Russian translation": {
+    "zh-CN": "移除俄语翻译",
+    "ja": "ロシア語翻訳を削除"
+  },
+  "Import ZIP": {
+    "zh-CN": "导入 ZIP",
+    "ja": "ZIP を読み込む"
+  },
+  "Updating translation…": {
+    "zh-CN": "正在更新翻译…",
+    "ja": "翻訳を更新中…"
+  },
+  "Download failed. Import the ZIP from GitHub Releases.": {
+    "zh-CN": "下载失败。请从 GitHub Releases 导入 ZIP 文件。",
+    "ja": "ダウンロードに失敗しました。GitHub Releases の ZIP ファイルを読み込んでください。"
+  },
+  "Could not remove the translation.": {
+    "zh-CN": "无法移除翻译。",
+    "ja": "翻訳を削除できませんでした。"
+  },
+  "Import failed. Choose the translation ZIP from GitHub Releases and check available storage.": {
+    "zh-CN": "导入失败。请选择 GitHub Releases 中的翻译 ZIP 文件并检查可用存储空间。",
+    "ja": "読み込みに失敗しました。GitHub Releases の翻訳 ZIP ファイルを選び、空き容量を確認してください。"
+  },
+  "Original fan translation": {
+    "zh-CN": "原始粉丝翻译",
+    "ja": "元のファン翻訳"
+  },
+  "Installed version {version}": {
+    "zh-CN": "已安装版本 {version}",
+    "ja": "インストール済みのバージョン {version}"
+  },
+  "Update Russian translation": {
+    "zh-CN": "更新俄语翻译",
+    "ja": "ロシア語翻訳を更新"
+  },
+  "Update failed. Your installed translation is unchanged.": {
+    "zh-CN": "更新失败。已安装的翻译保持不变。",
+    "ja": "更新に失敗しました。現在の翻訳はそのまま利用できます。"
+  },
+  "The Russian translation is up to date.": {
+    "zh-CN": "俄语翻译已是最新版本。",
+    "ja": "ロシア語翻訳は最新です。"
   }
 }

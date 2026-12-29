@@ -13,6 +13,7 @@ const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
 const { SourceDownloader } = require('./source-downloader.cjs');
 const { MediaConverter } = require('./media-converter.cjs');
 const { extractBaCatalog } = require('./ba-database.cjs');
+const { downloadBaRussian } = require('./ba-russian.cjs');
 
 const profile = process.argv.find((arg) =>
   arg.startsWith('--onlystory-profile='),
@@ -380,6 +381,10 @@ else {
       ipcMain.handle('onlystory:read-catalog-asset', (event, spec) => {
         trusted(event);
         return downloader.readCatalogAsset(spec);
+      });
+      ipcMain.handle('onlystory:download-ba-russian', (event, version) => {
+        trusted(event);
+        return downloadBaRussian(downloader.controller.signal, version);
       });
       ipcMain.handle('onlystory:extract-ba-catalog', (event, request) => {
         trusted(event);

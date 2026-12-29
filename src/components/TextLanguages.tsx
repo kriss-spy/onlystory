@@ -2,7 +2,7 @@ import { useI18n } from '../i18n';
 import type { Episode } from '../model';
 import { supportedTextLanguages } from '../text-languages';
 
-const languageLabels = { en: 'EN', 'zh-CN': 'CN', ja: 'JP' };
+const languageLabels = { en: 'EN', 'zh-CN': 'CN', ja: 'JP', ru: 'RU' };
 
 export function TextLanguages({ stories }: { stories: Episode[] }) {
   const { t } = useI18n();

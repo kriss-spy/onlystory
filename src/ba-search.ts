@@ -1,5 +1,6 @@
 import routeData from './ba-route-data.json';
 import reference from './ba-search-index.json';
+import liveEvents from './ba-live-events.json';
 import translations from './ba-localized-titles.json';
 import { normalizeSearch } from './search';
 import type { Episode, TitleLocales } from './model';
@@ -7,7 +8,16 @@ import type { Episode, TitleLocales } from './model';
 // Global and JP use the same scenario group numbers. Live imports have their
 // own collection URLs, which must remain stable for bookmarks and downloads.
 const groupId = (id: string) => /^ba-(?:jp|gl)-(\d+)$/.exec(id)?.[1];
-const collections = new Map<string, { id: string; title: string }>();
+const collections = new Map<
+  string,
+  { id: string; title: string; jpDate?: string; chapter?: string }
+>();
+// JP 1.76 event artwork ships ahead of the pinned search index. Match exact
+// scenario IDs so that older discovery buckets retain their original URLs.
+for (const [id, { title, date, titles }] of Object.entries(liveEvents)) {
+  for (const [group, chapter] of Object.entries(titles))
+    collections.set(group, { id, title, jpDate: date, chapter });
+}
 for (const [id, { title, groups }] of Object.entries(reference.collections)) {
   for (const group of groups) collections.set(String(group), { id, title });
 }
@@ -52,10 +62,12 @@ export function withBaTitles(episode: Episode): Episode {
       collectionAliases: [...(episode.collectionAliases ?? []), episode.story],
     };
   }
+  const recoveredEvent = bucket && collection?.chapter !== undefined;
   // Earlier live and local imports labeled every leftover script as an event.
   // Keep the same IDs so downloads, saves and direct collection links survive.
   if (
     bucket &&
+    !recoveredEvent &&
     /^ba-(jp|gl)-discovered-\d+$/.test(episode.collectionId ?? '') &&
     episode.category === 'Event'
   ) {
@@ -63,10 +75,22 @@ export function withBaTitles(episode: Episode): Episode {
   }
   if (!collection && !localized) return episode;
   const placeholder =
+    recoveredEvent ||
     /^(?:Event \d+|Group Story \d+|Main Vol\.\d+ Ch\.\d+)$/.test(episode.story);
   return {
     ...episode,
     story: placeholder && collection ? collection.title : episode.story,
+    category: recoveredEvent ? 'Event' : episode.category,
+    date:
+      !episode.date && episode.id.startsWith('ba-jp-') && collection?.jpDate
+        ? collection.jpDate
+        : episode.date,
+    title:
+      collection?.chapter &&
+      (/^(?:Episode |イベントストーリー )\d+$/.test(episode.title) ||
+        episode.title === 'Story ' + group)
+        ? collection.chapter
+        : episode.title,
     collectionAliases: [
       ...new Set([
         ...(episode.collectionAliases ?? []),

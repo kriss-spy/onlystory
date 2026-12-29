@@ -7,7 +7,7 @@ it('reports partial translations without counting unavailable stories or title l
       availability: 'available',
       content: { count: 4 },
       nodes: [],
-      textLocales: ['ja', 'en'],
+      textLocales: ['ja', 'en', 'ru'],
       titleLocales: { 'zh-CN': '标题' },
     },
     {
@@ -25,6 +25,7 @@ it('reports partial translations without counting unavailable stories or title l
   expect(supportedTextLanguages(stories)).toEqual([
     { locale: 'en', name: 'English', count: 1, total: 3 },
     { locale: 'ja', name: 'Japanese', count: 2, total: 3 },
+    { locale: 'ru', name: 'Russian', count: 1, total: 3 },
   ]);
 });
 

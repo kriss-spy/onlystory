@@ -10,7 +10,7 @@ import {
   restorePassage,
   startSave,
 } from '../../model';
-import { decodeBaChapter } from './text';
+import { baReadingPreferences, decodeBaChapter } from './text';
 
 describe('BA chapter traversal', () => {
   function decode(...targets: (number | 'end' | number[])[]) {
@@ -45,9 +45,38 @@ describe('BA chapter traversal', () => {
     return decodeBaChapter(chapter, {
       id: chapter.id,
       entryNodeId: chapter.entryNodeId,
-      content: { count: chapter.nodes.length },
+      content: { format: 'ba-text-v1', count: chapter.nodes.length },
     } as Episode);
   }
+
+  it('falls back to Japanese for a missing translation without changing the reading preference', () => {
+    const chapter = decode('end');
+    chapter.textLocales = ['ja', 'en'];
+    const preferred = { ...defaultPreferences, textLocale: 'zh-CN' as const };
+    const node = chapter.nodes[0];
+    node.text = { ja: 'こんにちは', en: 'Hello', 'zh-CN': '你好' };
+    node.speakerLocales = { ja: 'リン', en: 'Rin', 'zh-CN': '凛' };
+    expect(passageText(node, baReadingPreferences(chapter, preferred))).toEqual(
+      {
+        speaker: 'リン',
+        text: 'こんにちは',
+      },
+    );
+    expect(preferred.textLocale).toBe('zh-CN');
+    chapter.textLocales.push('zh-CN');
+    expect(passageText(node, baReadingPreferences(chapter, preferred))).toEqual(
+      {
+        speaker: '凛',
+        text: '你好',
+      },
+    );
+    expect(
+      passageText(node, baReadingPreferences(chapter, defaultPreferences)),
+    ).toEqual({
+      speaker: 'Rin',
+      text: 'Hello',
+    });
+  });
 
   it('allows sibling branches to rejoin at a shared passage', () => {
     expect(decode([1, 2], 3, 3, 'end').nodes).toHaveLength(5);

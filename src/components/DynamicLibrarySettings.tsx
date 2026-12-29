@@ -360,14 +360,27 @@ export function DynamicLibrarySettings() {
             )}
           </p>
         )}
-        {baServer &&
+        {baSupported &&
           (!baLastSynced ||
             configRegion !== userCatalog.syncState.ba?.region) && (
             <p className="field-note">
-              {t(
-                'The first Blue Archive sync downloads a story database (about {size} MB). Media files are separate.',
-                { size: configRegion === 'jp' ? 220 : 330 },
-              )}
+              {configRegion === 'jp' &&
+              activeEndpoint.source === 'bundled' &&
+              getActiveBaEndpoint('gl').source === 'bundled'
+                ? t(
+                    'The first JP sync downloads about 710 MB, including English and Simplified Chinese translations. Media files are separate.',
+                  )
+                : t(
+                    'The first Blue Archive sync downloads a story database (about {size} MB). Media files are separate.',
+                    {
+                      size:
+                        configRegion === 'gl'
+                          ? 330
+                          : activeEndpoint.source === 'bundled'
+                            ? 380
+                            : 220,
+                    },
+                  )}
             </p>
           )}
         {baSupported === false ? (

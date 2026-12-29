@@ -27,11 +27,13 @@ export function prepareBaStep(before: BaPlayback, next: BaPlayback) {
     path.at(-1) === node &&
     before.path.every((id, i) => path[i] === id);
   const leaving = advancing ? (byId.get(before.node)?.afterRows ?? []) : [];
+  const translated =
+    textLocale === 'ja' ? undefined : program.rowLocales?.[textLocale];
   const apply = (state: BaState, row: BaRow) =>
     applyBaRow(
       state,
-      textLocale === 'en' && program.rowLocales?.en?.[row.row] !== undefined
-        ? { ...row, TextJp: program.rowLocales.en[row.row] }
+      translated?.[row.row] !== undefined
+        ? { ...row, TextJp: translated[row.row] }
         : row,
       program.assets,
     );

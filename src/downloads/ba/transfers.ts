@@ -137,7 +137,7 @@ export async function downloadBaInputs(
   const total = inputs.reduce((n, a) => n + a.bytes, 0);
   let next = 0,
     bytes = 0;
-  const unavailableArt = new Set<number>();
+  const unavailableInputs = new Set<number>();
   const files: unknown[] = [];
   const transfer: Transferable[] = [];
   try {
@@ -152,9 +152,18 @@ export async function downloadBaInputs(
               supplements?.get(input.id) ??
               (await sharedTransfer(input, prepare, combined).catch((error) => {
                 combined.throwIfAborted();
-                if (!referenceInput(input.url)) throw error;
-                // Discard unavailable or unverified artwork, never the story.
-                unavailableArt.add(input.id);
+                // Only a missing segmented track can use its planned silence.
+                // Keep cancellation, corrupt transfers and disk errors fatal.
+                const missingSegment =
+                  'role' in input &&
+                  input.role === 'bgm' &&
+                  input.musicFallback?.length &&
+                  error?.name !== 'AbortError' &&
+                  /HTTP (?:403|404|410)\b|No local media match for /.test(
+                    error?.message,
+                  );
+                if (!missingSegment && !referenceInput(input.url)) throw error;
+                unavailableInputs.add(input.id);
                 return null;
               }));
             combined.throwIfAborted();
@@ -167,7 +176,7 @@ export async function downloadBaInputs(
               bytes,
               total,
               fraction: (0.6 * bytes) / Math.max(1, total),
-              filesDone: files.length + unavailableArt.size,
+              filesDone: files.length + unavailableInputs.size,
               filesTotal: inputs.length,
               message: 'Downloading original files',
             });
@@ -175,7 +184,7 @@ export async function downloadBaInputs(
         },
       ),
     );
-    return { files, transfer, unavailableArt };
+    return { files, transfer, unavailableInputs };
   } catch (error) {
     stop.abort();
     throw error;

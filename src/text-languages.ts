@@ -1,9 +1,18 @@
 import type { Locale } from './model';
 
-const languageNames: Record<Locale, string> = {
+export const localeNames = {
+  en: 'English',
+  'zh-CN': '中文',
+  ja: '日本語',
+  ru: 'Русский',
+};
+export const locales = Object.keys(localeNames) as Locale[];
+
+export const languageNames: Record<Locale, string> = {
   en: 'English',
   'zh-CN': 'Chinese',
   ja: 'Japanese',
+  ru: 'Russian',
 };
 
 export function supportedTextLanguages(

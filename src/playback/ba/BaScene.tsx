@@ -20,6 +20,7 @@ import { baSceneText } from './scene-text';
 
 export default function BaScene({
   payload,
+  textLocale,
   nodeId,
   fastForward,
   seekVersion,
@@ -30,6 +31,7 @@ export default function BaScene({
   textComplete,
 }: {
   payload: unknown;
+  textLocale: BaPlayback['textLocale'];
   nodeId: string;
   fastForward: boolean;
   seekVersion: number;
@@ -61,7 +63,7 @@ export default function BaScene({
   const touch = baTouchRegion(touchScript, viewport, touchImage);
   const resolveTouch = useRef<(() => void) | null>(null);
   const store = useStore();
-  const p = usePlaybackPreferences();
+  const p = { ...usePlaybackPreferences(), textLocale };
   const reduced =
     p.reducedMotion || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const start: BaPlayback = {
@@ -371,6 +373,7 @@ export default function BaScene({
       {cutscene && (
         <BaCutscene
           key={cutscene.path}
+          textLocale={textLocale}
           playback={cutscene}
           captions={program.assets.cutsceneCaptions?.[cutscene.path]}
           reduced={reduced}

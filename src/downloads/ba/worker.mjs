@@ -12,7 +12,11 @@ import {
   initTexture,
 } from 'unity-asset-reader-texture';
 import { compileStory } from '../../../scripts/ba-story.mjs';
-import { localizeBaChapter } from '../../../scripts/ba-localization.mjs';
+import { addChineseCaptions } from '../../playback/ba/cutscene.ts';
+import {
+  localizeBaChapter,
+  localizeBaChinese,
+} from '../../../scripts/ba-localization.mjs';
 import { compileBaScenes } from '../../../scripts/ba-scenes.mjs';
 import { assertBaAssets } from './completeness.ts';
 import { reconcileLiveAudio } from '../../playback/ba/live-media.ts';
@@ -441,7 +445,7 @@ export async function run({
   recipe,
   files,
   preverifiedReused,
-  unavailableArt,
+  unavailableInputs,
   parallelWorkers = 1,
   tolerant: tolerantOption,
   onProgress,
@@ -452,18 +456,6 @@ export async function run({
   const diagnostics = [];
   if (![1, 2].includes(recipe.version) || !Number.isSafeInteger(recipe.group))
     throw Error('Unsupported BA import recipe');
-  // Remove only the copy outputs whose source failed. Each retained texture
-  // still goes through the normal checksum, output and receipt checks.
-  const omitted = new Set();
-  if (unavailableArt?.size) {
-    const outputs = recipe.outputs.filter((output) => {
-      if (output.kind !== 'copy' || !unavailableArt.has(output.input))
-        return true;
-      omitted.add(output.url);
-      return false;
-    });
-    recipe = { ...recipe, outputs };
-  }
   const started = performance.now();
   const originals = new Map();
   const report = (message, done, total) => {
@@ -488,6 +480,33 @@ export async function run({
   } else {
     const inspected = await inspectBaOutputs(recipe);
     for (const file of inspected.reusedFiles) reused.set(file.url, file);
+  }
+
+  // A sibling may have committed a verified output while this chapter
+  // waited for extraction. Prefer it over either fallback.
+  const omitted = new Set();
+  const musicGaps = [];
+  if (unavailableInputs?.size) {
+    const outputs = recipe.outputs.filter((output) => {
+      if (
+        output.kind !== 'copy' ||
+        !unavailableInputs.has(output.input) ||
+        reused.has(output.url)
+      )
+        return true;
+      const input = recipe.inputs.find((item) => item.id === output.input);
+      if (input?.musicFallback) {
+        if (
+          !input.musicFallback.every(
+            (gap) => recipe.assets.music[gap.value]?.url === output.url,
+          )
+        )
+          return true;
+        musicGaps.push(...input.musicFallback);
+      } else omitted.add(output.url);
+      return false;
+    });
+    recipe = { ...recipe, outputs };
   }
 
   const needed = new Set(
@@ -862,6 +881,10 @@ export async function run({
       chapter.id = recipe.episode.id;
     }
     const assets = structuredClone(recipe.assets);
+    if (musicGaps.length) {
+      for (const gap of musicGaps) delete assets.music[gap.value];
+      (assets.sourceGaps ??= []).push(...musicGaps);
+    }
     if (omitted.size) {
       for (const [name, url] of Object.entries(assets.effects))
         if (omitted.has(url)) delete assets.effects[name];
@@ -953,6 +976,24 @@ export async function run({
             report('Decoding original English story database', done, total),
         ));
       localizeBaChapter(chapter, source, english.source, english.names);
+    } else if (
+      recipe.inlineSource &&
+      recipe.episode.textLocales?.includes('en')
+    ) {
+      const english = chapter.id.startsWith('ba-gl-')
+        ? { source, names }
+        : recipe.inlineSource.english;
+      if (english)
+        localizeBaChapter(chapter, source, english.source, english.names);
+    }
+    if (
+      recipe.inlineSource &&
+      chapter.id.startsWith('ba-jp-') &&
+      recipe.episode.textLocales?.includes('zh-CN') &&
+      source.chinese
+    ) {
+      localizeBaChinese(chapter, source, source.chinese);
+      addChineseCaptions(assets, source.chinese.captions);
     }
     assets.files = produced;
     if (recipe.inlineSource && tolerant && !recipe.requireComplete)

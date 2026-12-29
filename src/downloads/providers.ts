@@ -63,7 +63,7 @@ export interface DesktopAllowlistedFetchResult {
 
 export interface DesktopBaCatalogExtractionRequest {
   spec: DesktopCatalogAssetSpec;
-  region: 'jp' | 'gl';
+  region: 'jp' | 'gl' | 'cn';
   keyCandidates: string[];
   allowRemoteKey: boolean;
   schema: unknown;
@@ -114,6 +114,9 @@ declare global {
       ) => Promise<DesktopPreparedOriginal>;
       readCatalogAsset?: (
         spec: DesktopCatalogAssetSpec,
+      ) => Promise<Uint8Array<ArrayBuffer>>;
+      downloadBaRussian?: (
+        version?: string,
       ) => Promise<Uint8Array<ArrayBuffer>>;
       extractBaCatalog?: (
         request: DesktopBaCatalogExtractionRequest,

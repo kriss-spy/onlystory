@@ -61,18 +61,17 @@ export function ManagePage() {
   const pageCount = Math.max(1, Math.ceil(visible.length / 60));
   const currentPage = Math.min(page, pageCount);
   const pageEpisodes = visible.slice((currentPage - 1) * 60, currentPage * 60);
+  const canRemove = (episode: Episode) =>
+    !!data.installed[episode.id] &&
+    transfers[episode.id]?.status !== 'downloading';
   const selectable = pageEpisodes.filter(
-    (episode) =>
-      eligible(episode) ||
-      (data.installed[episode.id] &&
-        transfers[episode.id]?.status !== 'downloading'),
+    (episode) => canRemove(episode) || eligible(episode),
   );
-  const chosen = visible.filter((episode) => selected.includes(episode.id));
-  const removable = chosen.filter(
-    (episode) =>
-      data.installed[episode.id] &&
-      transfers[episode.id]?.status !== 'downloading',
-  );
+  const allDownloads =
+    installedOnly && pageCount > 1 ? visible.filter(canRemove) : [];
+  const selectedIds = new Set(selected);
+  const chosen = visible.filter((episode) => selectedIds.has(episode.id));
+  const removable = chosen.filter(canRemove);
   const toggle = useCallback(
     (id: string) =>
       setSelected((old) =>
@@ -234,32 +233,46 @@ export function ManagePage() {
       ) : (
         <div className="download-list">
           <div className="download-list-heading">
-            <label className="check">
-              <input
-                type="checkbox"
-                aria-label={t('Select all visible episodes')}
-                disabled={!selectable.length}
-                checked={
-                  selectable.length > 0 &&
-                  selectable.every((e) => selected.includes(e.id))
-                }
-                onChange={(e) =>
-                  setSelected(
-                    e.target.checked
-                      ? [
-                          ...new Set([
-                            ...selected,
-                            ...selectable.map((e) => e.id),
-                          ]),
-                        ]
-                      : selected.filter(
-                          (id) => !pageEpisodes.some((e) => e.id === id),
-                        ),
-                  )
-                }
-              />
-              {t('Select visible')}
-            </label>
+            <div className="button-row">
+              <label className="check">
+                <input
+                  type="checkbox"
+                  aria-label={t('Select all visible episodes')}
+                  disabled={!selectable.length}
+                  checked={
+                    selectable.length > 0 &&
+                    selectable.every((e) => selectedIds.has(e.id))
+                  }
+                  onChange={(e) =>
+                    setSelected(
+                      e.target.checked
+                        ? [
+                            ...new Set([
+                              ...selected,
+                              ...selectable.map((e) => e.id),
+                            ]),
+                          ]
+                        : selected.filter(
+                            (id) => !pageEpisodes.some((e) => e.id === id),
+                          ),
+                    )
+                  }
+                />
+                {t('Select visible')}
+              </label>
+              {allDownloads.length > 0 && (
+                <button
+                  disabled={removable.length === allDownloads.length}
+                  onClick={() =>
+                    setSelected(allDownloads.map((episode) => episode.id))
+                  }
+                >
+                  {t('Select all {count} downloads', {
+                    count: allDownloads.length,
+                  })}
+                </button>
+              )}
+            </div>
             <span className="field-note">
               {t('Downloads continue while you read.')}
             </span>
@@ -280,7 +293,7 @@ export function ManagePage() {
               job={transfers[episode.id]}
               installed={isInstalled(data, episode)}
               canDownload={eligible(episode)}
-              selected={selected.includes(episode.id)}
+              selected={selectedIds.has(episode.id)}
               toggle={toggle}
               start={start}
               cancel={cancel}

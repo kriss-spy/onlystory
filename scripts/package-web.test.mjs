@@ -39,6 +39,12 @@ test('web release preserves static files and refuses private assets', async (t) 
     );
   const result = pack();
   assert.equal(result.status, 0, result.stderr);
+  for (const name of [
+    'desktop/ba-russian.cjs',
+    'desktop/ba-russian.json',
+    'desktop/ba-russian-release.mjs',
+  ])
+    files[name] = readFileSync(new URL('../' + name, import.meta.url));
   const archive = readFileSync(resolve(cwd, 'release/Onlystory-web.zip'));
   const reader = new ZipReader(new Uint8ArrayReader(archive), {
     useWebWorkers: false,

@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { Locale } from './model';
 
 export type ReaderCommand =
   | 'previous'
@@ -12,9 +13,7 @@ export type ReaderCommand =
   | 'chapters'
   | 'hide'
   | 'fullscreen'
-  | 'language-zh-CN'
-  | 'language-ja'
-  | 'language-en'
+  | `language-${Locale}`
   | 'checkpoint'
   | 'saves'
   | 'information';

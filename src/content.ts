@@ -4,7 +4,8 @@ import ilionImport from './generated/gfl2-ilion.json';
 import ilionScenes from './generated/gfl2-ilion-scenes.json';
 import sceneImport from './generated/gfl2-scenes.json';
 import packageImport from './generated/gfl2-packages.json';
-import { withBaTitles } from './ba-search';
+import { baCollectionId, withBaTitles } from './ba-search';
+import { russianPack } from './downloads/ba/russian';
 import baImport from './generated/ba-stories.json';
 import { reconcileLiveAudio } from './playback/ba/live-media';
 import { decodeBaChapter } from './playback/ba/text';
@@ -22,6 +23,8 @@ import { pjskDownloads, pjskDownloadById } from './downloads/pjsk-catalog';
 import { readPjskRevision } from './downloads/pjsk-playback-files';
 import pjskTitles from './pjsk-localized-titles.json';
 import {
+  getDynamicRecipe,
+  hydrateUserCatalog,
   getUserCatalogRevision,
   getUserCatalogSnapshot,
   mergeEpisodesWithUserCatalog,
@@ -204,6 +207,7 @@ export const episodes = [
 export const builtInEpisodeIds = new Set(episodes.map((episode) => episode.id));
 
 let cachedMergedRevision = -1;
+let cachedRussian: ReturnType<typeof russianPack>;
 let cachedMergedEpisodes: Episode[] = episodes;
 let cachedMergedById = new Map(
   episodes.map((episode) => [episode.id, episode]),
@@ -212,13 +216,22 @@ let cachedMergedEvents = groupStoryEvents(episodes);
 
 function syncMergedCatalog() {
   const rev = getUserCatalogRevision();
-  if (rev === cachedMergedRevision) return;
+  const russian = russianPack();
+  if (rev === cachedMergedRevision && russian === cachedRussian) return;
+  cachedRussian = russian;
   cachedMergedRevision = rev;
   const userEpisodes = getUserCatalogSnapshot().episodes;
   cachedMergedEpisodes = mergeEpisodesWithUserCatalog(
     episodes,
     userEpisodes.map(withBaTitles),
   );
+  if (russian) {
+    cachedMergedEpisodes = cachedMergedEpisodes.map((episode) =>
+      episode.game === 'ba'
+        ? russian.catalog(episode, baCollectionId([episode]))
+        : episode,
+    );
+  }
   cachedMergedById = new Map(
     cachedMergedEpisodes.map((episode) => [episode.id, episode]),
   );
@@ -284,7 +297,7 @@ export function loadEpisode(
 ): Promise<Episode> {
   if (!episode.content) return Promise.resolve(episode);
   const url = episode.content.url;
-  const key = `${episode.id}:${episode.content.format}:${episode.content.count}:${episode.entryNodeId}:${url}`;
+  const key = `${episode.id}:${episode.content.format}:${episode.content.count}:${episode.entryNodeId}:${url}:${episode.textLocales?.join()}:${episode.russianPackVersion ?? ''}`;
   if (refresh) loaded.delete(key);
   else {
     const pending = loading.get(key);
@@ -339,7 +352,23 @@ export function loadEpisode(
       return decodeGfl1Story(input, episode);
     if (episode.content?.format === 'ba-text-v1') {
       const chapter = decodeBaChapter(input, episode);
-      if (!episode.content.sceneUrl) return chapter;
+      // Apply the optional translation to the decoded copy only. Never change
+      // verified downloads, and fall back if a new JP revision is unfamiliar.
+      async function applyRussian(
+        program?: import('./playback/ba/types').BaProgram,
+      ) {
+        if (!episode.textLocales?.includes('ru')) return;
+        const ok = await russianPack()
+          ?.apply(chapter, program)
+          .catch(() => false);
+        const original =
+          chapter.textLocales?.filter((locale) => locale !== 'ru') ?? [];
+        chapter.textLocales = ok ? [...original, 'ru'] : original;
+      }
+      if (!episode.content.sceneUrl) {
+        await applyRussian();
+        return chapter;
+      }
       const response =
         (await cache?.match(episode.content.sceneUrl)) ??
         (await fetch(episode.content.sceneUrl));
@@ -380,12 +409,45 @@ export function loadEpisode(
         throw new Error(
           'The BA scene does not match this chapter. Reimport the source data.',
         );
-      // Older live imports kept failed transfers in the playback maps.
       if (isDynamicBa) {
+        const translations = ['en', 'zh-CN'] as const;
+        const missing = translations.filter(
+          (locale) =>
+            episode.textLocales?.includes(locale) &&
+            !program.rowLocales?.[locale],
+        );
+        if (missing.length) {
+          let recipe = getDynamicRecipe(episode.id);
+          if (!recipe || !('cachedSource' in recipe) || !recipe.cachedSource) {
+            await hydrateUserCatalog().catch(() => undefined);
+            recipe = getDynamicRecipe(episode.id);
+          }
+          // Missing local catalog data or an uncached importer must not
+          // prevent reading the chapter files that are already on disk.
+          if (recipe) {
+            const importer = await import('./downloads/ba/live-english').catch(
+              () => undefined,
+            );
+            for (const locale of missing)
+              importer?.restoreLiveTranslation(
+                chapter,
+                program,
+                recipe,
+                locale,
+              );
+          }
+        }
+        // A failed overlay must not hide any translation already installed.
+        chapter.textLocales = [
+          'ja',
+          ...translations.filter((locale) => program.rowLocales?.[locale]),
+        ];
+        // Older live imports kept failed transfers in the playback maps.
         const available = reconcileLiveAudio(program.assets);
         for (const node of chapter.nodes)
           if (node.voice && !available.has(node.voice)) delete node.voice;
       }
+      await applyRussian(program);
       return {
         ...chapter,
         renderer: { id: 'ba-scene', payload: program },

@@ -4,7 +4,9 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { crc32 } = require('node:zlib');
+const baCnSnapshot = require('./cn-snapshot.json');
 
+const BA_CN_HOST = new URL(baCnSnapshot.url).hostname;
 const BA_GL_HOSTS = new Set(['ba.dn.nexoncdn.co.kr']);
 const GFL1_CDN_HOSTS = new Set([
   'gfus-cdn.sunborngame.com',
@@ -20,6 +22,7 @@ const ALLOWED_UPSTREAM_HOSTS = Object.freeze([
   'ba.pokeguy.dev',
   'ba.zmkimu.com',
   'ba.dn.nexoncdn.co.kr',
+  BA_CN_HOST,
   'yuuka.cdn.diyigemt.com',
   'nxm-eu-bagl.nexon.com',
   'nxm-us-bagl.nexon.com',
@@ -148,6 +151,8 @@ function validateAllowlistedUrl(urlString, allowedHosts = ALLOWED_HOST_SET) {
     if (segment === '.' || segment === '..')
       throw Error('Upstream URL path traversal is not allowed.');
   }
+  if (hostname === BA_CN_HOST && parsed.href !== baCnSnapshot.url)
+    throw Error('Unsupported Blue Archive CN database URL.');
   if (
     (hostname === 'prod-noticeindex.bluearchiveyostar.com' &&
       parsed.href !==
@@ -214,6 +219,8 @@ async function fetchAllowlistedResponse(
       // A client-config mirror may suggest an official server-info filename.
       // It must never supply the response to an official catalog request.
       const from = new URL(currentUrl);
+      if (from.hostname === BA_CN_HOST || next.hostname === BA_CN_HOST)
+        throw Error('Unexpected Blue Archive CN database redirect.');
       if (
         from.hostname !== next.hostname &&
         ([from.hostname, next.hostname].includes('ba.pokeguy.dev') ||
@@ -510,10 +517,19 @@ class SourceDownloader {
     } catch (error) {
       return Promise.reject(error);
     }
-    const expectedSha256 =
+    let expectedSha256 =
       typeof spec.sha256 === 'string' && spec.sha256
         ? spec.sha256.toLowerCase()
         : null;
+    if (parsed.href === baCnSnapshot.url) {
+      if (
+        expectedBytes !== baCnSnapshot.bytes ||
+        String(expectedCrc) !== baCnSnapshot.crc ||
+        (expectedSha256 && expectedSha256 !== baCnSnapshot.sha256)
+      )
+        return Promise.reject(Error('Invalid Blue Archive CN snapshot.'));
+      expectedSha256 = baCnSnapshot.sha256;
+    }
     if (expectedSha256 && !/^[a-f0-9]{64}$/.test(expectedSha256))
       return Promise.reject(Error('Invalid catalog SHA-256 checksum.'));
     // GFL1's publisher lists only SHA-1 for its bundles and audio banks.

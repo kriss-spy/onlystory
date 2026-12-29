@@ -106,6 +106,10 @@ onlystory/
   scripts/ba-jp-schema-1.73.json
   scripts/ba-gl-schema-1.93.json
   desktop/source-downloader.cjs
+  desktop/cn-snapshot.json
+  desktop/ba-russian-release.mjs
+  desktop/ba-russian.cjs
+  desktop/ba-russian.json
   public/private/           entire imported library, including shared/index.json
 ```
 

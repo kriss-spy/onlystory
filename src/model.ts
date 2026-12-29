@@ -1,7 +1,11 @@
 export type GameId = 'gfl2' | 'pjsk' | 'ba' | 'gfl1';
-export type Locale = 'en' | 'zh-CN' | 'ja';
+export type UiLocale = 'en' | 'zh-CN' | 'ja';
+export type Locale = UiLocale | 'ru';
 export type TitleLocales = Partial<Record<Locale, string>>;
-export type LocalizedText = Record<'en' | 'zh-CN', string> & { ja?: string };
+export type LocalizedText = Record<'en' | 'zh-CN', string> & {
+  ja?: string;
+  ru?: string;
+};
 export type VoiceLanguage = 'zh-CN' | 'ja';
 export type Availability = 'available' | 'remote' | 'incomplete';
 export type Fixture =
@@ -135,6 +139,7 @@ export interface Episode {
   assets: string[];
   origin?: 'game';
   textLocales?: Locale[];
+  russianPackVersion?: string;
   completionLabel?: string;
   renderer?: { id: string; payload: unknown };
   readingMode?: 'text';
@@ -200,7 +205,7 @@ export type GameOverrides = Partial<
 >;
 
 export interface Preferences {
-  uiLocale?: Locale;
+  uiLocale?: UiLocale;
   catalogLocale?: 'original' | Locale;
   catalogLayout?: 'list' | 'table' | 'grid';
   gameThemes?: Partial<Record<GameId, 'default' | GameId>>;
@@ -352,8 +357,18 @@ export function playerNameText(
   playerName?: StoryNode['playerName'],
 ) {
   const customName = preferences.playerName.trim();
+  const hasCustomName =
+    customName && customName !== defaultPreferences.playerName;
+  // The pack appends a declined honorific to the name. Keep its case when
+  // the honorific itself is the fallback (e.g. Сенсея, not Сенсей-сенсея).
+  if (
+    playerName?.token === '[USERNAME]' &&
+    preferences.textLocale === 'ru' &&
+    !hasCustomName
+  )
+    text = text.replaceAll('[USERNAME]-сенсе', 'Сенсе');
   const name = playerName
-    ? customName && customName !== defaultPreferences.playerName
+    ? hasCustomName
       ? customName
       : playerName.fallbackLocales
         ? localizedText(playerName.fallbackLocales, preferences.textLocale)
@@ -917,9 +932,9 @@ export function parseData(input: unknown): AppData {
     for (const [key, allowed] of Object.entries({
       theme: ['system', 'light', 'dark'],
       layout: ['scene', 'desk', 'text'],
-      textLocale: ['en', 'zh-CN', 'ja'],
+      textLocale: ['en', 'zh-CN', 'ja', 'ru'],
       uiLocale: ['en', 'zh-CN', 'ja'],
-      catalogLocale: ['original', 'en', 'zh-CN', 'ja'],
+      catalogLocale: ['original', 'en', 'zh-CN', 'ja', 'ru'],
       voice: ['zh-CN', 'ja'],
       source: ['device', 'server-preview'],
       textVariant: ['male', 'female'],

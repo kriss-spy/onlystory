@@ -16,6 +16,7 @@ import {
   languageNames,
   localeNames,
   locales,
+  uiLocales,
   settingsSections,
   type SettingsSection,
   useSettingsOptions,
@@ -116,7 +117,7 @@ export function CommandSearch({
       selected: value === p.theme,
       run: () => preferences({ theme: value }),
     })),
-    ...language('App language', locales, locale, (uiLocale) =>
+    ...language('App language', uiLocales, locale, (uiLocale) =>
       preferences({ uiLocale }),
     ),
     ...language('Text language', textLocales, p.textLocale, (textLocale) =>

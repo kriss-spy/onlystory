@@ -7,6 +7,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = existsSync(resolve(here, 'index.html'))
   ? here
   : resolve(here, '../dist');
+const { serveBaRussian } = await import(
+  root === here ? './desktop/ba-russian.cjs' : '../desktop/ba-russian.cjs'
+);
 const port = Number(process.env.PORT || 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw Error('Invalid PORT');
@@ -34,6 +37,7 @@ createServer((req, res) => {
     const pathname = decodeURIComponent(
       new URL(req.url, 'http://localhost').pathname,
     );
+    if (pathname === '/api/ba/russian') return serveBaRussian(req, res);
     let file = resolve(root, '.' + pathname);
     if (
       (file !== root && !file.startsWith(root + sep)) ||

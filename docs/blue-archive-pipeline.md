@@ -109,7 +109,7 @@ The Japanese script and character-name table come from BA Archive revision `4ddc
 
 `import:ba` alone imports the script and uses visual assets when present. Without an asset manifest it prepares a labeled text-only episode. It caches source JSON under `.cache/ba-source/<revision>`, writes chapter/source/provenance under `public/private/ba-jp/11000`, and updates `src/generated/ba-stories.json`. Generated stories and game media are ignored by Git. Prepare them before building a fresh workspace.
 
-All 229 source rows remain intact: 136 text passages, seven choice prompts and 86 command-only rows, plus a synthetic completion node. Scene steps account for every row exactly once. Five prompts have a single clickable response; two numbered prompts branch and rejoin without entering sibling responses. IDs use the group and zero-based row, such as `11000:190`. `[USERNAME]` defaults to `プレイヤー` in Japanese and `Sensei` in English. Chinese is not advertised for BA, and untranslated English fields remain empty.
+All 229 source rows remain intact: 136 text passages, seven choice prompts and 86 command-only rows, plus a synthetic completion node. Scene steps account for every row exactly once. Five prompts have a single clickable response; two numbered prompts branch and rejoin without entering sibling responses. IDs use the group and zero-based row, such as `11000:190`. `[USERNAME]` defaults to `プレイヤー` in Japanese and `Sensei` in English. Live JP stories with verified Simplified Chinese use `玩家` as the player-name fallback.
 
 The compiler rejects unknown commands/actions, unsupported flow and background effects, missing media, untranslated dialogue, unresolved speakers, orphan responses and broken scene alignment. Import tests additionally parse every original skeleton, verify referenced face animations and check every packaged byte against its manifest hash.
 
@@ -176,6 +176,86 @@ two-story folder-import test also switches Japanese/English after a cold offline
 launch. Representative playback does not mean every chapter was played manually.
 The [English browser verification record](ba-english-browser-verification.json)
 records the focused browser run and its retained screenshot.
+
+### Live English and folder imports
+
+Global stores Japanese and English in the same script rows. After joining event
+parts, discovery checks the complete chapter for readable English, speaker names
+and matching choice IDs. The worker applies the verified fields to dialogue,
+choices, quiz prompts and scene captions.
+
+JP sync first pairs any cached Global scripts, then checks the bundled Nexon
+catalog for remaining chapters. Match the group, continuation and offset, row
+order, narrative anchors and branches before accepting a complete translation.
+Store English text alongside the partitioned JP source rows and share the
+Global character table. The JP graph, media URLs and save IDs stay intact.
+No Global cards or media are added by this scan. A successful scan records
+the Global version and root separately so an unchanged JP catalog can still
+gain English when Global updates. A failed Global scan leaves JP usable and
+can retry on the next sync. Folder imports and custom endpoints pair only
+with locally available data.
+
+Older Global catalogs are checked when their IndexedDB source rows load.
+The reader can apply English in memory to an existing Japanese-only install
+after checking the scene rows against the saved script. A changed row or
+selection group leaves the installation in Japanese. Subsequent syncs
+recheck incomplete translations without counting upgrades as new stories.
+
+### Mainland Simplified Chinese on live JP stories
+
+The bundled JP sync uses the official [蔚蓝档案](https://bluearchive-cn.com/)
+3.0.2 [table manifest](https://static-hs.bluearchive-cn.com/prodm39/Manifest/TableBundles/202612101513/TableManifest)
+snapshot pinned in `desktop/cn-snapshot.json`. The publisher identifies
+`ExcelDB.db` by MD5 in the manifest and CDN path. Onlystory also checks the
+160,763,904-byte file against its pinned SHA-256. The desktop extractor opens
+the original SQLite file read-only. The library server serves the same verified
+file to the browser's SQL.js reader. A newer CN release requires an updated pin
+and a fresh alignment audit.
+
+The [CN 3.0.2 field list](https://github.com/beichen23333/BA-FlatData/blob/9c200546c8f5e74263f1c43a84d59643ae92c2a0/CN3.0.2.zip)
+labels localized fields `ScriptKr`, `NameKR` and `Localize.Kr`. The mainland
+file contains Simplified Chinese directly in these slots. No Global Chinese
+strings or script conversion are involved. The archive narrows scenario IDs
+to 32 bits. Use 64-bit values as in JP. Group 84312101306 has bytes
+`ba9164a113000000` and matches the SQLite group column.
+
+Match each JP group and any joined continuation, including the exact split
+offset. Check row count, narrative roles, speaker IDs, selection groups and
+ordered choice keys. Extract only the localized text and names. Withhold the
+whole translation for incomplete dialogue, unexpected branches, unresolved
+speakers or untranslated Korean or Japanese text. The original JP controls,
+scene assets, audio and passage IDs remain authoritative. The nine subtitle
+cues for timeline 52000_01 use their original localization keys and timings.
+
+Store matched rows with the JP source in IndexedDB and record the checked
+CN version per recipe. Unchanged JP catalogs can gain Chinese independently
+of English. Failed transfers leave the check pending. The worker installs
+both translations together, and the reader can restore either missing
+translation to a matching older download without replacing its files.
+Global-only sync and folder discovery do not fetch a CN database.
+
+For a reproducible check, run `npm run verify:ba-stories` with the cached JP
+and Global databases. If the CN pin is cached under its SHA-256 or supplied
+via `BA_CN_DATABASE`, the audit checks Chinese passages, choices and graph
+identity and records coverage in `.cache/ba-audit/jp-compilation.json`.
+The JP 1.73.459696 snapshot matched 2,676 of 3,248 chapters with mainland
+table 202612101513, including 110 joined chapters. All 3,012 English matches
+remained available. The separate JP audit database (SHA-256 starting
+`1b8164dc`) matched 2,675 of 3,345 chapters. The CN source lacked a group for 445 chapters and the matcher withheld another 225.
+
+## Optional Russian text
+
+[Guayano420vibe’s contribution in #32](https://github.com/kriss-spy/onlystory/issues/32) targets JP main-story groups. [Onlystory’s Russian release](https://github.com/kriss-spy/onlystory/releases/tag/ba-ru-v1) hosts the corrected pack independently of the issue attachment. Version 1.0.0 contains 13 corrections. An import of the original ZIP receives the same corrections in memory. Project packs already include edits, so the reader leaves their text unchanged.
+
+The app ships the URL, size and SHA-256 of 1.0.0 and the original ZIP’s size and SHA-256 in `desktop/ba-russian.json`. It only contacts GitHub for a requested download, update or verification of an unfamiliar ZIP. If release discovery fails, a fresh download uses 1.0.0. Updates keep the installed pack on failure. The desktop bridge and web runner’s same-origin `/api/ba/russian` endpoint accept a version only and independently verify the asset against GitHub release metadata. The client checks the ZIP again before replacing the cached bytes and digest together. Reopening a downloaded chapter verifies the local pack without a network request.
+
+The reader matches the compiled Japanese passage IDs, rows, text, speakers, choice labels and branch targets against reviewed snapshots before applying Russian to a copy. Changed chapters retain the original languages. Seven event titles have no Russian dialogue. Translated lines, choices, name fallbacks and on-screen text share the existing playback path. The pack does not supply audio or separate movie subtitle tracks.
+
+To verify a checkout, download the release ZIP to `release/Onlystory-BA-ru-1.0.0.zip`. To reproduce it instead, save the original attachment as `.cache/ba-ru.zip` and run `node scripts/package-ba-russian.mjs`. The builder verifies the input, records the contributor and corrected rows, and writes a deterministic ZIP and checksum file.
+
+Run `node scripts/ba-russian-sources.mjs --check` with the pinned JP, Global and second JP audit snapshots cached. This runs the overlay on every covered chapter and checks graph identity. For a reviewed source update, recheck row meanings and branching against the original before adding its snapshot to the script. Run the script without `--check` to regenerate `src/playback/ba/russian-sources.json`, then run the check again. Keep both ZIPs out of source control.
+
+For later text corrections, start from the last published pack, retain credit and provenance, update its manifest version and file checksums, and audit the new ZIP before publication. Add a new `Onlystory-BA-ru-1.x.y.zip` and matching checksum file to the existing `ba-ru-v1` release. Keep older assets unchanged and leave the latest app release selected. Readers discover the highest compatible uploaded version with a GitHub SHA-256 digest and a size up to 4 MiB. Changes to the reader format or supported JP snapshots need an app update.
 
 ## Catalog snapshots
 
@@ -249,6 +329,14 @@ different recording with the same name and length cannot reuse stale video.
 Keep the originals for future repairs. This option does not replace missing
 background music or Unity scene assets.
 
+Decagrammaton Chapter 1 references separate intro and verse files for Theme 48
+(BGM IDs 1201 and 1202). A missing catalog entry or unavailable file (HTTP
+403, 404 or 410, or no matching local original) records a warning for each
+affected cue. Playback stops the previous track at that row and continues
+silently until the next available cue. A verified copy takes precedence.
+Checksum failures, cancellation and unrelated transfer errors still stop the
+import.
+
 An online import must resolve required backgrounds and music and produce every
 planned output and model. The worker checks media references before publishing
 the scene. The installer then compares the saved chapter and scene, their media
@@ -290,6 +378,15 @@ The catalog also bundles the JP 1.76 lobby backgrounds and title logos for live
 events 864–866. Their source packs, texture names and hashes are recorded in
 `src/cover-art.json`. The corresponding thumbnails can ship independently of
 the pinned story snapshot.
+
+For older and partial catalogs, `src/ba-live-events.json` maps those same
+events to the exact scenario groups from JP 1.76 ExcelDB (SHA-256
+`1b8164dc433b73243d2b55dc1909a86f41b94f4efd0607816c08f74e1ea73d10`).
+It uses EventContentScenario membership, EventContentSeason opening dates,
+localized event names and Japanese script title cards. Untitled continuations
+use the preceding title with `（続き）` when the original rows are unavailable
+for joining. These labels preserve saved URLs. JP dates only fill missing JP
+dates, and unmapped scripts retain their existing classification.
 
 ## Live chapter identity
 

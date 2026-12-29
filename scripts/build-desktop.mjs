@@ -67,8 +67,10 @@ if (!process.argv.includes('--prepare-only')) {
   config.files.push(
     platform === 'linux' ? '!tools/ffmpeg.exe*' : '!tools/ffmpeg',
   );
-  if (platform === 'linux') {
+  // A Linux Electron installation cannot supply the Windows runtime.
+  if (platform === 'linux' || platform !== process.platform)
     delete config.electronDist;
+  if (platform === 'linux') {
     config.linux = {
       target: [{ target: 'tar.gz', arch: ['x64'] }],
       category: 'Game',

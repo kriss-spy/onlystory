@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { games } from '../content';
 import { useStore } from '../store';
 import type { GameId, Preferences } from '../model';
+import { BaRussianPack } from './BaRussianPack';
 import { BaVoiceImport } from './BaVoiceImport';
 import { AppInstallation } from './AppInstallation';
 import { originalTitleLocales } from '../localized-titles';
@@ -14,7 +15,7 @@ import {
   type SettingsSection,
   useSettingsOptions,
   languageNames,
-  locales,
+  uiLocales,
   localeNames,
 } from './settings-options';
 
@@ -252,7 +253,7 @@ export function Settings({
                   })
                 }
               >
-                {locales.map((locale) => (
+                {uiLocales.map((locale) => (
                   <option key={locale} value={locale}>
                     {localeNames[locale]}
                   </option>
@@ -355,6 +356,7 @@ export function Settings({
                       'Preferred dialogue language. Stories without this translation use their original language.',
                     )}
             </p>
+            {scope === 'ba' && <BaRussianPack />}
             {scope === 'gfl2' ? (
               <label className="setting">
                 {t('Protagonist version')}

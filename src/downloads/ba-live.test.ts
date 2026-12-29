@@ -29,9 +29,15 @@ import {
   importCustomBaEndpoint,
   resetBaConfigForTests,
 } from './ba-config';
-import { jpRelease } from './ba/catalog-metadata.mjs';
+import { glRoot, jpRelease } from './ba/catalog-metadata.mjs';
 import { loadEpisode } from '../content';
 import { decodeBaChapter } from '../playback/ba/text';
+import cnSnapshot from '../../desktop/cn-snapshot.json';
+import { japanEnglishSource } from './ba/live-english';
+import { downloadBaInputs } from './ba/transfers';
+import { verifyBaReader } from './ba/completeness';
+import { initialBaState, applyBaRow } from '../playback/ba/state';
+import type { BaRow } from '../playback/ba/types';
 import { run as runBaWorker } from './ba/worker.mjs';
 import { loadSqlJs } from './ba/database.mjs';
 import { scriptNameHash } from '../../scripts/ba-script-name.mjs';
@@ -58,6 +64,7 @@ function encodeScenarioRowFlatBuffer(fields: {
   groupId: number;
   scriptKr: string;
   textJp: string;
+  textEn?: string;
   bgName?: number;
   bgmId?: number;
 }): Uint8Array {
@@ -67,10 +74,10 @@ function encodeScenarioRowFlatBuffer(fields: {
   const buf = new Uint8Array(512);
   const view = new DataView(buf.buffer);
 
-  // Vtable at offset 4: 11 field slots (indices 0..10), total size = 4 + 11*2 = 26 bytes
+  // Vtable at offset 4: 13 field slots through Global TextEn at index 12
   const vtOffset = 4;
-  const vtSize = 4 + 11 * 2;
-  const tableOffset = 32; // root table starts at 32 (4-byte aligned)
+  const vtSize = 4 + 13 * 2;
+  const tableOffset = 40;
   view.setUint32(0, tableOffset, true);
   view.setUint16(vtOffset, vtSize, true);
   view.setUint16(vtOffset + 2, 48, true); // object size
@@ -110,10 +117,22 @@ function encodeScenarioRowFlatBuffer(fields: {
   buf.set(jpBytes, strCursor + 4);
   strCursor += 4 + jpBytes.length + 1;
 
+  if (fields.textEn) {
+    const en = enc.encode(fields.textEn);
+    strCursor = (strCursor + 3) & ~3;
+    view.setUint16(vtOffset + 4 + 12 * 2, 36, true);
+    view.setUint32(tableOffset + 36, strCursor - (tableOffset + 36), true);
+    view.setUint32(strCursor, en.length, true);
+    buf.set(en, strCursor + 4);
+    strCursor += 4 + en.length + 1;
+  }
   return buf.slice(0, strCursor);
 }
 
-async function createMinimalExcelDb(groupId: number): Promise<Uint8Array> {
+async function createMinimalExcelDb(
+  groupId: number,
+  english = false,
+): Promise<Uint8Array> {
   const SQL = await loadSqlJs();
   const db = new SQL.Database();
   try {
@@ -125,11 +144,13 @@ async function createMinimalExcelDb(groupId: number): Promise<Uint8Array> {
       groupId,
       scriptKr: '#title;New Live Chapter',
       textJp: '新しい物語の始まり',
+      textEn: english ? 'New chapter' : undefined,
     });
     const row2 = encodeScenarioRowFlatBuffer({
       groupId,
-      scriptKr: '',
+      scriptKr: '#na;Welcome',
       textJp: 'ようこそ、先生！',
+      textEn: english ? 'Welcome,[wa:300] [USERNAME]!' : undefined,
       bgName: 1001,
       bgmId: 50,
     });
@@ -162,6 +183,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
 
   it('retries JP discovery after server and table failures and commits only a verified desktop recovery', async () => {
     const db = await createMinimalExcelDb(990019);
+    const translated = await createMinimalExcelDb(990019, true);
     // Little-endian record with a UTF-16 file key and name.
     const word = (n: number) => [
       n & 255,
@@ -229,26 +251,45 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
         throw Error('Unexpected URL: ' + url);
       return { bytes, status: 200, contentType: 'application/octet-stream' };
     });
-    const readCatalogAsset = vi.fn(async () => new Uint8Array(db));
+    const originals = vi.fn(
+      async ({ url }: { url: string }) =>
+        new Uint8Array(url.startsWith(glRoot) ? translated : db),
+    );
+    const readCatalogAsset = async (spec: { url: string }) => {
+      if (spec.url === cnSnapshot.url) throw Error('Mainland CDN unavailable');
+      return originals(spec);
+    };
     const first = await syncBaLiveCatalog({ desktopFetch, readCatalogAsset });
     expect(first.version).toBe(
       'JP snapshot ' + DEFAULT_BA_SCHEMAS.jp.gameVersion,
     );
     expect(first.discoveredEpisodes).toBe(1);
-    expect(readCatalogAsset).toHaveBeenCalledWith({
+    expect(originals).toHaveBeenCalledWith({
       url: base + 'ExcelDB.db',
       bytes: db.length,
       crc: '42',
       filename: 'ExcelDB.db',
       sha256: DEFAULT_BA_SCHEMAS.jp.databaseSha256,
     });
+    expect(getUserCatalogSnapshot().episodes).toMatchObject([
+      { id: 'ba-jp-990019', textLocales: ['ja', 'en'] },
+    ]);
+    expect(getDynamicRecipe('ba-jp-990019')).toMatchObject({
+      region: 'jp',
+      resourceBaseUrl: DEFAULT_BA_ENDPOINTS.jp.resourceBaseUrl,
+      cachedSource: {
+        englishText: ['New chapter', 'Welcome,[wa:300] [USERNAME]!'],
+      },
+    });
+    expect(getDynamicRecipe('ba-gl-990019')).toBeUndefined();
     const retry = await syncBaLiveCatalog({ desktopFetch, readCatalogAsset });
     expect(retry.skipped).toBe(true);
-    expect(readCatalogAsset).toHaveBeenCalledTimes(1);
+    expect(originals).toHaveBeenCalledTimes(2);
     expect(desktopFetch.mock.calls.map(([url]) => url)).toEqual([
       'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json',
       DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl,
       base + 'TableCatalog.bytes',
+      DEFAULT_BA_ENDPOINTS.gl.serverInfoUrl,
       'https://prod-noticeindex.bluearchiveyostar.com/prod/index.json',
       DEFAULT_BA_ENDPOINTS.jp.serverInfoUrl,
     ]);
@@ -271,13 +312,13 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(catalogSyncSummary(denied, (key) => key)).toContain(
       'catalog unavailable',
     );
-    expect(readCatalogAsset).toHaveBeenCalledTimes(1);
+    expect(originals).toHaveBeenCalledTimes(2);
     blocked = false;
-    readCatalogAsset.mockRejectedValueOnce(Error('Catalog checksum mismatch'));
+    originals.mockRejectedValueOnce(Error('Catalog checksum mismatch'));
     expect((await sync()).games.ba.status).toBe('error');
     expect(getUserCatalogSnapshot().syncState.ba?.version).toBe(first.version);
     const live = await createMinimalExcelDb(990020);
-    readCatalogAsset.mockResolvedValueOnce(new Uint8Array(live));
+    originals.mockResolvedValueOnce(new Uint8Array(live));
     const recovered = await sync();
     expect(recovered.games.ba).toMatchObject({
       status: 'updated',
@@ -285,7 +326,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       addedEpisodes: 1,
     });
     expect(recovered.games.ba.unavailableCatalog).toBeUndefined();
-    expect(readCatalogAsset).toHaveBeenLastCalledWith({
+    expect(originals).toHaveBeenNthCalledWith(4, {
       url: liveRoot + '/TableBundles/ExcelDB.db',
       bytes: live.length,
       crc: '42',
@@ -297,7 +338,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     );
     expect(getDynamicRecipe('ba-jp-990020')?.kind).toBe('ba-live');
     expect((await sync()).games.ba.status).toBe('up-to-date');
-    expect(readCatalogAsset).toHaveBeenCalledTimes(3);
+    expect(originals).toHaveBeenCalledTimes(5);
     resetCatalogSyncForTests();
   });
 
@@ -378,7 +419,8 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       return new Response('not found', { status: 404 });
     });
     const mockReadAsset = vi.fn(
-      async () => new Uint8Array(dbBytes) as Uint8Array<ArrayBuffer>,
+      async (_spec: { url: string }) =>
+        new Uint8Array(dbBytes) as Uint8Array<ArrayBuffer>,
     );
 
     // First version check reports not up to date
@@ -395,7 +437,8 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     });
     expect(sync1.skipped).toBe(false);
     expect(sync1.discoveredEpisodes).toBe(1);
-    expect(mockReadAsset).toHaveBeenCalledTimes(1);
+    expect(mockReadAsset).toHaveBeenCalledTimes(2);
+    expect(mockReadAsset.mock.calls[1][0].url).toBe(cnSnapshot.url);
     expect(
       getUserCatalogSnapshot().episodes.some((e) => e.id === 'ba-jp-990001'),
     ).toBe(true);
@@ -408,7 +451,12 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     });
     expect(sync2.skipped).toBe(true);
     expect(sync2.upToDate).toBe(true);
-    expect(mockReadAsset).toHaveBeenCalledTimes(1);
+    // Wrong CN bytes were refused. Only that supplemental file is retried.
+    expect(mockReadAsset).toHaveBeenCalledTimes(3);
+    expect(mockReadAsset.mock.calls[2][0].url).toBe(cnSnapshot.url);
+    expect(getDynamicRecipe('ba-jp-990001')).not.toHaveProperty(
+      'chineseChecked',
+    );
   });
 
   it('uses desktop native extractBaCatalog fast-path without transferring ExcelDB.db bytes to the renderer', async () => {
@@ -448,6 +496,30 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       throw new Error('readCatalogAsset must not be called on native path');
     });
     const mockExtract = vi.fn(async (req) => {
+      if (req.region === 'cn') {
+        return {
+          groupRows: [
+            [
+              990502,
+              [{ GroupId: 990502, SelectionGroup: 0, ScriptKr: '#title;标题' }],
+            ],
+            [
+              990503,
+              [{ GroupId: 990503, SelectionGroup: 0, ScriptKr: '#na;后续' }],
+            ],
+          ] as [number, Record<string, any>[]][],
+          allGroupIds: [990502, 990503],
+          characters: [],
+          localizeEntries: [],
+          modes: [],
+          eventSeasons: [],
+          eventScenarios: [],
+          backgrounds: [],
+          bgm: [],
+          transitions: [],
+          totalGroupsInDb: 2,
+        };
+      }
       expect(req.region).toBe('jp');
       expect(req.allowRemoteKey).toBe(true);
       expect(req.allowShiftProbe).toBe(true);
@@ -461,6 +533,7 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
             [
               {
                 GroupId: 990502,
+                SelectionGroup: 0,
                 ScriptKr: '#title;Native Ep 2',
                 TextJp: 'ネイティブ抽出テスト',
               },
@@ -468,7 +541,14 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
           ],
           [
             990503,
-            [{ GroupId: 990503, ScriptKr: '#wait;1000', TextJp: '続き' }],
+            [
+              {
+                GroupId: 990503,
+                SelectionGroup: 0,
+                ScriptKr: '#wait;1000\n#na;More',
+                TextJp: '続き',
+              },
+            ],
           ],
         ] as [number, Record<string, any>[]][],
         // Includes an existing episode (990501) so event ordering stays at 2!
@@ -499,13 +579,23 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     });
     expect(synced.skipped).toBe(false);
     expect(synced.discoveredEpisodes).toBe(1);
-    expect(mockExtract).toHaveBeenCalledTimes(1);
+    expect(mockExtract).toHaveBeenCalledTimes(2);
+    expect(mockExtract.mock.calls[1][0]).toMatchObject({
+      region: 'cn',
+      allowRemoteKey: false,
+      keyCandidates: [],
+      spec: { url: cnSnapshot.url, sha256: cnSnapshot.sha256 },
+    });
     expect(mockReadAsset).not.toHaveBeenCalled();
 
     const ep = getUserCatalogSnapshot().episodes.find(
       (e) => e.id === 'ba-jp-990502',
     );
     expect(ep).toBeDefined();
+    expect(ep?.textLocales).toEqual(['ja', 'zh-CN']);
+    expect(getDynamicRecipe('ba-jp-990502')).toMatchObject({
+      cachedSource: { chinese: { text: ['标题', '后续'] } },
+    });
     expect(ep?.story).toBe('テストイベント');
     expect(ep?.title).toBe('ネイティブ抽出テスト');
     expect(ep?.order).toBe(2);
@@ -545,8 +635,10 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     );
   });
 
-  it('syncs through a library server after manual initiation and checks only the version on subsequent startup', async () => {
+  it('retries missing English and checks each region independently on library-server startup', async () => {
     const database = await createMinimalExcelDb(990005);
+    let translated = await createMinimalExcelDb(990005, true);
+    let globalVersion = '';
     const root = 'https://prod-clientpatch.bluearchiveyostar.com/r123';
     const requests: string[] = [];
     let blocked = true;
@@ -556,11 +648,26 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     vi.stubGlobal('fetch', async (input: string, options: RequestInit) => {
       const url = new URL(input, 'http://localhost');
       expect(url.origin).toBe('http://localhost');
+      if (url.searchParams.get('url') === cnSnapshot.url) {
+        requests.push('cn');
+        return new Response('Missing', { status: 404 });
+      }
       requests.push(url.pathname);
       if (url.pathname === '/api/ba/capabilities.json')
         return Response.json({ blueArchiveSync: true });
       expect(new Headers(options.headers).get('X-Onlystory-Sync')).toBe('1');
       const target = url.searchParams.get('url');
+      if (target === DEFAULT_BA_ENDPOINTS.gl.serverInfoUrl && globalVersion)
+        return Response.json({
+          resourceBaseUrl: glRoot,
+          version: globalVersion,
+        });
+      if (target === glRoot + '/TableBundles/TableCatalog.json')
+        return Response.json({
+          Table: { 'ExcelDB.db': { Size: translated.length, Crc: 43 } },
+        });
+      if (target === glRoot + '/TableBundles/ExcelDB.db')
+        return new Response(new Uint8Array(translated));
       if (target?.includes('yostar-serverinfo')) {
         if (url.searchParams.get('custom') === '1')
           return Response.json({ error: 'HTTP 403' }, { status: 502 });
@@ -609,6 +716,35 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
         '/api/ba/catalog',
         '/api/ba/catalog',
         '/api/ba/database',
+        '/api/ba/catalog',
+        'cn',
+      ]);
+      expect(
+        getUserCatalogSnapshot().episodes.every(
+          (e) => !e.textLocales?.includes('en'),
+        ),
+      ).toBe(true);
+      globalVersion = 'new-GL';
+      requests.length = 0;
+      const upgrade = await runCatalogMetadataSync({
+        ...options,
+        trigger: 'startup',
+      });
+      expect(upgrade.games.ba).toMatchObject({
+        addedEpisodes: 0,
+        version: 'new-JP',
+      });
+      expect(requests).toEqual([
+        '/api/ba/capabilities.json',
+        '/api/ba/catalog',
+        '/api/ba/catalog',
+        '/api/ba/catalog',
+        '/api/ba/database',
+        'cn',
+      ]);
+      expect(getUserCatalogSnapshot().episodes).toMatchObject([
+        { id: 'ba-jp-990006', textLocales: ['ja'] },
+        { id: 'ba-jp-990005', textLocales: ['ja', 'en'] },
       ]);
       requests.length = 0;
       const again = await runCatalogMetadataSync({
@@ -619,6 +755,28 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
       expect(requests).toEqual([
         '/api/ba/capabilities.json',
         '/api/ba/catalog',
+        '/api/ba/catalog',
+        'cn',
+      ]);
+      // A new Global release can now fill the older JP episode as well.
+      globalVersion = 'next-GL';
+      translated = await createMinimalExcelDb(990006, true);
+      requests.length = 0;
+      const next = await runCatalogMetadataSync({
+        ...options,
+        trigger: 'startup',
+      });
+      expect(next.games.ba).toMatchObject({
+        addedEpisodes: 0,
+        version: 'new-JP',
+        skippedUnchanged: false,
+      });
+      expect(
+        requests.filter((path) => path === '/api/ba/database'),
+      ).toHaveLength(1);
+      expect(getUserCatalogSnapshot().episodes).toMatchObject([
+        { id: 'ba-jp-990006', textLocales: ['ja', 'en'] },
+        { id: 'ba-jp-990005', textLocales: ['ja', 'en'] },
       ]);
       importCustomBaEndpoint({ ...DEFAULT_BA_ENDPOINTS.jp, label: 'Custom' });
       expect((await runCatalogMetadataSync(options)).games.ba.status).toBe(
@@ -656,6 +814,16 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(result.episodes[0].id).toBe('ba-jp-990002');
     expect(result.episodes[0].title).toBe('新しい物語の始まり');
     expect(result.episodes[0].dynamicSource?.kind).toBe('ba-local');
+    expect(result.episodes[0].textLocales).toEqual(['ja']);
+    const gl = await createMinimalExcelDb(990002, true);
+    await discoverAndImportBaLocalFolder(
+      [new File([new Uint8Array(gl)], 'ExcelDB.db')],
+      { region: 'gl' },
+    );
+    expect(getUserCatalogSnapshot().episodes[0]).toMatchObject({
+      id: 'ba-jp-990002',
+      textLocales: ['ja', 'en'],
+    });
     expect(fetchSpy).not.toHaveBeenCalled();
 
     // Running discovery directly respects existingIds deduplication
@@ -665,6 +833,354 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     expect(again.episodes).toHaveLength(0);
     expect(again.totalGroupsInDb).toBe(1);
   });
+
+  it.each(['jp', 'gl'] as const)(
+    'installs English on %s and upgrades an existing download offline',
+    async (region) => {
+      const group = 990087;
+      const gl = await createMinimalExcelDb(group, true);
+      const jp = await createMinimalExcelDb(group);
+      const importFolder = (r: 'jp' | 'gl') =>
+        discoverAndImportBaLocalFolder(
+          [new File([new Uint8Array(r === 'jp' ? jp : gl)], 'ExcelDB.db')],
+          { region: r },
+        );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => {
+          throw Error('unexpected network access');
+        }),
+      );
+      await importFolder('gl');
+      if (region === 'jp') await importFolder('jp');
+      const { episodes, recipes } = getUserCatalogSnapshot();
+      const episode = episodes.find(
+        (e) => e.id === 'ba-' + region + '-' + group,
+      )!;
+      expect(episode.textLocales).toEqual(['ja', 'en']);
+      const recipe = recipes[episode.id];
+      if (recipe.kind !== 'ba-local') throw Error('Missing local recipe');
+      const { cachedSource: source, cachedCharacters: names } = recipe;
+      const english = japanEnglishSource(recipe);
+      if (region === 'jp') {
+        expect(english?.source.content[0].TextEn).toBe('New chapter');
+        expect(source!.content[0].TextEn).toBeFalsy();
+      }
+      const { assets } = planBaChapterAssets({
+        group,
+        region,
+        rows: source!.content,
+        characters: names!.DataList,
+        mediaCatalog: [],
+        bundleCatalog: [],
+      });
+      const cache = new Map<string, Response>();
+      vi.stubGlobal('window', { caches: {} });
+      vi.stubGlobal('caches', {
+        open: async () => ({
+          put: async (key: string, value: Response) => cache.set(key, value),
+          match: async (key: string) => cache.get(key)?.clone(),
+        }),
+      });
+      const install = (textLocales: string[], input = source) =>
+        runBaWorker({
+          recipe: {
+            version: 2,
+            group,
+            tolerant: true,
+            episode: { ...episode, textLocales },
+            inputs: [],
+            outputs: [],
+            assets,
+            inlineSource: { source: input, names, english },
+          },
+          files: [],
+        });
+      const original = { ...episode, textLocales: ['ja' as const] };
+      await install(original.textLocales);
+      const before = await loadEpisode(original, true);
+      expect(before.nodes[1].text.en).toBe('');
+      const upgraded = await loadEpisode(episode);
+      expect(upgraded.nodes[1].text.en).toBe('Welcome, [USERNAME]!');
+      expect(upgraded.nodes[1].playerName?.fallbackLocales?.en).toBe('Sensei');
+      expect(upgraded.nodes[1].scene.textPausesLocales?.en).toEqual([
+        { offset: 8, delay: 300 },
+      ]);
+      expect(upgraded.renderer?.payload).toMatchObject({
+        rowLocales: { en: ['New chapter', 'Welcome,[wa:300] [USERNAME]!'] },
+      });
+      expect(upgraded.nodes.map((n) => n.id)).toEqual(
+        before.nodes.map((n) => n.id),
+      );
+      const sceneUrl = episode.content!.sceneUrl!;
+      const scene = await cache.get(sceneUrl)!.clone().json();
+      scene.steps[1].rows[0].TextJp = 'changed';
+      cache.set(sceneUrl, Response.json(scene));
+      const changed = await loadEpisode(episode, true);
+      expect(changed.textLocales).toEqual(['ja']);
+      expect(changed.nodes[0].text.en).toBe('');
+      await install(episode.textLocales!);
+      const installed = await loadEpisode(episode, true);
+      expect(installed.nodes).toEqual(upgraded.nodes);
+      expect(installed.renderer?.payload).toEqual(upgraded.renderer?.payload);
+      expect(
+        await cache.get(episode.content!.url)!.clone().json(),
+      ).toMatchObject({
+        rowLocales: { en: ['New chapter', 'Welcome,[wa:300] [USERNAME]!'] },
+      });
+      if (region === 'jp') {
+        // This installed chapter already includes English. Its JP version
+        // stays unchanged through a failed, cancelled, then successful sync.
+        const extractBaCatalog = vi.fn(async () => ({
+          groupRows: [
+            [
+              group,
+              ['#title;新篇章', '#na;欢迎，[wa:200][USERNAME]老师！'].map(
+                (ScriptKr) => ({ GroupId: group, SelectionGroup: 0, ScriptKr }),
+              ),
+            ],
+          ] as [number, Record<string, unknown>[]][],
+          allGroupIds: [group],
+          characters: [],
+          localizeEntries: [],
+          modes: [],
+          eventSeasons: [],
+          eventScenarios: [],
+          backgrounds: [],
+          bgm: [],
+          transitions: [],
+          totalGroupsInDb: 1,
+        }));
+        const sync = () =>
+          syncBaLiveCatalog({
+            versionCheck: {
+              upToDate: true,
+              currentVersion: 'same',
+              latestVersion: 'same',
+              resourceBaseUrl: '',
+              tableCatalogUrl: '',
+              mediaCatalogUrl: '',
+              bundleCatalogUrl: '',
+            },
+            extractBaCatalog,
+          });
+        extractBaCatalog.mockRejectedValueOnce(Error('offline'));
+        expect((await sync()).skipped).toBe(true);
+        extractBaCatalog.mockRejectedValueOnce(
+          new DOMException('Cancelled', 'AbortError'),
+        );
+        await expect(sync()).rejects.toMatchObject({ name: 'AbortError' });
+        expect(getDynamicRecipe(episode.id)).toBe(recipe);
+        expect(await sync()).toMatchObject({
+          skipped: false,
+          discoveredEpisodes: 0,
+        });
+        const current = getUserCatalogSnapshot();
+        const updated = current.episodes.find((e) => e.id === episode.id)!;
+        expect(updated.textLocales).toEqual(['ja', 'en', 'zh-CN']);
+        const translation = await loadEpisode(updated);
+        expect(translation.nodes[1].text).toEqual({
+          ja: 'ようこそ、先生！',
+          en: 'Welcome, [USERNAME]!',
+          'zh-CN': '欢迎，[USERNAME]老师！',
+        });
+        expect(translation.nodes[1].scene.textPausesLocales?.['zh-CN']).toEqual(
+          [{ offset: 3, delay: 200 }],
+        );
+        expect(translation.nodes[1].scene.textPausesLocales?.en).toEqual([
+          { offset: 8, delay: 300 },
+        ]);
+        expect(translation.nodes.map((n) => n.id)).toEqual(
+          before.nodes.map((n) => n.id),
+        );
+        expect(await cache.get(sceneUrl)!.clone().json()).not.toHaveProperty([
+          'rowLocales',
+          'zh-CN',
+        ]);
+        expect((await sync()).skipped).toBe(true);
+        expect(extractBaCatalog).toHaveBeenCalledTimes(3);
+        const synced = current.recipes[episode.id];
+        if (synced.kind !== 'ba-local') throw Error('Missing local recipe');
+        await install(updated.textLocales!, synced.cachedSource);
+        expect((await loadEpisode(updated, true)).nodes).toEqual(
+          translation.nodes,
+        );
+        expect(await cache.get(sceneUrl)!.clone().json()).toMatchObject({
+          rowLocales: { 'zh-CN': ['新篇章', '欢迎，[wa:200][USERNAME]老师！'] },
+        });
+      }
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('checks Global translations after joining event parts and rejects incomplete dialogue, speakers and choices', async () => {
+    const row = (
+      GroupId: number,
+      TextEn: string,
+      ScriptKr = '#na;話',
+      TextJp = '話',
+    ) => ({ GroupId, ScriptKr, TextJp, TextEn, SelectionGroup: 0 });
+    const groupRows: [number, Record<string, unknown>[]][] = [
+      [991001, [row(991001, 'Opening', '#title;序', '序')]],
+      [991002, [row(991002, '')]],
+      [991003, [row(991003, 'Hello', '1;미지;01;Hi')]],
+      [991004, [row(991004, '[s2] No', '[s1] yes', '[s1] はい')]],
+      [991005, [row(991005, '[wa:100]')]],
+      [
+        991006,
+        [
+          row(991006, 'Hello', '1;린;01;Hi'),
+          row(991006, '[s] Yes', '[s] yes', '[s] はい'),
+        ],
+      ],
+    ];
+    const sync = () =>
+      syncBaLiveCatalog({
+        force: true,
+        region: 'gl',
+        desktopFetch: async () => {
+          throw Error('Upstream source returned HTTP 404');
+        },
+        extractBaCatalog: async () => ({
+          groupRows: structuredClone(groupRows),
+          allGroupIds: groupRows.map(([id]) => id),
+          characters: [{ NameKR: '린', NameJP: 'リン', NameEN: 'Rin' }],
+          localizeEntries: [],
+          modes: [],
+          eventSeasons: [],
+          eventScenarios: [
+            { EventContentId: 900, ScenarioGroupId: [991001, 991002] },
+          ],
+          backgrounds: [],
+          bgm: [],
+          transitions: [],
+          totalGroupsInDb: groupRows.length,
+        }),
+      });
+    await sync();
+    const { episodes } = getUserCatalogSnapshot();
+    expect(episodes).toHaveLength(5);
+    expect(episodes[0].content?.continuation?.group).toBe(991002);
+    expect(
+      episodes.filter((e) => e.textLocales?.includes('en')).map((e) => e.id),
+    ).toEqual(['ba-gl-991006']);
+    groupRows[1][1][0].TextEn = 'Now translated';
+    groupRows[4][1][0].TextEn = 'Revised story';
+    groupRows[4][1][0].TextJp = '変更';
+    const result = await sync();
+    expect(result.discoveredEpisodes).toBe(0);
+    expect(result.totalUserEpisodes).toBe(5);
+    expect(
+      getUserCatalogSnapshot()
+        .episodes.filter((e) => e.textLocales?.includes('en'))
+        .map((e) => e.id),
+    ).toEqual(['ba-gl-991001', 'ba-gl-991006']);
+  });
+
+  it.each([
+    [90000005, 1201, 'Theme_48_Intro'],
+    [90000070, 1202, 'Theme_48_Verse'],
+  ] as const)(
+    'keeps Decagrammaton %i readable when a music segment is unavailable',
+    async (group, Id, name) => {
+      const { episodes, recipes } = await discoverBaStoriesFromDatabase(
+        await createMinimalExcelDb(group),
+      );
+      const episode = episodes[0];
+      const { cachedSource: source, cachedCharacters: names } =
+        recipes[episode.id];
+      Object.assign(source!.content[1], { BGMId: Id, BGName: 0 });
+      const Path = 'Audio/BGM/' + name;
+      const options = {
+        group,
+        rows: source!.content,
+        characters: [],
+        bundleCatalog: [],
+        tables: { bgm: [{ Id, Path }] },
+        mediaCatalog: [
+          {
+            name: name + '.ogg',
+            path: Path + '.ogg',
+            url: 'https://example.test/' + name + '.ogg',
+            bytes: 1,
+            crc: '0',
+            assetType: 'media' as const,
+          },
+        ],
+      };
+      const plan = planBaChapterAssets(options);
+      expect(plan.assets.sourceGaps).toBeUndefined();
+      expect(plan.assets.music[Id]).toBeDefined();
+      const transfer = (message: string, inputs = plan.inputs) =>
+        downloadBaInputs(
+          inputs,
+          async () => {
+            throw Error(message);
+          },
+          new AbortController().signal,
+          () => {},
+        );
+      await expect(transfer('Catalog checksum mismatch')).rejects.toThrow(
+        'checksum',
+      );
+      await expect(
+        transfer(
+          'HTTP 404',
+          planBaChapterAssets({ ...options, group: 11000 }).inputs,
+        ),
+      ).rejects.toThrow('404');
+      const { files, unavailableInputs } = await transfer(
+        'Source returned HTTP 404',
+      );
+      const stored = new Map<string, Response>();
+      const cache = {
+        put: async (key: string, value: Response) => stored.set(key, value),
+        match: async (key: string) => stored.get(key)?.clone(),
+      } as unknown as Cache;
+      vi.stubGlobal('caches', { open: async () => cache });
+      const result = await runBaWorker({
+        recipe: {
+          ...plan,
+          version: 2,
+          group,
+          episode,
+          tolerant: true,
+          requireComplete: true,
+          inlineSource: { source, names },
+        },
+        files,
+        unavailableInputs,
+      });
+      const scene = await (await cache.match(
+        episode.content!.sceneUrl!,
+      ))!.json();
+      expect(scene.assets.music).toEqual({});
+      expect(scene.omittedReferenceArt).toBeUndefined();
+      expect(scene.assets.sourceGaps).toMatchObject([
+        { group, row: 1, field: 'BGMId', value: Id },
+      ]);
+      expect(
+        planBaChapterAssets({ ...options, mediaCatalog: [] }).assets.sourceGaps,
+      ).toEqual(scene.assets.sourceGaps);
+      const warning = vi.fn();
+      await verifyBaReader(
+        cache,
+        episode,
+        result.installationFiles,
+        undefined,
+        warning,
+      );
+      expect(warning).toHaveBeenCalledWith([
+        expect.stringContaining('without music'),
+      ]);
+      const row = scene.steps
+        .flatMap((step: { rows: BaRow[] }) => step.rows)
+        .find((row: BaRow) => row.BGMId === Id);
+      expect(
+        applyBaRow({ ...initialBaState(), music: 96 }, row, scene.assets).music,
+      ).toBe(999);
+    },
+  );
 
   it('opens compiled live JP and Global chapters with command-only openings and independent cache keys', async () => {
     const group = 990081;

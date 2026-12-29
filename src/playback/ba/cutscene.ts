@@ -1,4 +1,5 @@
 import { canonicalBaScriptLine } from './script.ts';
+import type { Locale } from '../../model';
 
 export function baTimeline(script: string) {
   if (!/#timelineNS;/i.test(script)) return;
@@ -40,4 +41,26 @@ export interface BaCutsceneCaption {
   end: number;
   ja: string;
   en?: string;
+  'zh-CN'?: string;
+  ru?: string;
+}
+
+export function captionLanguage(
+  captions: BaCutsceneCaption[] | undefined,
+  locale: Locale,
+) {
+  return captions?.length && captions.every((cue) => cue[locale]?.trim())
+    ? locale
+    : 'ja';
+}
+
+export function addChineseCaptions(
+  assets: { cutsceneCaptions?: Record<string, BaCutsceneCaption[]> },
+  captions?: string[],
+) {
+  const cues = assets.cutsceneCaptions?.[captionTimeline];
+  if (cues && captions && cues.length === captions.length)
+    cues.forEach((cue, i) => {
+      cue['zh-CN'] = captions[i];
+    });
 }

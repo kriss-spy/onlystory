@@ -538,6 +538,10 @@
     "zh-CN": "选择当前显示的全部故事",
     "ja": "表示中のストーリーをすべて選択"
   },
+  "Select all {count} downloads": {
+    "zh-CN": "选择全部 {count} 个下载项",
+    "ja": "ダウンロード済みの全 {count} 件を選択"
+  },
   "Select visible": {
     "zh-CN": "选择当前显示项",
     "ja": "表示中の項目を選択"
@@ -698,9 +702,33 @@
     "zh-CN": "章节",
     "ja": "チャプター"
   },
-  "Chinese: C · Japanese: J · English: E": {
-    "zh-CN": "中文：C · 日文：J · 英文：E",
-    "ja": "中国語：C · 日本語：J · 英語：E"
+  "Chinese: C": {
+    "zh-CN": "中文：C",
+    "ja": "中国語：C"
+  },
+  "Japanese: J": {
+    "zh-CN": "日文：J",
+    "ja": "日本語：J"
+  },
+  "English: E": {
+    "zh-CN": "英文：E",
+    "ja": "英語：E"
+  },
+  "Russian: R": {
+    "zh-CN": "俄文：R",
+    "ja": "ロシア語：R"
+  },
+  "Russian": {
+    "zh-CN": "俄文",
+    "ja": "ロシア語"
+  },
+  "Russian · Original scenes": {
+    "zh-CN": "俄文 · 原版演出",
+    "ja": "ロシア語 · 原作シーン"
+  },
+  "Russian · Text mode": {
+    "zh-CN": "俄文 · 文本模式",
+    "ja": "ロシア語 · テキストモード"
   },
   "Choose a response": {
     "zh-CN": "选择回答",

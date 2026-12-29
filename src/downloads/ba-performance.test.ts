@@ -1072,24 +1072,26 @@ it('unavailable community textures do not block unrelated stories or excuse miss
       new AbortController().signal,
       () => {},
     );
-  const { unavailableArt } = await request(input.url);
-  expect(unavailableArt).toEqual(new Set([4]));
+  const { unavailableInputs } = await request(input.url);
+  expect(unavailableInputs).toEqual(new Set([4]));
   await expect(request('https://example.org/fire2.png')).rejects.toThrow(
     'Host unavailable',
   );
+  const chapter = {
+    ...recipe,
+    inputs: [...recipe.inputs, input],
+    outputs: [...recipe.outputs, { kind: 'copy', input: 4, url }],
+    assets: { ...recipe.assets, effects: { BA_UnderFire_Fire2: url } },
+  };
+  const files = [
+    new File([storyBytes], 'source.json'),
+    new File([charBytes], 'characters.json'),
+    new File([copyBytes], 'voice.ogg'),
+  ];
   const result = await runBaWorker({
-    recipe: {
-      ...recipe,
-      inputs: [...recipe.inputs, input],
-      outputs: [...recipe.outputs, { kind: 'copy', input: 4, url }],
-      assets: { ...recipe.assets, effects: { BA_UnderFire_Fire2: url } },
-    },
-    files: [
-      new File([storyBytes], 'source.json'),
-      new File([charBytes], 'characters.json'),
-      new File([copyBytes], 'voice.ogg'),
-    ],
-    unavailableArt,
+    recipe: chapter,
+    files,
+    unavailableInputs,
   });
   expect(result.installationFiles).not.toContain(url);
   expect(result.diagnostics).toBeUndefined();
@@ -1098,4 +1100,39 @@ it('unavailable community textures do not block unrelated stories or excuse miss
   ).match(recipe.episode.content!.sceneUrl!))!.json();
   expect(scene.omittedReferenceArt).toEqual([url]);
   expect(scene.assets.effects).toEqual({});
+
+  // A local folder can lack exactly the same community files as a desktop
+  // download. The worker must still verify every game original.
+  vi.stubGlobal('navigator', {});
+  vi.spyOn(baCatalog, 'loadBaRecipe').mockResolvedValue(chapter);
+  const extract = vi
+    .spyOn(getBaWorkerPool(), 'runChapter')
+    .mockResolvedValue(result);
+  const local = (selection: File[]) =>
+    importBaChapter(
+      recipe.episode,
+      selection,
+      new AbortController().signal,
+      () => {},
+    );
+  await local(files);
+  expect(extract.mock.calls[0][0].unavailableInputs).toEqual(unavailableInputs);
+  await expect(local(files.slice(1))).rejects.toThrow(
+    'missing or have the wrong size',
+  );
+  expect(extract).toHaveBeenCalledOnce();
+
+  // A sibling chapter can finish extracting the shared texture while this
+  // one waits for its turn. Prefer that verified output over an omission.
+  await runBaWorker({
+    recipe: chapter,
+    files,
+    unavailableInputs,
+    preverifiedReused: [{ url, bytes: input.bytes, sha256: input.sha256 }],
+  });
+  const refreshed = await (await (
+    await mock.open('onlystory.media.v1')
+  ).match(recipe.episode.content!.sceneUrl!))!.json();
+  expect(refreshed.omittedReferenceArt).toBeUndefined();
+  expect(refreshed.assets.effects.BA_UnderFire_Fire2).toBe(url);
 });

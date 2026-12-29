@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { groupStoryEvents, storyRows } from './catalog';
 import { indexCatalog, searchCatalog, matchesStory } from './catalog-search';
 import { withBaTitles } from './ba-search';
+import { eventArtwork } from './covers';
 import { featuredSchools } from './ba-schools';
 import { episodes } from './fixtures';
 import definitions from '../scripts/ba-library.json';
@@ -116,4 +117,49 @@ it('finds speakers who first appear after a battle in a joined event chapter', (
     continuation: { group: 10000095, offset: 1 },
   };
   expect(matchesStory(episode, 'イズナ')).toBe(true);
+});
+
+it('recovers recent BA event cards and split chapter titles without the original database', () => {
+  for (const [group, order, title] of [
+    [10059095, 12, '第9話 · 交渉決裂（続き）'],
+    [10059105, 14, '第10話 · 喜劇の舞台（続き）'],
+  ] as const) {
+    const old = {
+      ...episodes[0],
+      game: 'ba' as const,
+      id: 'ba-jp-' + group,
+      collectionId: 'ba-jp-discovered-10059',
+      category: 'Unclassified' as const,
+      story: 'Blue Archive Collection 10059',
+      title: 'Episode ' + order,
+      date: '',
+    };
+    const chapter = withBaTitles(old);
+    expect(chapter.title).toBe(title);
+    const [event] = groupStoryEvents([chapter]);
+    expect(event).toMatchObject({
+      id: old.collectionId,
+      catalogId: 'ba-jp-event-865',
+      category: 'Event',
+      date: '2026-11-25',
+      title: '踊らされし芸術～象牙の塔と招かれざる客～',
+    });
+    expect(eventArtwork(event)?.logo?.url).toMatch(/^\/catalog-art\//);
+    expect(searchCatalog(indexCatalog([event]), old.story).has(event.id)).toBe(
+      true,
+    );
+    const global = withBaTitles({
+      ...old,
+      id: 'ba-gl-' + group,
+      collectionId: 'ba-gl-event-865',
+      category: 'Event',
+      story: 'Event 865',
+      title: 'Custom title',
+    });
+    expect(global.story).toBe(event.title);
+    expect(global.title).toBe('Custom title');
+    expect(global.date).toBe('');
+    const unknown = { ...old, id: 'ba-jp-10059999' };
+    expect(withBaTitles(unknown)).toEqual(unknown);
+  }
 });
