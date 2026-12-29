@@ -1,7 +1,13 @@
 import { expect } from '@playwright/test';
 
 const opening = 'gfl1--77-A-2';
-const sideStory = 'gfl1--78-8-0';
+const replay = Array.from(
+  { length: 24 },
+  (_, i) => 'gfl1--77-A-' + 2 * (i + 1),
+);
+const appendix = ['1-0', '5-1', '8-0', '8-1', '8-2', '8-3'].map(
+  (suffix) => 'gfl1--78-' + suffix,
+);
 
 export async function checkGfl1(page) {
   const origin = new URL(page.url()).origin;
@@ -26,9 +32,27 @@ export async function checkGfl1(page) {
       JSON.parse(localStorage.getItem('onlystory.v1')).installed,
     ).filter((id) => id.startsWith('gfl1-')),
   );
-  // This event contains 24 main and 6 side stories. Neither branch may silently disappear.
-  expect(ids).toHaveLength(30);
-  expect(ids).toEqual(expect.arrayContaining([opening, sideStory]));
+  // The live replay table names only the 24 main scripts. The prepared
+  // archive also includes six unplaced scripts from the original files.
+  // Identify the source independently of which downloads succeeded.
+  const live = await page.evaluate(async (id) => {
+    const read = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const db = await read(indexedDB.open('onlystory.user-catalog.v1'));
+    try {
+      const snapshot = await read(
+        db.transaction('catalog').objectStore('catalog').get('snapshot'),
+      );
+      return snapshot?.recipes?.[id]?.kind === 'gfl1-live';
+    } finally {
+      db.close();
+    }
+  }, opening);
+  const expected = live ? replay : [...replay, ...appendix];
+  expect([...ids].sort()).toEqual([...expected].sort());
   return { ids };
 }
 
@@ -72,7 +96,7 @@ export async function reopenGfl1(page, { ids }) {
   const origin = new URL(page.url()).origin;
   for (const [id, line] of [
     [opening, 18],
-    [sideStory, 1],
+    [ids.includes(appendix[2]) ? appendix[2] : replay.at(-1), 1],
   ]) {
     const passage = id.slice('gfl1-'.length) + ':' + line;
     await page.goto(

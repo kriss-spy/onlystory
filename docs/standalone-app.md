@@ -245,7 +245,7 @@ the path. Allow several minutes and bandwidth for a full GFL1 event. The test
 checks startup and manual catalog sync, downloads a Blue Archive event chapter, Quantum Fluctuations and a
 voiced Project SEKAI chapter, then restarts with external requests blocked.
 It checks the saved Blue Archive catalog, requires the BA reader to open offline without integrity warnings and opens the other downloaded stories,
-including a GFL1 side story.
+including the first and last GFL1 replay chapters for live catalogs. Prepared GFL1 catalogs also require all six additional scenes and open one offline.
 
 `verify:upgrade` runs the previous version, then the candidate twice with the
 same temporary profile. It checks the displayed version on the first launch,
