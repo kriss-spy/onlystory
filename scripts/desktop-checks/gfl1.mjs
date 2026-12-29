@@ -57,48 +57,68 @@ export async function checkGfl1(page) {
 }
 
 export async function reopenGfl1(page, { ids }) {
-  const inventory = await page.evaluate(async (ids) => {
-    const data = JSON.parse(localStorage.getItem('onlystory.v1'));
-    const cache = await caches.open('onlystory.media.v1');
-    const unique = new Set();
-    let images = 0,
-      audio = 0;
-    for (const id of ids) {
-      const paths = data.installations[id]?.files;
-      if (!data.installed[id] || !paths?.length)
-        throw Error('Lost installation ' + id);
-      const script = paths.find((path) => path.endsWith('.json'));
-      if (!script) throw Error('Missing chapter ' + id);
-      const program = await (await cache.match(script))?.json();
-      if (program?.id !== id || !program.nodes.length)
-        throw Error('Invalid chapter ' + id);
-      for (const path of paths) unique.add(path);
-    }
-    for (const url of unique) {
-      const response = await cache.match(url);
-      if (!response?.ok) throw Error('Missing cached file ' + url);
-      if (url.endsWith('.png')) {
-        const image = await createImageBitmap(await response.blob());
-        image.close();
-        images++;
-      } else if (url.endsWith('.ogg')) {
-        const blob = await response.blob();
-        if (!blob.size || (await blob.slice(0, 4).text()) !== 'OggS')
-          throw Error('Invalid audio ' + url);
-        audio++;
+  const sample = ids.includes(appendix[2]) ? appendix[2] : replay.at(-1);
+  const inventory = await page.evaluate(
+    async ({ ids, sample }) => {
+      let samplePassage;
+      const data = JSON.parse(localStorage.getItem('onlystory.v1'));
+      const cache = await caches.open('onlystory.media.v1');
+      const unique = new Set();
+      let images = 0,
+        audio = 0;
+      for (const id of ids) {
+        const paths = data.installations[id]?.files;
+        if (!data.installed[id] || !paths?.length)
+          throw Error('Lost installation ' + id);
+        const script = paths.find((path) => path.endsWith('.json'));
+        if (!script) throw Error('Missing chapter ' + id);
+        const program = await (await cache.match(script))?.json();
+        if (program?.id !== id || !program.nodes.length)
+          throw Error('Invalid chapter ' + id);
+        // Re; starts on a silent montage. Test a real, visible line.
+        if (id === sample)
+          samplePassage = program.nodes.find(
+            (node) =>
+              node.kind === 'text' &&
+              node.text.en.trim() &&
+              !node.scene.autoAdvance &&
+              !program.frames[node.id]?.hideDialogue,
+          )?.id;
+        for (const path of paths) unique.add(path);
       }
-    }
-    return { images, audio, chapters: ids.length, files: unique.size };
-  }, ids);
+      for (const url of unique) {
+        const response = await cache.match(url);
+        if (!response?.ok) throw Error('Missing cached file ' + url);
+        if (url.endsWith('.png')) {
+          const image = await createImageBitmap(await response.blob());
+          image.close();
+          images++;
+        } else if (url.endsWith('.ogg')) {
+          const blob = await response.blob();
+          if (!blob.size || (await blob.slice(0, 4).text()) !== 'OggS')
+            throw Error('Invalid audio ' + url);
+          audio++;
+        }
+      }
+      return {
+        images,
+        audio,
+        chapters: ids.length,
+        files: unique.size,
+        samplePassage,
+      };
+    },
+    { ids, sample },
+  );
+  expect(inventory.samplePassage).toBeTruthy();
   // Missing media can be non-fatal to the importer. A text-only install must fail this check.
   expect(inventory.images).toBeGreaterThan(0);
   expect(inventory.audio).toBeGreaterThan(0);
   const origin = new URL(page.url()).origin;
-  for (const [id, line] of [
-    [opening, 18],
-    [ids.includes(appendix[2]) ? appendix[2] : replay.at(-1), 1],
+  for (const [id, passage] of [
+    [opening, opening.slice('gfl1-'.length) + ':18'],
+    [sample, inventory.samplePassage],
   ]) {
-    const passage = id.slice('gfl1-'.length) + ':' + line;
     await page.goto(
       origin + '/read/gfl1/' + id + '?line=' + encodeURIComponent(passage),
     );
