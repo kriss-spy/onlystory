@@ -62,7 +62,7 @@ interface RawPjskEvent {
 }
 
 interface RawEventStoryUnit {
-  eventStoryId: number;
+  eventStoryId: number | string;
   unit: string;
   eventStoryUnitRelation?: string;
   seq?: number;
@@ -110,16 +110,28 @@ function formatReleaseDate(
     .slice(0, 10);
 }
 
+function indexStoryUnits(rows: RawEventStoryUnit[]) {
+  const byId = new Map<string, RawEventStoryUnit[]>();
+  for (const row of rows) {
+    const id = String(row.eventStoryId);
+    const units = byId.get(id) ?? [];
+    units.push(row);
+    byId.set(id, units);
+  }
+  return byId;
+}
+
 function resolveEventGroup(
   event: RawPjskEvent,
-  storyUnits: RawEventStoryUnit[],
-  storyId: unknown,
+  unitsById: ReadonlyMap<string, RawEventStoryUnit[]>,
+  storyId: string,
 ): string | undefined {
-  const relations = storyUnits.filter(
-    (row) =>
-      String(row.eventStoryId) === String(storyId) ||
-      String(row.eventStoryId) === String(event.id),
-  );
+  const eventId = String(event.id);
+  const eventUnits = unitsById.get(eventId) ?? [];
+  const relations =
+    storyId === eventId
+      ? eventUnits
+      : eventUnits.concat(unitsById.get(storyId) ?? []);
   const main = [
     ...new Set(
       relations
@@ -147,7 +159,7 @@ export function diffPjskCatalog(input: PjskLiveDiffInput): PjskLiveDiffResult {
   const eventById = new Map(
     input.eventsRows.map((event) => [String(event.id), event]),
   );
-  const storyUnits = input.eventStoryUnitsRows ?? [];
+  let unitsById: Map<string, RawEventStoryUnit[]> | undefined;
 
   const eventEntries = Array.isArray(input.eventStoriesRows)
     ? catalogEntries(input.eventStoriesRows, region, 'event')
@@ -189,10 +201,11 @@ export function diffPjskCatalog(input: PjskLiveDiffInput): PjskLiveDiffResult {
       storyTitle = event.name;
       category = 'Event';
       collectionId = `pjsk-${region}-event-${event.id}`;
+      unitsById ??= indexStoryUnits(input.eventStoryUnitsRows ?? []);
       group = resolveEventGroup(
         event,
-        storyUnits,
-        entry.metadata.chapter.id ?? event.id,
+        unitsById,
+        String(entry.metadata.chapter.id ?? event.id),
       );
       date = formatReleaseDate(event.startAt, region);
       const coverKey = `pjsk:${collectionId}`;
