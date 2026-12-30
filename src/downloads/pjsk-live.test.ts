@@ -142,6 +142,72 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
     );
   });
 
+  it('combines event and story unit matches before choosing a unique main unit', () => {
+    const diff = diffPjskCatalog({
+      region: 'cn',
+      existingIds: new Set(['pjsk-cn-event-10']),
+      eventsRows: [
+        { id: 1, name: 'Test', assetbundleName: 'test', startAt: 0 },
+      ],
+      eventStoriesRows: ['10', '11', '12', '13'].map((id) => ({
+        id,
+        eventId: 1,
+        assetbundleName: 'test',
+        eventStoryEpisodes: [
+          { id: Number(id), episodeNo: 1, title: id, scenarioId: id },
+        ],
+      })),
+      eventStoryUnitsRows: [
+        { eventStoryId: '1', unit: 'idol', eventStoryUnitRelation: 'main' },
+        { eventStoryId: 11, unit: 'street', eventStoryUnitRelation: 'main' },
+        { eventStoryId: 12, unit: 'idol', eventStoryUnitRelation: 'main' },
+        { eventStoryId: 12, unit: 'street' },
+        { eventStoryId: 13, unit: 'street' },
+      ],
+    });
+
+    expect(diff.episodes.map(({ id, group }) => [id, group])).toEqual([
+      ['pjsk-cn-event-11', 'mixed'],
+      ['pjsk-cn-event-12', 'idol'],
+      ['pjsk-cn-event-13', 'idol'],
+    ]);
+  });
+
+  it('uses distinct units without a main and falls back only for unmatched events', () => {
+    const eventsRows = ['idol', 'none', 'street', 'none'].map((unit, id) => ({
+      id,
+      unit,
+      name: 'Test',
+      assetbundleName: 'test',
+      startAt: 0,
+    }));
+    const diff = diffPjskCatalog({
+      region: 'cn',
+      existingIds: new Set(),
+      eventsRows,
+      eventStoriesRows: eventsRows.map(({ id, assetbundleName }) => ({
+        eventId: id,
+        assetbundleName,
+        eventStoryEpisodes: [
+          { id, episodeNo: 1, title: 'Intro', scenarioId: 'intro' },
+        ],
+      })),
+      eventStoryUnitsRows: [
+        { eventStoryId: 0, unit: 'street' },
+        { eventStoryId: 0, unit: 'street' },
+        { eventStoryId: 1, unit: 'idol' },
+        { eventStoryId: 1, unit: 'street' },
+      ],
+    });
+
+    expect(diff.episodes.map((episode) => episode.group)).toEqual([
+      'street',
+      'mixed',
+      'street',
+      undefined,
+    ]);
+  });
+
   function concertFetch(): typeof fetch {
     const scenarioJson = {
       ScenarioId: 'event_951_01',
