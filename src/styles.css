@@ -2935,10 +2935,10 @@ input.reader-progress {
   pointer-events: none;
 }
 .gfl1-sparks {
-  --gfl1-weather: gfl1-drift 4s linear infinite;
+  --gfl1-weather: var(--gfl1-drift, gfl1-drift) 4s linear infinite;
 }
 .gfl1-snow {
-  --gfl1-weather: gfl1-drift 8s linear infinite;
+  --gfl1-weather: var(--gfl1-drift, gfl1-drift) 8s linear infinite;
 }
 :is(.gfl1-static, :root[data-motion='reduced']) :is(.gfl1-sparks, .gfl1-snow) {
   --gfl1-weather: none;
@@ -2996,6 +2996,30 @@ input.reader-progress {
 @keyframes gfl1-drift {
   to {
     background-position: var(--gfl1-dx) var(--gfl1-dy);
+  }
+}
+/* On low-memory devices retain the original 1x limit. Keep a stable
+   animation name even when moving between screens with different DPRs. */
+.gfl1-stage[data-low-memory] {
+  --gfl1-drift: gfl1-drift-1x;
+}
+@keyframes gfl1-drift-1x {
+  to {
+    background-position: var(--gfl1-dx) var(--gfl1-dy);
+  }
+}
+@media (max-width: 1920px) and (max-height: 1080px) and (max-resolution: 1dppx) {
+  @keyframes gfl1-drift-1x {
+    to {
+      transform: translate(var(--gfl1-dx), var(--gfl1-dy));
+    }
+  }
+}
+@media (resolution > 1dppx) {
+  .gfl1-stage[data-low-memory] :is(.gfl1-sparks, .gfl1-snow)::before,
+  .gfl1-stage[data-low-memory] :is(.gfl1-sparks, .gfl1-snow)::after {
+    inset: 0;
+    background-position: 0 0;
   }
 }
 /* Include drift overscan in the 1080p@1x budget. The two snow layers cost

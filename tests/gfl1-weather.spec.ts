@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const effects = [
   {
@@ -96,11 +96,8 @@ for (const { effect, duration, layers } of effects) {
   });
 }
 
-test('GFL1 keeps both effects in phase when the viewport crosses the layer limits', async ({
-  page,
-  context,
-}) => {
-  await page.setContent(`<div class="stage gfl1-stage" style="width:100vw;height:100vh">
+async function checkLayerLimits(page: Page, lowMemory: boolean) {
+  await page.setContent(`<div class="stage gfl1-stage" ${lowMemory ? 'data-low-memory' : ''} style="width:100vw;height:100vh">
     <div class="gfl1-sparks"></div><div class="gfl1-snow"></div></div>`);
   await page.addStyleTag({ path: 'src/styles.css' });
   await page.evaluate(async () => {
@@ -112,9 +109,9 @@ test('GFL1 keeps both effects in phase when the viewport crosses the layer limit
     await Promise.all(animations.map((animation) => animation.ready));
   });
 
-  const cdp = await context.newCDPSession(page);
+  const cdp = await page.context().newCDPSession(page);
   const layers = effects.flatMap((effect) => effect.layers);
-  for (const [width, height, deviceScaleFactor, composite] of [
+  for (const [width, height, deviceScaleFactor, fits] of [
     [1920, 1080, 1, true],
     [1921, 1080, 1, false],
     [1280, 1081, 1, false],
@@ -131,6 +128,7 @@ test('GFL1 keeps both effects in phase when the viewport crosses the layer limit
     [3840, 2160, 1, false],
     [1280, 720, 1, true],
   ] as const) {
+    const composite = fits && (!lowMemory || deviceScaleFactor <= 1);
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width,
       height,
@@ -175,6 +173,27 @@ test('GFL1 keeps both effects in phase when the viewport crosses the layer limit
         );
         expect(pixels).toBeLessThanOrEqual(budget);
       }
+    } else {
+      const overscan = await page.evaluate(() =>
+        document.getAnimations().map((animation) => {
+          const effect = animation.effect as KeyframeEffect;
+          const style = getComputedStyle(effect.target!, effect.pseudoElement);
+          return style.inset;
+        }),
+      );
+      expect(overscan).toEqual(layers.map(() => '0px'));
     }
   }
+}
+
+test('GFL1 keeps both effects in phase when the viewport crosses the layer limits', async ({
+  page,
+}) => {
+  await checkLayerLimits(page, false);
+});
+
+test('GFL1 retains the 1x layer limit and drift phase on low-memory devices', async ({
+  page,
+}) => {
+  await checkLayerLimits(page, true);
 });
