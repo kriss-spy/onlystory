@@ -1,10 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, test, vi } from 'vitest';
-import {
-  baEstimateIndex,
-  bundledEpisodes,
-} from '../../scripts/ba-bundled-data';
+import { baEstimateIndex } from './ba/estimate-index';
 import { baDownloads, loadBaRecipe, type BaRecipe } from './ba-catalog';
 import { requiredBaInputs } from './ba/output-cache.mjs';
 import sources from './ba/sources.json';
@@ -19,9 +16,12 @@ vi.mock('./ba-recipe-urls', () => ({
 
 const signal = new AbortController().signal;
 const entry = baDownloads.find((item) => item.id !== BA_IMPORT_ID)!;
-const episode = bundledEpisodes.find((item) => item.id === entry.id)!;
 const packed = (recipe: string) =>
   readFileSync(new URL('./ba/recipes/' + recipe, import.meta.url));
+
+const episode = (
+  JSON.parse(gunzipSync(packed(entry.recipe)).toString()) as BaRecipe
+).episode;
 
 function storage(keys: (() => Promise<string[]>) | undefined) {
   const open = vi.fn(async (_name: string) => ({
@@ -39,11 +39,13 @@ afterEach(() => {
 test('catalog identities and sizes match all required originals with empty caches', async () => {
   storage(undefined);
   const originals = new Map<string, number>();
+  const bundledEpisodes = [];
   const estimate = { signal, checks: new Map() };
   for (const item of baDownloads) {
     const recipe: BaRecipe = JSON.parse(
       gunzipSync(packed(item.recipe)).toString(),
     );
+    bundledEpisodes.push(recipe.episode);
     const required = await requiredBaInputs(recipe, estimate);
     expect(required.map((input) => input.id)).toEqual(item.inputs);
     expect(required.map(({ sha256, bytes }) => [sha256, bytes])).toEqual(

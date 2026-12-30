@@ -9,7 +9,7 @@ import {
 } from '../media-storage';
 import { isBaImport } from './providers';
 import { baDownloadById } from './ba-catalog';
-import { baEstimateIndex } from '../../scripts/ba-bundled-data';
+import { baEstimateIndex } from './ba/estimate-index';
 
 const PJSK_LOOKUP_BATCH = 8;
 

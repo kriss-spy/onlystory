@@ -1,14 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import catalog from '../src/downloads/ba/catalog.json' with { type: 'json' };
-import prologue from '../src/downloads/ba/recipe.json' with { type: 'json' };
-import sources from '../src/downloads/ba/sources.json' with { type: 'json' };
-import type { BaRecipe } from '../src/downloads/ba-catalog.ts';
-import type { Episode } from '../src/model.ts';
+import catalog from './catalog.json' with { type: 'json' };
+import prologue from './recipe.json' with { type: 'json' };
+import sources from './sources.json' with { type: 'json' };
+import type { BaRecipe } from '../ba-catalog.ts';
 
 // Vite replaces this module with just the estimate index in the client.
-export const bundledEpisodes: Episode[] = [];
 const versions: Record<number, string> = {};
 const identities = new Map<string, number>();
 const inputs = sources.map(({ id, sha256, bytes }, index) => {
@@ -27,18 +25,13 @@ const inputs = sources.map(({ id, sha256, bytes }, index) => {
 });
 
 for (const entry of catalog) {
-  const file = new URL(
-    '../src/downloads/ba/recipes/' + entry.recipe,
-    import.meta.url,
-  );
+  const file = new URL('./recipes/' + entry.recipe, import.meta.url);
   const bytes = readFileSync(file);
   if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256)
     throw Error('Invalid Blue Archive recipe: ' + entry.recipe);
   const recipe: BaRecipe = JSON.parse(gunzipSync(bytes).toString('utf8'));
-  const { episode } = recipe;
-  if (episode?.id !== entry.id)
+  if (recipe.episode?.id !== entry.id)
     throw Error('Mismatched Blue Archive episode: ' + entry.recipe);
-  bundledEpisodes.push(episode);
 
   // Only publish a version for catalog inputs that match the loader's recipe.
   const pinned = entry.id === prologue.episode.id ? prologue : recipe;

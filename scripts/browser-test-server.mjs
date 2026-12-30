@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createServer as createViteServer } from 'vite';
+import { baEstimatePlugin } from './ba-estimate-plugin.ts';
 import { libraryMiddleware } from './library-server.mjs';
 import { compressedRecipeMiddleware } from './compressed-recipes.mjs';
 import {
@@ -110,6 +111,7 @@ const vite = await createViteServer({
   // Loading vite.config.ts would merge its watch object over watch:null and
   // start watching the private media library during a long verification run.
   configFile: false,
+  plugins: [baEstimatePlugin()],
   // Verification must not replace the dependency files of a running dev server.
   cacheDir: 'node_modules/.vite-browser',
   appType: 'custom',
