@@ -388,14 +388,19 @@ export class BaOverlays {
       this.caption.append(element);
     }
   }
-  positionEmotion(character: string, face: FaceBounds) {
+  positionEmotion(
+    character: string,
+    face: FaceBounds,
+    stageWidth: number,
+    stageHeight: number,
+  ) {
     positionCombatEffect(this.combat, character, face);
     const element = Array.from(
       this.emotions.querySelectorAll<HTMLElement>('.ba-emotion'),
     ).find((el) => el.dataset.character === character);
     if (!element) return;
     const image = element.querySelector('img');
-    const height = Math.max(24, this.host.clientHeight * 0.1);
+    const height = Math.max(24, stageHeight * 0.1);
     const width =
       height *
       (element.dataset.layout
@@ -408,19 +413,18 @@ export class BaOverlays {
     const gap = height * 0.15;
     let x = face.left - gap - width / 2;
     if (x - width / 2 < 4) x = face.right + gap + width / 2;
-    x = Math.max(
-      width / 2 + 4,
-      Math.min(this.host.clientWidth - width / 2 - 4, x),
-    );
+    x = Math.max(width / 2 + 4, Math.min(stageWidth - width / 2 - 4, x));
     const y = Math.max(
       height / 2 + 4,
-      Math.min(
-        this.host.clientHeight - height / 2 - 4,
-        face.top - height * 0.5,
-      ),
+      Math.min(stageHeight - height / 2 - 4, face.top - height * 0.5),
     );
-    element.style.left = `${x}px`;
-    element.style.top = `${y}px`;
+    // Replace the slot fallback once. Track the face independently of the
+    // entry animation's transform without laying out each moving icon.
+    if (!element.style.translate) {
+      element.style.left = '0';
+      element.style.top = '0';
+    }
+    element.style.translate = `${x}px ${y}px`;
     element.style.height = `${height}px`;
     if (element.dataset.layout) element.style.width = `${width}px`;
   }

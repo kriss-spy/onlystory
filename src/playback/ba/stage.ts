@@ -569,7 +569,7 @@ export class BaStage {
             bottom: (1 - bounds.bottom / 1080) * ch,
           };
           this.emotionFaces[actor.name] = face;
-          this.presentation.positionEmotion(actor.name, face);
+          this.presentation.positionEmotion(actor.name, face, cw, ch);
         }
         this.renderer.drawSkeleton(
           model.skeleton,
