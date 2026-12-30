@@ -195,6 +195,27 @@ export class BaStage {
     ]);
     if (this.disposed) return;
     this.stopResize = observeBaResize(this.host, () => this.wake());
+    // Spine restores its resources, but a sleeping stage must repaint the
+    // lost pixels on either WebGL canvas. The event doesn't bubble.
+    const capture = { capture: true, signal: this.requests.signal };
+    this.host.addEventListener(
+      'webglcontextrestored',
+      () => this.wake(),
+      capture,
+    );
+    // Single-sprite emotions use the image's natural width for placement.
+    this.host.addEventListener(
+      'load',
+      (event) => {
+        if (
+          this.reduced &&
+          event.target instanceof HTMLImageElement &&
+          event.target.matches('.ba-emotion:not([data-layout]) img')
+        )
+          this.wake();
+      },
+      capture,
+    );
     document.addEventListener(
       'visibilitychange',
       () => {
@@ -211,8 +232,10 @@ export class BaStage {
     this.frame = requestAnimationFrame(this.draw);
   }
   configure(reduced: boolean, textSpeed = 45) {
-    this.reduced = reduced;
     this.textSpeed = textSpeed;
+    if (this.reduced === reduced) return;
+    this.reduced = reduced;
+    if (this.state) this.wake();
   }
   private incomingTransition(row: BaRow | undefined, instant: boolean) {
     if (instant || this.reduced || !row?.Transition) return;
@@ -624,9 +647,13 @@ export class BaStage {
       this.canvas.style.transform = shaking
         ? `translateX(${Math.sin(this.clock * 80) * 5}px)`
         : '';
-      // Decide after clearing the last exit and resetting shake. Camera pans,
-      // transitions and overlays run independently via Web Animations.
-      if (actors.length || shaking || drewBackground)
+      // Frozen Spine layers keep their presented frame. An exit still needs
+      // a final clear, even if reduced motion was enabled partway through.
+      if (
+        this.exits.size ||
+        shaking ||
+        (!this.reduced && (actors.length || drewBackground))
+      )
         this.frame = requestAnimationFrame(this.draw);
     }
   };
