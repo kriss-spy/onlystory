@@ -94,21 +94,17 @@ export async function inspectBaOutputs(recipe, alreadyReused = [], estimate) {
     for (const part of model.parts) required.add(part.input);
   const dbChecks = [];
   if (recipe.source || recipe.localization) {
-    const { cachedDatabaseChapter } = await import('./source-cache.mjs');
-    if (recipe.source)
+    const { hasCachedDatabaseChapter } = await import('./source-cache.mjs');
+    for (const config of [recipe.source, recipe.localization]) {
+      if (!config) continue;
       dbChecks.push(
-        cachedDatabaseChapter(recipe.group, recipe.source).then((cached) => {
-          if (!cached) required.add(recipe.source.input);
-        }),
-      );
-    if (recipe.localization)
-      dbChecks.push(
-        cachedDatabaseChapter(recipe.group, recipe.localization).then(
+        hasCachedDatabaseChapter(recipe.group, config, estimate).then(
           (cached) => {
-            if (!cached) required.add(recipe.localization.input);
+            if (!cached) required.add(config.input);
           },
         ),
       );
+    }
   }
   const checks = mapBounded(recipe.outputs, 16, (output) => {
     estimate?.signal.throwIfAborted();

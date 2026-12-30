@@ -15,35 +15,66 @@ const prefix = (config) => {
   const snapKey = selected.schemaSnapshot || 'custom';
   return `/__onlystory/ba-source-v1/${dbKey}/${snapKey}/`;
 };
-export async function cachedDatabaseChapter(group, config) {
-  const cache = await caches.open(cacheName);
-  const [source, names] = await Promise.all([
-    cache.match(prefix(config) + group),
-    cache.match(prefix(config) + 'characters'),
-  ]);
-  if (!source || !names) return null;
-  const sourceBytes = await source.arrayBuffer(),
-    namesBytes = await names.arrayBuffer();
-  const digest = async (b) =>
-    [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))]
-      .map((v) => v.toString(16).padStart(2, '0'))
-      .join('');
-  if (
-    (await digest(sourceBytes)) !== source.headers.get('X-Onlystory-SHA256') ||
-    (await digest(namesBytes)) !== names.headers.get('X-Onlystory-SHA256')
-  )
-    return null;
-  const text = new TextDecoder();
-  return {
-    source: JSON.parse(text.decode(sourceBytes)),
-    names: JSON.parse(text.decode(namesBytes)),
-  };
-}
-export async function cacheDatabasePart(id, value, config) {
-  const bytes = new TextEncoder().encode(JSON.stringify(value));
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
+
+const digest = async (bytes) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
     .map((v) => v.toString(16).padStart(2, '0'))
     .join('');
+
+async function verifiedBytes(response) {
+  if (!response) return null;
+  const bytes = await response.arrayBuffer();
+  return (await digest(bytes)) === response.headers.get('X-Onlystory-SHA256')
+    ? bytes
+    : null;
+}
+
+const decode = (bytes) => JSON.parse(new TextDecoder().decode(bytes));
+
+export async function cachedDatabaseChapter(group, config) {
+  const cache = await caches.open(cacheName);
+  const base = prefix(config);
+  const [source, names] = await Promise.all([
+    cache.match(base + group),
+    cache.match(base + 'characters'),
+  ]);
+  if (!source || !names) return null;
+  const sourceBytes = await verifiedBytes(source);
+  if (!sourceBytes) return null;
+  const namesBytes = await verifiedBytes(names);
+  if (!namesBytes) return null;
+  return { source: decode(sourceBytes), names: decode(namesBytes) };
+}
+
+async function checkCharacters(cache, base, signal) {
+  const bytes = await verifiedBytes(await cache.match(base + 'characters'));
+  signal.throwIfAborted();
+  if (!bytes) return false;
+  decode(bytes);
+  return true;
+}
+
+export async function hasCachedDatabaseChapter(group, config, estimate) {
+  if (!estimate) return !!(await cachedDatabaseChapter(group, config));
+  const { signal } = estimate;
+  signal.throwIfAborted();
+  const cache = await caches.open(cacheName);
+  const base = prefix(config);
+  const sourceBytes = await verifiedBytes(await cache.match(base + group));
+  signal.throwIfAborted();
+  if (!sourceBytes) return false;
+
+  // Share only the boolean check, never the character rows or their bytes.
+  const checks = (estimate.characterChecks ??= new Map());
+  if (!checks.has(base)) checks.set(base, checkCharacters(cache, base, signal));
+  if (!(await checks.get(base))) return false;
+  decode(sourceBytes);
+  return true;
+}
+
+export async function cacheDatabasePart(id, value, config) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const hash = await digest(bytes);
   await (
     await caches.open(cacheName)
   ).put(
