@@ -8,6 +8,9 @@ import {
   selectedSceneFiles,
 } from '../media-storage';
 import { isBaImport } from './providers';
+import { baDownloadById } from './ba-catalog';
+import { baEstimateIndex } from './ba/estimate-index';
+import { estimateRevision } from './ba/estimate-revision';
 
 const PJSK_LOOKUP_BATCH = 8;
 
@@ -31,12 +34,83 @@ export interface DownloadEstimate {
   originals: boolean;
 }
 
+// On a first install no receipt or database chapter can be reused. Check
+// both cache names in one snapshot, without creating either cache.
+async function estimateUncachedBa(
+  episodes: Episode[],
+  signal: AbortSignal,
+): Promise<DownloadEstimate | undefined> {
+  if (
+    !episodes.length ||
+    episodes.some(
+      (episode) =>
+        episode.game !== 'ba' || episode.dynamicSource || episode.acquisition,
+    )
+  )
+    return;
+  let names: string[];
+  try {
+    names = await caches.keys();
+  } catch {
+    return;
+  }
+  signal.throwIfAborted();
+  if (!Array.isArray(names) || !Array.isArray(baEstimateIndex.sizes)) return;
+  for (const name of names) {
+    if (
+      typeof name !== 'string' ||
+      name.startsWith('onlystory.ba-output.') ||
+      name.startsWith('onlystory.ba-source.')
+    )
+      return;
+  }
+  const unique = new Set<number>();
+  let bytes = 0;
+  for (const episode of episodes) {
+    const entry = baDownloadById.get(episode.id);
+    if (!entry || !Array.isArray(entry.inputs) || !entry.inputs.length) return;
+    const version = baEstimateIndex.versions?.[entry.group];
+    if (
+      !version ||
+      version !== estimateRevision(entry, episode, baEstimateIndex.sizes)
+    )
+      return;
+    let total = 0;
+    for (const id of entry.inputs) {
+      const size = baEstimateIndex.sizes[id];
+      if (
+        !Number.isSafeInteger(id) ||
+        size == null ||
+        !Number.isSafeInteger(size) ||
+        size <= 0
+      )
+        return;
+      total += size;
+      if (unique.has(id)) continue;
+      unique.add(id);
+      bytes += size;
+    }
+    if (total !== entry.downloadBytes) return;
+  }
+  return {
+    bytes,
+    reusedBytes: 0,
+    files: unique.size,
+    unknownFiles: 0,
+    originals: true,
+  };
+}
+
 /** Unique pinned input bytes, checked against this device before any transfer. */
 export async function estimateDownloads(
   episodes: Episode[],
   signal: AbortSignal,
   preferences?: Preferences,
 ): Promise<DownloadEstimate> {
+  signal.throwIfAborted();
+  const uncached = await estimateUncachedBa(episodes, signal);
+  signal.throwIfAborted();
+  if (uncached) return uncached;
   const baEstimate: BaEstimate = { signal, checks: new Map() };
   const cache = await caches.open(MEDIA_CACHE);
   const unique = new Map<string, { bytes?: number; reused: boolean }>();

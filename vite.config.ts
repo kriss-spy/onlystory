@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { characterPacks } from './src/downloads/ba/character-packs.ts';
+import { baEstimatePlugin } from './scripts/ba-estimate-plugin.ts';
 import { baBundledCatalog } from './scripts/ba-bundled-catalog.ts';
 import { libraryPlugin } from './scripts/library-plugin.mjs';
 import { localPort } from './scripts/local-environment.mjs';
@@ -45,6 +46,7 @@ export default defineConfig({
   plugins: [
     react(),
     baBundledCatalog(),
+    baEstimatePlugin(),
     {
       // Ship only the character index, not the multi-megabyte source manifests.
       name: 'onlystory-ba-character-packs',

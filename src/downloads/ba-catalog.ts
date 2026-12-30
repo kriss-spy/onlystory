@@ -22,6 +22,8 @@ export interface BaRecipe {
 export interface BaDownload {
   id?: string;
   episode?: Episode;
+  group: number;
+  inputs: number[];
   recipe: string;
   sha256: string;
   bytes: number;
