@@ -7,6 +7,7 @@ export interface ReusedBaFile {
 }
 export interface BaEstimate {
   signal: AbortSignal;
+  characterChecks?: Map<string, Promise<boolean>>;
   checks: Map<string, Promise<ReusedBaFile | null>>;
 }
 export function requiredBaInputs(

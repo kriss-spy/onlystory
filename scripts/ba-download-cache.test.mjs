@@ -12,7 +12,7 @@ import {
   cachedDatabaseChapter,
 } from '../src/downloads/ba/source-cache.mjs';
 
-function cachesFixture() {
+function cachesFixture(onMatch) {
   const stores = new Map();
   globalThis.caches = {
     async open(name) {
@@ -23,6 +23,7 @@ function cachesFixture() {
           store.set(key, value.clone());
         },
         async match(key) {
+          onMatch?.(key);
           return store.get(key)?.clone();
         },
       };
@@ -156,4 +157,120 @@ test('keeps JP and global rows separate and requires a verified English source w
     ['EN'],
   );
   assert.deepEqual(await requiredBaInputs(recipe), []);
+});
+
+const newEstimate = (signal = new AbortController().signal) => ({
+  signal,
+  checks: new Map(),
+});
+
+const databaseRecipe = {
+  group: 1,
+  source: { input: 1 },
+  inputs: [{ id: 1 }],
+  outputs: [],
+};
+
+test('BA estimates share character checks by database and schema, but verify each group', async () => {
+  const reads = [];
+  const stores = cachesFixture((key) => reads.push(key));
+  const estimate = newEstimate();
+  const config = (databaseSha256, schemaSnapshot) => ({
+    input: 1,
+    schemaObject: { databaseSha256, schemaSnapshot },
+  });
+  const source = config('a', 'v1');
+  const recipe = { ...databaseRecipe, source };
+  await cacheDatabasePart('characters', { DataList: [] }, source);
+  for (const group of [1, 2, 3])
+    await cacheDatabasePart(group, { GroupId: group }, source);
+
+  const store = stores.get('onlystory.ba-source.v1');
+  const key = [...store.keys()].find((key) => key.endsWith('/3'));
+  store.set(
+    key,
+    new Response('{"GroupId":9}', { headers: store.get(key).headers }),
+  );
+  const results = await Promise.all(
+    [1, 2].map((group) => requiredBaInputs({ ...recipe, group }, estimate)),
+  );
+  assert.deepEqual(results, [[], []]);
+  for (const group of [3, 4])
+    assert.deepEqual(
+      await requiredBaInputs({ ...recipe, group }, estimate),
+      recipe.inputs,
+    );
+  assert.equal(reads.filter((key) => key.endsWith('/characters')).length, 1);
+  assert.equal(reads.length, 5);
+
+  for (const other of [config('a', 'v2'), config('b', 'v1')]) {
+    await cacheDatabasePart(1, { GroupId: 1 }, other);
+    assert.deepEqual(
+      await requiredBaInputs({ ...recipe, source: other }, estimate),
+      recipe.inputs,
+    );
+  }
+  assert.equal(reads.filter((key) => key.endsWith('/characters')).length, 3);
+});
+
+test('BA estimates and installs recheck corrupt or replaced character tables independently', async () => {
+  let reads = 0;
+  const stores = cachesFixture((key) => {
+    if (key.endsWith('/characters')) reads++;
+  });
+  const recipe = {
+    ...databaseRecipe,
+    localization: { input: 2, schema: 'gl-1.93' },
+    inputs: [{ id: 1 }, { id: 2 }],
+  };
+  for (const config of [recipe.source, recipe.localization]) {
+    await cacheDatabasePart(1, { GroupId: 1 }, config);
+    await cacheDatabasePart('characters', { DataList: [1] }, config);
+  }
+  assert.deepEqual(await requiredBaInputs(recipe, newEstimate()), []);
+  const store = stores.get('onlystory.ba-source.v1');
+  const key = [...store.keys()].find((key) => key.endsWith('/characters'));
+  store.set(
+    key,
+    new Response('{"DataList":[2]}', { headers: store.get(key).headers }),
+  );
+  assert.deepEqual((await inspectBaOutputs(recipe)).requiredInputs, [
+    { id: 1 },
+  ]);
+  const estimate = newEstimate();
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await requiredBaInputs(recipe, estimate), [{ id: 1 }]);
+  assert.equal(reads, 6);
+  await cacheDatabasePart('characters', { DataList: [2] });
+  assert.deepEqual(await requiredBaInputs(recipe, newEstimate()), []);
+});
+
+test('BA character checks honor cancellation, reject invalid JSON and allow a fresh estimate', async () => {
+  const controller = new AbortController();
+  const stores = cachesFixture((key) => {
+    if (key.endsWith('/characters')) controller.abort();
+  });
+  await cacheDatabasePart(1, { GroupId: 1 });
+  await cacheDatabasePart('characters', { DataList: [] });
+  await assert.rejects(
+    requiredBaInputs(databaseRecipe, newEstimate(controller.signal)),
+    {
+      name: 'AbortError',
+    },
+  );
+  const store = stores.get('onlystory.ba-source.v1');
+  const key = [...store.keys()].find((key) => key.endsWith('/characters'));
+  const bytes = new TextEncoder().encode('{');
+  store.set(
+    key,
+    new Response(bytes, {
+      headers: { 'X-Onlystory-SHA256': await sha256(bytes) },
+    }),
+  );
+  await assert.rejects(
+    requiredBaInputs(databaseRecipe, newEstimate()),
+    SyntaxError,
+  );
+  await cacheDatabasePart('characters', { DataList: [] });
+  assert.deepEqual(await requiredBaInputs(databaseRecipe, newEstimate()), []);
 });
