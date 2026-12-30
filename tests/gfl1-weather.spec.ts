@@ -100,7 +100,7 @@ test('GFL1 keeps both effects in phase when the viewport crosses the layer limit
   page,
   context,
 }) => {
-  await page.setContent(`<div class="stage gfl1-stage" style="height:459px">
+  await page.setContent(`<div class="stage gfl1-stage" style="width:100vw;height:100vh">
     <div class="gfl1-sparks"></div><div class="gfl1-snow"></div></div>`);
   await page.addStyleTag({ path: 'src/styles.css' });
   await page.evaluate(async () => {
@@ -118,7 +118,17 @@ test('GFL1 keeps both effects in phase when the viewport crosses the layer limit
     [1920, 1080, 1, true],
     [1921, 1080, 1, false],
     [1280, 1081, 1, false],
+    [1440, 840, 1.25, true],
+    [1280, 720, 1.5, false],
+    [1152, 660, 1.5, true],
+    [1280, 720, 2, false],
+    [860, 430, 2, true],
+    [844, 390, 2, true],
+    [390, 844, 2, true],
+    [400, 844, 2, true],
+    [400, 845, 2, false],
     [390, 844, 3, false],
+    [3840, 2160, 1, false],
     [1280, 720, 1, true],
   ] as const) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -138,7 +148,7 @@ test('GFL1 keeps both effects in phase when the viewport crosses the layer limit
         };
       }),
     );
-    expect(positions).toEqual(
+    expect(positions, `${width}x${height} @${deviceScaleFactor}`).toEqual(
       expect.arrayContaining(
         layers.map(({ dx, dy }) => ({
           time: 2000,
@@ -146,5 +156,25 @@ test('GFL1 keeps both effects in phase when the viewport crosses the layer limit
         })),
       ),
     );
+    if (composite) {
+      for (const { effect, layers } of effects) {
+        const pixels = await page.locator(`.gfl1-${effect}`).evaluate((node) =>
+          ['::before', '::after'].reduce((sum, pseudo) => {
+            const style = getComputedStyle(node, pseudo);
+            return (
+              sum +
+              Math.ceil(parseFloat(style.width) * devicePixelRatio) *
+                Math.ceil(parseFloat(style.height) * devicePixelRatio)
+            );
+          }, 0),
+        );
+        const budget = layers.reduce(
+          (sum, { dx, dy }) =>
+            sum + (1920 + Math.abs(dx)) * (1080 + Math.abs(dy)),
+          0,
+        );
+        expect(pixels).toBeLessThanOrEqual(budget);
+      }
+    }
   }
 });
