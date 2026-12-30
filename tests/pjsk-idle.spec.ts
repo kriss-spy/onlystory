@@ -25,12 +25,37 @@ async function loadScene(page: Page, background?: string) {
       curtain: { color: 'white', alpha: 0.25, wipe: 'right' },
     };
     const rain = { ...room, scenarioEffects: ['rain_07'] };
+    const texture =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="purple"/></svg>',
+      );
+    const overlay = (...scenarioEffects: string[]) => ({
+      ...room,
+      scenarioEffects,
+    });
+    const states = {
+      room,
+      wipe,
+      rain,
+      blackout: overlay('black_out_02'),
+      eyelids: overlay('eye_close_quick_01'),
+      mask: overlay('mask', 'shade'),
+      closing: overlay('eye_close'),
+      snow: overlay('black_out_02', 'snow'),
+    };
     const program = {
       sourceCommands: 1,
       media: {
         models: {},
         music: {},
         sounds: {},
+        effectAssets: {
+          mask: { kind: 'image', textures: [texture] },
+          shade: { kind: 'vignette', textures: [texture] },
+          eye_close: { kind: 'eye', textures: [texture] },
+          snow: { kind: 'snow', textures: [texture] },
+        },
         backgrounds: {
           room:
             url ??
@@ -40,7 +65,7 @@ async function loadScene(page: Page, background?: string) {
               ),
         },
       },
-      steps: [room, wipe, rain].map((state, index) => ({
+      steps: Object.values(states).map((state, index) => ({
         index,
         before: room,
         after: state,
@@ -61,7 +86,13 @@ async function loadScene(page: Page, background?: string) {
       console.error,
       () => {},
     );
-    const probe = Object.assign(window, { player, renders: 0 });
+    const probe = Object.assign(window, {
+      player,
+      renders: 0,
+      seek: (name: string) =>
+        player.show(Object.keys(states).indexOf(name), true, true),
+      polling: () => player.app.renderer.plugins.interaction.useSystemTicker,
+    });
     player.app.renderer.on('postrender', () => probe.renders++);
     await player.show(0, true, false);
   }, background);
@@ -69,11 +100,53 @@ async function loadScene(page: Page, background?: string) {
 
 async function settledFrame(page: Page) {
   await page.waitForFunction(() => !(window as any).player.app.ticker.started);
+  expect(await page.evaluate(() => (window as any).polling())).toBe(false);
   const renders = await page.evaluate(() => (window as any).renders);
   const frame = await page.locator('canvas').screenshot();
   expect(await page.evaluate(() => (window as any).renders)).toBe(renders);
   return frame;
 }
+
+test('static overlays sleep after their last frame and moving sprites wake', async ({
+  page,
+}) => {
+  await loadScene(page);
+  const room = await settledFrame(page);
+  const seek = (name: string) =>
+    page.evaluate((n) => (window as any).seek(n), name);
+  await seek('blackout');
+  const blackout = await settledFrame(page);
+  expect(blackout.equals(room)).toBe(false);
+  await seek('eyelids');
+  const eye = await settledFrame(page);
+  expect(eye.equals(room)).toBe(false);
+  expect(eye.equals(blackout)).toBe(false);
+  await seek('mask');
+  const mask = await settledFrame(page);
+  expect(mask.equals(room)).toBe(false);
+  // The eye sprite fades to the same opaque texture as the static mask.
+  const before = await page.evaluate(() => (window as any).renders);
+  await seek('closing');
+  expect((await settledFrame(page)).equals(mask)).toBe(true);
+  expect(await page.evaluate(() => (window as any).renders)).toBeGreaterThan(
+    before + 1,
+  );
+
+  await seek('snow');
+  const reduced = (value: boolean) =>
+    page.evaluate((v) => (window as any).player.configure(1, 1, v), value);
+  await reduced(true);
+  const still = await settledFrame(page);
+  expect(still.equals(blackout)).toBe(false);
+  await reduced(false);
+  const canvas = page.locator('canvas');
+  const moving = await canvas.screenshot();
+  expect(moving.equals(await canvas.screenshot())).toBe(false);
+  expect(await page.evaluate(() => (window as any).polling())).toBe(true);
+  await seek('blackout');
+  expect((await settledFrame(page)).equals(blackout)).toBe(true);
+  await page.evaluate(() => (window as any).player.dispose());
+});
 
 test('static PJSK frames survive transitions, rain, seeks and resize', async ({
   page,
