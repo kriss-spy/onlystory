@@ -96,3 +96,40 @@ test('GFL1 loads transmission sprites once per call and releases them on return'
   }, urls);
   expect(released).toEqual(['rejected', 'rejected']);
 });
+
+test('GFL1 scan follows the cropped screen through resize, wrap and reduced motion', async ({
+  page,
+}) => {
+  await page.setContent(`<div class="gfl1-transmission-screen">
+    <span class="gfl1-transmission-scan"></span></div>`);
+  await page.addStyleTag({ path: 'src/styles.css' });
+  const scan = page.locator('.gfl1-transmission-scan');
+  const position = (time?: number) =>
+    scan.evaluate((line, time) => {
+      if (time !== undefined) {
+        const animation = line.getAnimations()[0];
+        animation.pause();
+        animation.currentTime = time;
+      }
+      const screen = line.parentElement!.getBoundingClientRect();
+      return (line.getBoundingClientRect().top - screen.top) / screen.height;
+    }, time);
+
+  await expect(scan).toHaveCSS('height', '2px');
+  expect(await position(0)).toBeCloseTo(-0.02, 3);
+  expect(await position(1000)).toBeCloseTo(0.24, 3);
+  const layoutTop = await scan.evaluate((line) => getComputedStyle(line).top);
+  expect(await position(3000)).toBeCloseTo(0.76, 3);
+  await expect(scan).toHaveCSS('top', layoutTop);
+  await page.setViewportSize({ width: 1921, height: 1080 });
+  expect(await position()).toBeCloseTo(0.76, 3);
+  await expect(scan).toHaveCSS('transform', 'none');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await position()).toBeCloseTo(0.76, 3);
+  await expect(scan).not.toHaveCSS('transform', 'none');
+  expect(await position(4000)).toBeCloseTo(-0.02, 3);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(scan).toHaveCSS('animation-name', 'none');
+  expect(await position()).toBeCloseTo(0.32, 3);
+});
