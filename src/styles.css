@@ -2853,9 +2853,27 @@ input.reader-progress {
     top: 102%;
   }
 }
+/* Chrome also composites the overlay above the line. Limit that layer to
+   8.3 megapixels and keep the animation name through resizes. */
+@media (max-width: 1920px) and (max-height: 1080px) and (max-resolution: 2dppx),
+  (max-width: 900px) and (max-height: 1000px) and (max-resolution: 3dppx) {
+  @supports (height: 1cqh) {
+    .gfl1-transmission-screen {
+      container-type: size;
+    }
+    /* Offset the 32% resting position to reach -2% and 102% of the screen. */
+    @keyframes gfl1-transmission-scan {
+      from {
+        transform: translateY(-34cqh);
+      }
+      to {
+        transform: translateY(70cqh);
+      }
+    }
+  }
+}
 .gfl1-static .gfl1-transmission-scan {
   animation: none;
-  top: 32%;
 }
 @media (max-width: 760px) {
   .gfl1-transmission-shell {
