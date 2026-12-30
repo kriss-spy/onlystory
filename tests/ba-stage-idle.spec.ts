@@ -179,3 +179,128 @@ test('a late image decode cannot restart a disposed stage or affect its replacem
   );
   expect(result).toEqual({ host: 'next scene', characters: 'next', frames: 0 });
 });
+
+test('frozen actor and signal pixels remain visible between draws', async ({
+  page,
+}) => {
+  const probe = await page.evaluateHandle(
+    async ({ assets, state }) => {
+      const module = '/src/playback/ba/stage.ts';
+      const { BaStage } = await import(module);
+      const spineModule =
+        '/node_modules/@esotericsoftware/spine-webgl/dist/index.js';
+      const spine = await import(spineModule);
+      const host = document.querySelector('div')!;
+      host.style.position = 'relative';
+      const stage = new BaStage(host, assets);
+      await stage.prepare();
+      for (const canvas of host.querySelectorAll('canvas')) {
+        canvas.style.cssText = 'position:absolute;inset:0';
+      }
+
+      // Render a single textured region without a private skeleton or atlas.
+      const atlas = new spine.TextureAtlas(
+        'red.png\nsize: 8, 8\nfilter: Linear, Linear\nred\nbounds: 0, 0, 8, 8\n',
+      );
+      const texture = document.createElement('canvas');
+      texture.width = texture.height = 8;
+      const ctx = texture.getContext('2d')!;
+      ctx.fillStyle = 'red';
+      ctx.fillRect(0, 0, 8, 8);
+      atlas.pages[0].setTexture(new spine.GLTexture(stage.context, texture));
+      const data = new spine.SkeletonJson(
+        new spine.AtlasAttachmentLoader(atlas),
+      ).readSkeletonData({
+        skeleton: { width: 540, height: 1080 },
+        bones: [{ name: 'root' }],
+        slots: [{ name: 'body', bone: 'root', attachment: 'red' }],
+        skins: [
+          {
+            name: 'default',
+            attachments: {
+              body: { red: { width: 500, height: 1080, y: 540 } },
+            },
+          },
+        ],
+      });
+      const skeleton = new spine.Skeleton(data);
+      const animation = new spine.AnimationState(
+        new spine.AnimationStateData(data),
+      );
+      stage.models.set('demo', {
+        skeleton,
+        animation,
+        atlas,
+        face: '',
+        blink: 5,
+      });
+      stage.assets.characters.demo = { model: 'demo' };
+      const actor = {
+        name: 'demo',
+        face: '',
+        visible: true,
+        position: 3,
+        action: '',
+      };
+      let draws = 0;
+      const draw = stage.renderer.drawSkeleton.bind(stage.renderer);
+      stage.renderer.drawSkeleton = (...args: unknown[]) => {
+        draws++;
+        draw(...args);
+      };
+      const settle = async () => {
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+        return draws;
+      };
+      stage.configure(true);
+      stage.show(state, true);
+      await settle();
+      return {
+        stage,
+        settle,
+        show(signal: boolean) {
+          stage.show(
+            { ...state, actors: { demo: { ...actor, signal } } },
+            true,
+          );
+        },
+      };
+    },
+    { assets, state: initialBaState() },
+  );
+
+  // Compare the composited canvas. WebGL may discard the drawing buffer
+  // after presenting it, so a later readPixels() can return transparent black.
+  const screenshot = () => page.locator('body > div').screenshot();
+  const empty = await screenshot();
+  let previous = empty;
+  for (const signal of [false, true]) {
+    const count = await probe.evaluate(({ show, settle }, signal) => {
+      show(signal);
+      return settle();
+    }, signal);
+    expect(count).toBe(signal ? 2 : 1);
+    const shown = await screenshot();
+    expect(shown.equals(empty)).toBe(false);
+    if (signal) expect(shown.equals(previous)).toBe(false);
+    previous = shown;
+    expect(await probe.evaluate(({ settle }) => settle())).toBe(count);
+    expect((await screenshot()).equals(shown)).toBe(true);
+  }
+  const moving = await probe.evaluate(({ stage, settle }) => {
+    stage.configure(false);
+    return settle();
+  });
+  expect(moving).toBeGreaterThan(3);
+  const frozen = await probe.evaluate(({ stage, settle }) => {
+    stage.configure(true);
+    return settle();
+  });
+  expect(
+    await probe.evaluate(({ stage, settle }) => {
+      stage.configure(true, 90);
+      return settle();
+    }),
+  ).toBe(frozen);
+  await probe.evaluate(({ stage }) => stage.dispose());
+});

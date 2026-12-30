@@ -105,7 +105,7 @@ async function setup() {
   data.width = data.height = 100;
   vi.spyOn(SkeletonBinary.prototype, 'readSkeletonData').mockReturnValue(data);
   const model = { name: 'test', atlas: '', skeleton: '', pages: [] };
-  const host = element();
+  const host = Object.assign(new EventTarget(), element());
   const stage = new BaStage(host as unknown as HTMLDivElement, {
     version: 1,
     gameVersion: 'test',
@@ -153,23 +153,32 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
-  'restarts the Spine background from idle and stops on a still (reduced %s)',
-  async (reduced) => {
-    const { stage, frames, tick } = await setup();
-    stage.configure(reduced);
-    stage.show(initialBaState());
-    tick();
-    expect(frames.size).toBe(0);
-    stage.show({ ...initialBaState(), background: 1 });
-    tick(3);
-    expect(stage.diagnostics.spineBackground?.frames).toBe(3);
-    stage.show(initialBaState());
-    tick();
-    expect(frames.size).toBe(0);
-    stage.dispose();
-  },
-);
+it('freezes and resumes a Spine background without another show', async () => {
+  const { stage, frames, tick, resize, host } = await setup();
+  stage.show(initialBaState());
+  tick();
+  expect(frames.size).toBe(0);
+  stage.configure(true);
+  stage.show({ ...initialBaState(), background: 1 });
+  tick();
+  expect(stage.diagnostics.spineBackground?.frames).toBe(1);
+  expect(frames.size).toBe(0);
+  resize();
+  tick();
+  expect(stage.diagnostics.spineBackground?.frames).toBe(2);
+  expect(frames.size).toBe(0);
+  host.dispatchEvent(new Event('webglcontextrestored'));
+  tick();
+  expect(stage.diagnostics.spineBackground?.frames).toBe(3);
+  expect(frames.size).toBe(0);
+  stage.configure(false);
+  tick(3);
+  expect(stage.diagnostics.spineBackground?.frames).toBe(6);
+  stage.show(initialBaState());
+  tick();
+  expect(frames.size).toBe(0);
+  stage.dispose();
+});
 
 it('keeps shaking until the last transform reset', async () => {
   const { stage, frames, tick, canvas } = await setup();
@@ -182,34 +191,38 @@ it('keeps shaking until the last transform reset', async () => {
   stage.dispose();
 });
 
-it('restarts for an actor, draws its exit, then clears all three layers once more', async () => {
-  const { stage, frames, tick } = await setup();
-  stage.show(initialBaState());
-  tick();
-  const row = {
-    row: 1,
-    ScriptKr: '3;test;',
-    TextJp: '',
-    BGName: 0,
-    BGMId: 0,
-    Sound: '',
-    Transition: 0,
-    BGEffect: 0,
-  };
-  const visible = applyBaRow(initialBaState(), row);
-  stage.show(visible);
-  tick(2);
-  expect(drawSkeleton).toHaveBeenCalledTimes(2);
-  stage.show(applyBaRow(visible, { ...row, ScriptKr: '#3;d' }));
-  tick(14);
-  expect(drawSkeleton).toHaveBeenCalledTimes(16);
-  tick();
-  expect(frames.size).toBe(0);
-  expect(clear.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
-    drawSkeleton.mock.invocationCallOrder.at(-1)!,
-  );
-  expect(clearRect.mock.invocationCallOrder.at(-2)).toBeGreaterThan(
-    drawSkeleton.mock.invocationCallOrder.at(-1)!,
-  );
-  stage.dispose();
-});
+it.each([false, true])(
+  'draws an actor exit and clears all three layers (reduced %s)',
+  async (reduced) => {
+    const { stage, frames, tick } = await setup();
+    stage.show(initialBaState());
+    tick();
+    const row = {
+      row: 1,
+      ScriptKr: '3;test;',
+      TextJp: '',
+      BGName: 0,
+      BGMId: 0,
+      Sound: '',
+      Transition: 0,
+      BGEffect: 0,
+    };
+    const visible = applyBaRow(initialBaState(), row);
+    stage.show(visible);
+    tick(2);
+    expect(drawSkeleton).toHaveBeenCalledTimes(2);
+    stage.show(applyBaRow(visible, { ...row, ScriptKr: '#3;d' }));
+    stage.configure(reduced);
+    tick(14);
+    expect(drawSkeleton).toHaveBeenCalledTimes(16);
+    tick();
+    expect(frames.size).toBe(0);
+    expect(clear.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
+      drawSkeleton.mock.invocationCallOrder.at(-1)!,
+    );
+    expect(clearRect.mock.invocationCallOrder.at(-2)).toBeGreaterThan(
+      drawSkeleton.mock.invocationCallOrder.at(-1)!,
+    );
+    stage.dispose();
+  },
+);
