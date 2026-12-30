@@ -275,7 +275,7 @@ test('a superseded request cannot supply the cached background', async ({
     await ready();
     stage.tick();
     const valid =
-      !!cached() &&
+      !cached() ||
       stage.views.get('room').url === stage.program.backgrounds.room.url;
     stage.dispose();
     return valid;

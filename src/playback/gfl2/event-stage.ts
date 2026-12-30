@@ -69,10 +69,7 @@ export class EventStage {
   private world = new Container();
   private releaseBackdrop?: () => void;
   private views = new Map<string, View>();
-  private pending = new Map<
-    string,
-    { controller: AbortController; url: string }
-  >();
+  private pending = new Map<string, AbortController>();
   private wanted = new Set<string>();
   private observer: ResizeObserver;
   private animations = new Set<{
@@ -153,7 +150,7 @@ export class EventStage {
     if (changed && this.state) {
       for (const layer of this.state.layers)
         if (layer.kind === 'character') {
-          this.pending.get(layer.id)?.controller.abort();
+          this.pending.get(layer.id)?.abort();
           this.pending.delete(layer.id);
           this.remove(layer.id);
         }
@@ -183,7 +180,7 @@ export class EventStage {
         .filter((layer) => layer.kind !== 'particle')
         .map((layer) => layer.id),
     );
-    for (const [id, { controller }] of this.pending)
+    for (const [id, controller] of this.pending)
       if (!this.wanted.has(id)) {
         controller.abort();
         this.pending.delete(id);
@@ -223,13 +220,7 @@ export class EventStage {
       if (old && old.url !== url) this.remove(layer.id);
       const view = this.views.get(layer.id);
       if (view) this.apply(view, layer, this.instant);
-      else {
-        // A delayed image may have the same layer ID as its replacement.
-        const request = this.pending.get(layer.id);
-        if (request?.url === url) continue;
-        request?.controller.abort();
-        void this.create(layer, url);
-      }
+      else if (!this.pending.has(layer.id)) void this.create(layer, url);
     }
   }
 
@@ -244,7 +235,7 @@ export class EventStage {
 
   private async create(layer: VisualLayer, url: string) {
     const controller = new AbortController();
-    this.pending.set(layer.id, { controller, url });
+    this.pending.set(layer.id, controller);
     let release = () => {};
     let visual: Sprite | Live2DModel | undefined;
     try {
@@ -335,7 +326,7 @@ export class EventStage {
       visual?.destroy({ children: true, texture: true, baseTexture: true });
       release();
     } finally {
-      if (this.pending.get(layer.id)?.controller === controller)
+      if (this.pending.get(layer.id) === controller)
         this.pending.delete(layer.id);
     }
   }
@@ -664,6 +655,7 @@ export class EventStage {
       !bottom.motion &&
       !bottom.layer.effect &&
       bottom.root.alpha > 0 &&
+      bottom.url === this.asset(bottom.layer)?.url &&
       bottom.visual instanceof Sprite &&
       bottom.visual.texture.valid &&
       bottom.visual.texture.baseTexture.resource instanceof ImageResource
@@ -823,7 +815,7 @@ export class EventStage {
     this.clearBackdrop();
     this.app.view.removeEventListener('webglcontextrestored', this.wake);
     this.observer.disconnect();
-    for (const { controller } of this.pending.values()) controller.abort();
+    for (const controller of this.pending.values()) controller.abort();
     for (const id of this.views.keys()) this.remove(id);
     this.app.destroy(true, { children: true });
   }
