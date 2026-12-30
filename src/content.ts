@@ -6,6 +6,7 @@ import sceneImport from './generated/gfl2-scenes.json';
 import packageImport from './generated/gfl2-packages.json';
 import { baCollectionId, withBaTitles } from './ba-search';
 import { russianPack } from './downloads/ba/russian';
+import { unpackBaCatalog, type BaCatalog } from './ba-catalog-assets';
 import baImport from './generated/ba-stories.json';
 import { reconcileLiveAudio } from './playback/ba/live-media';
 import { decodeBaChapter } from './playback/ba/text';
@@ -160,7 +161,7 @@ function eventEpisodes(
   }));
 }
 export const realEpisodes: Episode[] = [
-  ...(baImport as Episode[]),
+  ...unpackBaCatalog(baImport as BaCatalog),
   ...(fullEvent
     ? eventEpisodes(
         fullEvent,
