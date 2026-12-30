@@ -1,3 +1,4 @@
+import { SceneFrameRate } from '../scene-frame-rate';
 import { BaOverlays } from './overlays';
 import {
   AnimationState,
@@ -29,6 +30,7 @@ interface Model {
 const position = [-0.5, -7 / 24, -1 / 6, 0, 1 / 6, 7 / 24];
 
 export class BaStage {
+  readonly frameRate = new SceneFrameRate();
   private context: ManagedWebGLRenderingContext;
   private renderer: SceneRenderer;
   private canvas = document.createElement('canvas');
@@ -226,6 +228,7 @@ export class BaStage {
     this.wake();
   }
   private wake() {
+    this.frameRate.refresh();
     if (this.disposed || this.frame !== undefined) return;
     // Time spent reading a still frame isn't part of the next animation.
     this.lastTime = performance.now();
@@ -517,14 +520,20 @@ export class BaStage {
     const delta = Math.min(0.05, Math.max(0, (time - this.lastTime) / 1000));
     this.lastTime = time;
     this.clock += delta;
-    const drewBackground = this.spineBackground?.draw(delta, this.reduced);
     const ratio = Math.min(2, devicePixelRatio || 1);
     const cw = Math.max(1, this.host.clientWidth);
     const ch = Math.max(1, this.host.clientHeight);
-    if (
+    const resized =
       this.canvas.width !== Math.round(cw * ratio) ||
-      this.canvas.height !== Math.round(ch * ratio)
-    ) {
+      this.canvas.height !== Math.round(ch * ratio);
+    // Resizing clears the drawing buffers, even before ResizeObserver runs.
+    const paint = resized || this.frameRate.shouldDraw();
+    const drewBackground = this.spineBackground?.draw(
+      delta,
+      this.reduced,
+      paint,
+    );
+    if (resized) {
       this.canvas.width = Math.round(cw * ratio);
       this.canvas.height = Math.round(ch * ratio);
       this.signalCanvas.width = this.canvas.width;
@@ -533,12 +542,14 @@ export class BaStage {
       this.whiteCanvas.height = this.canvas.height;
     }
     const width = (1080 * cw) / ch;
-    this.context.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    this.renderer.camera.setViewport(width, 1080);
-    this.renderer.camera.position.set(width / 2, 540, 0);
-    this.renderer.camera.update();
-    this.context.gl.clearColor(0, 0, 0, 0);
-    this.context.gl.clear(this.context.gl.COLOR_BUFFER_BIT);
+    if (paint) {
+      this.context.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      this.renderer.camera.setViewport(width, 1080);
+      this.renderer.camera.position.set(width / 2, 540, 0);
+      this.renderer.camera.update();
+      this.context.gl.clearColor(0, 0, 0, 0);
+      this.context.gl.clear(this.context.gl.COLOR_BUFFER_BIT);
+    }
     if (this.state) {
       const actors = Object.values(this.state.actors)
         .filter((a) => a.visible && !this.assets.characters[a.name]?.invisible)
@@ -570,6 +581,7 @@ export class BaStage {
         }
         model.animation.update(this.reduced ? 0 : delta);
         model.animation.apply(model.skeleton);
+        if (!paint) return;
         const root = model.skeleton.bones[0];
         const rotation = root.rotation;
         if (actor.action.startsWith('falldown')) {
@@ -598,6 +610,13 @@ export class BaStage {
         );
         root.rotation = rotation;
       };
+      if (!paint) {
+        // Advance each track once, including exits. The next painted frame
+        // will clear all layers before deciding whether to go idle.
+        for (const actor of actors) drawActor(actor);
+        this.frame = requestAnimationFrame(this.draw);
+        return;
+      }
       const signalActors = actors.filter(
         (a) =>
           !a.whiteSilhouette &&

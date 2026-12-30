@@ -288,6 +288,67 @@ test('static PJSK frames survive transitions, rain, seeks and resize', async ({
   await page.evaluate(() => (window as any).player.dispose());
 });
 
+test('unfocused PJSK rain draws at low frequency and resumes on the next tick', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await loadScene(page);
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await page.evaluate(async () => {
+    const { player } = window as any;
+    document.hasFocus = () => false;
+    await player.show(2, true, true);
+    // Exercise the real Live2D clock and Pixi render path without private art.
+    const module = '/src/playback/gfl2/resources.ts';
+    const { Live2DModel } = await (await import(module)).loadLive2D();
+    const model = player.actors.addChild(new Live2DModel());
+    const steps: number[] = [];
+    model.internalModel = {
+      update: (dt: number) => steps.push(dt),
+      updateWebGLContext() {},
+      updateTransform() {},
+      draw() {},
+      destroy() {},
+    };
+    player.models.set('test', {
+      model,
+      hologram: { uniforms: {} },
+      monitor: { uniforms: {} },
+    });
+    Object.assign(window, { steps });
+  });
+  const renders = () => page.evaluate(() => (window as any).renders);
+  const start = await renders();
+  await page.clock.runFor(1000);
+  const before = await renders();
+  await page.evaluate(() => {
+    const { player, steps } = window as any;
+    steps.length = 0;
+    player.frameRate.limitWhenUnfocused = true;
+  });
+  await page.clock.runFor(1000);
+  const after = await renders();
+  expect(before - start).toBeGreaterThan(50);
+  expect(after - before).toBe(2);
+  await page.evaluate(() => {
+    document.hasFocus = () => true;
+  });
+  await page.clock.runFor(16);
+  expect(await renders()).toBe(after + 1);
+  const steps: number[] = await page.evaluate(() => (window as any).steps);
+  expect(steps.length).toBeGreaterThan(60);
+  expect(Math.max(...steps)).toBeLessThan(20);
+  await page.evaluate(async () => {
+    const { player } = window as any;
+    player.models.delete('test');
+    document.hasFocus = () => false;
+    await player.show(0, true, true);
+  });
+  await page.clock.runFor(1000);
+  expect(await renders()).toBe(after + 2);
+  await page.evaluate(() => (window as any).player.dispose());
+});
+
 test('static PJSK repaints after context restoration and tab return', async ({
   page,
 }) => {

@@ -456,3 +456,60 @@ test('loops, effects and character layers stay active until disposed', async ({
   });
   expect(errors).toEqual([]);
 });
+
+test('unfocused GFL2 draws less while motion and timers continue', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const probe = await setup(page);
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const scene = await probe.evaluateHandle(({ stage, room, sample }) => {
+    document.hasFocus = () => false;
+    stage.show(
+      {
+        layers: [
+          {
+            ...room,
+            tween: {
+              type: 'ShakePosition',
+              args: { x: 10 },
+              loop: 0,
+              sourceRow: 2,
+            },
+          },
+        ],
+      },
+      false,
+    );
+    let timers = 0;
+    const interval = setInterval(() => timers++, 100);
+    const x = new Set<number>();
+    stage.app.ticker.add(() => x.add(stage.views.get('room').root.x));
+    return { stage, sample, x, interval, timers: () => timers };
+  });
+  const renders = () => scene.evaluate((p) => p.sample().renders);
+  const start = await renders();
+  await page.clock.runFor(1000);
+  const before = await renders();
+  await scene.evaluate(({ stage, x }) => {
+    x.clear();
+    stage.frameRate.limitWhenUnfocused = true;
+  });
+  await page.clock.runFor(1000);
+  const after = await renders();
+  expect(before - start).toBeGreaterThan(50);
+  expect(after - before).toBe(2);
+  expect(await scene.evaluate((p) => p.x.size)).toBeGreaterThan(50);
+  expect(await scene.evaluate((p) => p.timers())).toBe(20);
+  await scene.evaluate(() => {
+    document.hasFocus = () => true;
+  });
+  await page.clock.runFor(16);
+  expect(await renders()).toBe(after + 1);
+  await scene.evaluate(({ stage, interval }) => {
+    clearInterval(interval);
+    stage.dispose();
+  });
+  await page.clock.runFor(1000);
+  expect(await renders()).toBe(after + 1);
+});

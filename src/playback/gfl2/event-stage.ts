@@ -9,6 +9,7 @@ import {
   Ticker,
   filters,
 } from 'pixi.js';
+import { advanceLive2D, pixiFrameRate } from '../pixi-frame-rate';
 import type { Live2DModel } from 'pixi-live2d-display/cubism4';
 import type {
   CharacterAsset,
@@ -96,6 +97,7 @@ class GraphicLayer extends Container {
 }
 
 export class EventStage {
+  readonly frameRate;
   private app: Application;
   private world = new Container();
   private releaseBackdrop?: () => void;
@@ -141,6 +143,10 @@ export class EventStage {
     host.append(this.app.view as HTMLCanvasElement);
     this.world.sortableChildren = true;
     this.app.stage.addChild(this.world);
+    this.frameRate = pixiFrameRate(this.app, () => {
+      for (const { root, visual } of this.views.values())
+        if (root.alpha > 0 && 'autoUpdate' in visual) advanceLive2D(visual);
+    });
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();

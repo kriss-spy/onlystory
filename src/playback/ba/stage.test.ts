@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   Animation,
+  AnimationState,
   BoneData,
   SkeletonBinary,
   SkeletonData,
@@ -123,6 +124,42 @@ async function setup() {
   await stage.prepare();
   return { stage, frames, tick, host, canvas, resize, disconnect };
 }
+
+it('limits unfocused Spine draws without slowing the scene clock', async () => {
+  const { stage, frames, tick, host, canvas, resize } = await setup();
+  let focused = false;
+  document.hasFocus = () => focused;
+  const update = vi.spyOn(AnimationState.prototype, 'update');
+  stage.show({ ...initialBaState(), background: 1 });
+  tick(26);
+  expect(drawSkeleton).toHaveBeenCalledTimes(26);
+  stage.frameRate.limitWhenUnfocused = true;
+  for (let cycle = 0; cycle < 2; cycle++) {
+    focused = false;
+    drawSkeleton.mockClear();
+    update.mockClear();
+    tick(26);
+    expect(update).toHaveBeenCalledTimes(26);
+    expect(drawSkeleton).toHaveBeenCalledTimes(2);
+    focused = true;
+    tick();
+    expect(drawSkeleton).toHaveBeenCalledTimes(3);
+    expect(update).toHaveBeenLastCalledWith(0.041);
+  }
+  focused = false;
+  tick(2);
+  host.clientWidth = 800;
+  resize();
+  tick();
+  expect(canvas.width).toBe(800);
+  stage.show(initialBaState());
+  tick();
+  expect(frames.size).toBe(0);
+  stage.show({ ...initialBaState(), background: 1 });
+  tick(2);
+  stage.dispose();
+  expect(frames.size).toBe(0);
+});
 
 it.each([false, true])(
   'sleeps after clearing static layers and wakes once per resize or show (reduced %s)',

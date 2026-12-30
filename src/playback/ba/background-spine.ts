@@ -167,7 +167,7 @@ export class BaSpineBackground {
     context.drawImage(this.canvas, 0, 0);
     return frame;
   }
-  draw(delta: number, reduced: boolean) {
+  draw(delta: number, reduced: boolean, paint = true) {
     const model = this.models.get(this.active);
     if (!model || this.disposed) return false;
     const width = Math.max(1, this.host.clientWidth),
@@ -212,6 +212,7 @@ export class BaSpineBackground {
     model.animation.apply(model.skeleton);
     model.skeleton.update(reduced ? 0 : delta);
     model.skeleton.updateWorldTransform(Physics.update);
+    if (!paint) return true;
     this.context.gl.clearColor(0, 0, 0, 0);
     this.context.gl.clear(this.context.gl.COLOR_BUFFER_BIT);
     this.renderer.begin();

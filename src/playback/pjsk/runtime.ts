@@ -10,6 +10,7 @@ import {
   Rectangle,
   BLEND_MODES,
 } from 'pixi.js';
+import { advanceLive2D, pixiFrameRate } from '../pixi-frame-rate';
 import '../pixi-csp';
 import type {
   Live2DModel,
@@ -47,6 +48,7 @@ interface Playing {
 type EffectKind = NonNullable<Program['media']['effectAssets']>[string]['kind'];
 
 export class PjskPlayer {
+  readonly frameRate;
   private app: Application;
   private world = new Container();
   private actors = new Container();
@@ -134,6 +136,13 @@ export class PjskPlayer {
     this.videoLayer.visible = false;
     this.world.addChild(this.scene, this.curtain, this.videoLayer);
     this.app.stage.addChild(this.world);
+    this.frameRate = pixiFrameRate(
+      this.app,
+      () => {
+        for (const { model } of this.models.values()) advanceLive2D(model);
+      },
+      () => !!this.activeVideo,
+    );
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
@@ -173,6 +182,7 @@ export class PjskPlayer {
       for (const filter of [view.color, view.hologram, view.blur])
         filter.resolution = resolution;
     this.app.renderer.resize(w, h);
+    this.frameRate.refresh();
     this.world.scale.set(scale);
     this.world.position.set((w - 1280 * scale) / 2, (h - 720 * scale) / 2);
     this.wake();
@@ -935,6 +945,7 @@ export class PjskPlayer {
   ) {
     signal.throwIfAborted();
     this.wake();
+    this.frameRate.refresh();
     const previous = this.state;
     this.state = state;
     const texture = this.textures.get(state.background);

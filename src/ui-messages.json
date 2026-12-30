@@ -67,6 +67,10 @@
     "zh-CN": "减少场景动态",
     "ja": "シーンの動きを抑える"
   },
+  "Lower the scene frame rate when the window loses focus": {
+    "zh-CN": "窗口失去焦点时降低场景帧率",
+    "ja": "ウィンドウが非アクティブなときにシーンのフレームレートを下げる"
+  },
   "Dialogue opacity": {
     "zh-CN": "对话框不透明度",
     "ja": "会話欄の不透明度"

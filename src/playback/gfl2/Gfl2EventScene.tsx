@@ -123,6 +123,10 @@ export default function Gfl2EventScene({
     };
   }, [program]);
   useEffect(() => {
+    const stage = players.current?.stage;
+    if (stage) stage.frameRate.limitWhenUnfocused = p.limitUnfocusedFps;
+  }, [program, p.limitUnfocusedFps]);
+  useEffect(() => {
     const player = players.current;
     const state = timeline[index];
     if (!player || !state) return;
