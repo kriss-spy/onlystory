@@ -1,8 +1,5 @@
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
 import type { Plugin } from 'vite';
-import catalog from '../src/downloads/ba/catalog.json' with { type: 'json' };
 
 // A clean build has no private imports. The pinned download recipes contain
 // the same episode metadata, including the URLs used by older installations.
@@ -11,24 +8,17 @@ export function baBundledCatalog(): Plugin {
   return {
     name: 'onlystory-ba-bundled-catalog',
     enforce: 'pre',
-    load(id) {
+    async load(id) {
+      if (id.endsWith('/scripts/ba-bundled-data.ts')) {
+        const { baEstimateIndex } = await import('./ba-bundled-data.ts');
+        return `export const baEstimateIndex = ${JSON.stringify(baEstimateIndex)};`;
+      }
       if (!id.endsWith('/src/generated/ba-stories.json')) return;
+      const { bundledEpisodes } = await import('./ba-bundled-data.ts');
       const episodes: { id: string }[] = JSON.parse(readFileSync(id, 'utf8'));
       const known = new Set(episodes.map((episode) => episode.id));
-      for (const entry of catalog) {
-        if (known.has(entry.id)) continue;
-        const file = new URL(
-          '../src/downloads/ba/recipes/' + entry.recipe,
-          import.meta.url,
-        );
-        const bytes = readFileSync(file);
-        if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256)
-          throw Error('Invalid Blue Archive recipe: ' + entry.recipe);
-        const { episode } = JSON.parse(gunzipSync(bytes).toString('utf8'));
-        if (episode?.id !== entry.id)
-          throw Error('Mismatched Blue Archive episode: ' + entry.recipe);
-        episodes.push(episode);
-      }
+      for (const episode of bundledEpisodes)
+        if (!known.has(episode.id)) episodes.push(episode);
       return JSON.stringify(episodes);
     },
   };
