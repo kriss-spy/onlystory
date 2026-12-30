@@ -89,7 +89,7 @@ test('stale and unreadable progress cannot roll back a local edit', async ({
   ).toEqual([]);
 });
 
-test('a local edit batched with incoming progress saves the latest preferences', async ({
+test('a local edit batched with incoming progress keeps the latest save and preferences', async ({
   page,
 }) => {
   await page.goto(reader);
@@ -101,6 +101,8 @@ test('a local edit batched with incoming progress saves the latest preferences',
     const data = JSON.parse(localStorage.getItem(key)!);
     for (const playerName of ['First', 'Latest']) {
       data.preferences.playerName = playerName;
+      // The same episode and updatedAt can still carry a different snapshot.
+      data.saves['gfl2-1'].videoTime++;
       const newValue = JSON.stringify(data);
       localStorage.setItem(key, newValue);
       window.dispatchEvent(
@@ -117,8 +119,12 @@ test('a local edit batched with incoming progress saves the latest preferences',
     .poll(() =>
       page.evaluate(() => {
         const data = JSON.parse(localStorage.getItem('onlystory.v1')!);
-        return [data.preferences.playerName, data.bookmarks.length];
+        return [
+          data.preferences.playerName,
+          data.bookmarks.length,
+          data.saves['gfl2-1'].videoTime,
+        ];
       }),
     )
-    .toEqual(['Latest', 1]);
+    .toEqual(['Latest', 1, 2]);
 });

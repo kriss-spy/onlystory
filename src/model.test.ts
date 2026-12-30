@@ -461,9 +461,14 @@ describe('branch-aware reading', () => {
       completed: true,
     });
     expect(save).toEqual(before);
-    const changed = structuredClone(save);
-    changed.frames.find((frame) => frame.node === 'system')!.answers.decision =
-      'listen';
+    const changed = {
+      ...save,
+      frames: save.frames.map((frame) =>
+        frame.node === 'system'
+          ? { ...frame, answers: { ...frame.answers, decision: 'listen' } }
+          : frame,
+      ),
+    };
     expect(() => resumeSave(episode, changed)).toThrow('no longer matches');
   });
 
