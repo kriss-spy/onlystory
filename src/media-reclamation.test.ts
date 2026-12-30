@@ -147,6 +147,73 @@ test('nested installation inventories protect shared media, and missing inventor
   expect(report.blocked).toBe(true);
   expect(await cache.match('/private/only')).toBeDefined();
 });
+test('Undo skips installed inventories until expiry, while dry runs still audit them', async () => {
+  const cache = memoryCache();
+  const reader = await freshWindow();
+  const inventory = await savePjskInventory(cache, 'other', ['/private/a']);
+  const state = installed({ story: ['/private/a'], other: inventory });
+  const readData = vi.fn(() => state);
+  const key = await retainRemovedMedia(cache, state, ['story'], 0);
+  state.installed.story = false;
+  await cache.delete(inventory[0]);
+  const lookups = vi.spyOn(cache, 'match');
+  const cleanup = (now: number, dryRun = false) =>
+    reader.reclaimRemovedMedia(readData, { now, dryRun });
+
+  expect(await cleanup(1)).toEqual({
+    files: [],
+    bytes: 0,
+    blocked: false,
+    nextExpiry: REMOVAL_RETENTION_MS,
+  });
+  expect(readData).not.toHaveBeenCalled();
+  expect(lookups).not.toHaveBeenCalledWith(inventory[0]);
+  expect((await cleanup(1, true)).blocked).toBe(true);
+  expect(lookups).toHaveBeenCalledWith(inventory[0]);
+  expect((await cleanup(REMOVAL_RETENTION_MS)).blocked).toBe(true);
+  expect(await cache.match(key)).toBeDefined();
+});
+
+test('unknown journals block deletion and a later Undo protects shared media on retry', async () => {
+  const cache = memoryCache();
+  const reader = await freshWindow();
+  const state = installed({
+    first: ['/private/a', '/private/shared'],
+    second: ['/private/shared'],
+  });
+  await cache.put('/private/a', new Response('a'));
+  await cache.put('/private/shared', new Response('shared'));
+  await retainRemovedMedia(cache, state, ['second'], 10);
+  await retainRemovedMedia(cache, state, ['first'], 0);
+  state.installed.first = false;
+  state.installed.second = false;
+  const unknown = '/__onlystory/removals/unknown.json';
+  await cache.put(
+    unknown,
+    Response.json({ version: 2, expires: 0, files: [] }),
+  );
+  const cleanup = (now: number) =>
+    reader.reclaimRemovedMedia(() => state, { now, dryRun: false });
+
+  expect(await cleanup(11)).toMatchObject({
+    blocked: true,
+    nextExpiry: REMOVAL_RETENTION_MS,
+  });
+  expect((await cleanup(REMOVAL_RETENTION_MS)).blocked).toBe(true);
+  expect(await cache.match('/private/a')).toBeDefined();
+  await cache.delete(unknown);
+  expect(await cleanup(REMOVAL_RETENTION_MS)).toEqual({
+    files: ['/private/a'],
+    bytes: 1,
+    blocked: false,
+    nextExpiry: REMOVAL_RETENTION_MS + 10,
+  });
+  expect(await cache.match('/private/shared')).toBeDefined();
+  expect((await cleanup(REMOVAL_RETENTION_MS + 10)).files).toEqual([
+    '/private/shared',
+  ]);
+});
+
 test('an interrupted cleanup retains its journal and safely resumes after restart', async () => {
   const cache = memoryCache();
   const state = installed({ story: ['/private/a', '/private/b'] });
