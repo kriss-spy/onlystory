@@ -1261,6 +1261,8 @@ test('desktop BA sync reads only missing script blobs with or without a group in
   const prepare = DatabaseSync.prototype.prepare;
   let blobs = 0;
   t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    // Simulate a SQLite build without json_each.
+    if (/\bjson_each\b/i.test(sql)) throw Error('no such table: json_each');
     const stmt = prepare.call(this, sql);
     if (/ScenarioScriptDBSchema/i.test(sql)) {
       const iterate = stmt.iterate.bind(stmt);
@@ -1288,11 +1290,15 @@ test('desktop BA sync reads only missing script blobs with or without a group in
   assert.deepEqual(full.allGroupIds, [10, 20, large]);
   for (const indexed of [false, true]) {
     if (indexed)
-      db.exec('CREATE INDEX by_group ON ScenarioScriptDBSchema(GroupId)');
+      db.exec('CREATE INDEX by_group ON ScenarioScriptDBSchema(GroupId DESC)');
+    assert.deepEqual(await extract([99]), full);
+    assert.equal(blobs, 6);
     const partial = await extract([20, 20, 99]);
     assert.equal(blobs, 5);
-    assert.deepEqual(partial.allGroupIds, [10, 20, large]);
-    assert.equal(partial.totalGroupsInDb, 3);
+    assert.deepEqual(partial, {
+      ...full,
+      groupRows: full.groupRows.filter(([id]) => id !== 20),
+    });
     assert.deepEqual(partial.modes[0].BackScenarioGroupId, [20]);
     assert.deepEqual(
       partial.groupRows.map(([id, rows]) => [
@@ -1311,6 +1317,22 @@ test('desktop BA sync reads only missing script blobs with or without a group in
     assert.deepEqual(cached.groupRows, []);
     assert.deepEqual(cached.modes, partial.modes);
   }
+
+  // The original scan converts NULL to 0 and text to numbers after ordering.
+  // Binding the converted values in SQL would lose rows or change their order.
+  db.exec(`
+    ALTER TABLE ScenarioScriptDBSchema RENAME TO scripts;
+    CREATE TABLE ScenarioScriptDBSchema (GroupId TEXT, Bytes BLOB);
+    INSERT INTO ScenarioScriptDBSchema
+      SELECT CASE GroupId WHEN 10 THEN NULL WHEN 20 THEN '20' ELSE '00' || GroupId END, Bytes
+      FROM scripts ORDER BY rowid;
+  `);
+  const textIds = await extract([]);
+  assert.deepEqual(textIds.allGroupIds, [0, large, 20]);
+  assert.deepEqual(await extract([20]), {
+    ...textIds,
+    groupRows: textIds.groupRows.filter(([id]) => id !== 20),
+  });
 });
 
 test('desktop BA sync can cancel while scanning entirely cached groups', async (t) => {

@@ -624,20 +624,17 @@ async function extractBaCatalogFromFile(srcPath, options) {
 
     let scriptRows;
     let rowsScanned = 0;
-    if (!existingSet.size) {
-      scriptRows = db
-        .prepare(
-          'SELECT GroupId, Bytes FROM ScenarioScriptDBSchema ORDER BY GroupId, rowid',
-        )
-        .iterate();
-    } else {
+    if (existingSet.size) {
       // The GroupId index covers this scan. Count skipped rows so even a
       // fully cached sync yields to cancellation at regular intervals.
       const groups = db.prepare(
         'SELECT GroupId, count(*) AS rowCount FROM ScenarioScriptDBSchema GROUP BY GroupId ORDER BY GroupId',
       );
       const missing = [];
+      let integerIds = true;
       for (const { GroupId, rowCount } of groups.iterate()) {
+        // SQL equality can disagree with Number() for NULL or text IDs.
+        if (!Number.isSafeInteger(GroupId)) integerIds = false;
         const id = Number(GroupId);
         discoveredIds.push(id);
         if (!existingSet.has(id)) missing.push(id);
@@ -649,25 +646,37 @@ async function extractBaCatalogFromFile(srcPath, options) {
         }
       }
 
-      // One bound list avoids SQLite's parameter limit and repeated table
-      // scans on snapshots without a GroupId index.
-      scriptRows = missing.length
-        ? db
-            .prepare(
-              `SELECT GroupId, Bytes FROM ScenarioScriptDBSchema
-               WHERE GroupId IN (SELECT value FROM json_each(?))
-               ORDER BY GroupId, rowid`,
-            )
-            .iterate(JSON.stringify(missing))
-        : [];
+      if (!missing.length) {
+        scriptRows = [];
+      } else if (integerIds && missing.length < discoveredIds.length) {
+        // This connection-local table leaves the read-only snapshot untouched.
+        // One query works without JSON1, a large parameter list or a group index.
+        db.exec('CREATE TEMP TABLE missing_groups (id INTEGER PRIMARY KEY)');
+        const insert = db.prepare('INSERT INTO temp.missing_groups VALUES (?)');
+        for (const id of missing) insert.run(id);
+        scriptRows = db
+          .prepare(
+            `SELECT GroupId, Bytes FROM ScenarioScriptDBSchema
+             WHERE GroupId IN (SELECT id FROM temp.missing_groups)
+             ORDER BY GroupId, rowid`,
+          )
+          .iterate();
+      }
     }
 
+    // Keep the original scan for cold imports, stale caches and non-integer IDs.
+    scriptRows ??= db
+      .prepare(
+        'SELECT GroupId, Bytes FROM ScenarioScriptDBSchema ORDER BY GroupId, rowid',
+      )
+      .iterate();
     for (const record of scriptRows) {
       if (++rowsScanned % 8192 === 0) {
         await new Promise((resolve) => setImmediate(resolve));
         signal?.throwIfAborted();
       }
       const groupId = Number(record.GroupId);
+      if (existingSet.has(groupId)) continue;
       const row = scriptDecoder(record.Bytes);
       if (row.TeenMode) continue;
       let list = groupRows.get(groupId);
