@@ -213,10 +213,15 @@ export function Gfl1Scene({
     frame.background.name.toLowerCase() === 'white' &&
     !frame.blackout;
   const transmitting = frame.actors.some((actor) => actor.communication);
+  const lowMemory =
+    'deviceMemory' in navigator &&
+    typeof navigator.deviceMemory === 'number' &&
+    navigator.deviceMemory <= 2;
   return (
     <div
       className={`stage gfl1-stage${transmitting ? ' gfl1-transmitting' : ''}${gameplayShade ? ' gfl1-gameplay-underlay' : ''}${still ? ' gfl1-static' : ''}${(frame.shake || frame.controlledShake) && !still ? ' gfl1-shake' : ''}${frame.night ? ' gfl1-night' : ''}${frame.mask ? ' gfl1-memory' : ''}${frame.border ? ' gfl1-bordered' : ''}`}
       data-testid="gfl1-stage"
+      data-low-memory={lowMemory || undefined}
       style={
         {
           backgroundColor: background.color ?? '#101115',
