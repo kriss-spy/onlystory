@@ -1,3 +1,4 @@
+import { serializeProfile } from './profile-json';
 import {
   restoreRussianPack,
   russianPack,
@@ -427,7 +428,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (preserveUnreadableStorage || remoteSnapshots.current.has(data)) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      localStorage.setItem(STORAGE_KEY, serializeProfile(data));
     } catch {
       notify(
         'Local storage is unavailable or full. Export your progress before leaving.',
