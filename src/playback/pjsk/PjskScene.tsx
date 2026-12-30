@@ -81,6 +81,9 @@ export default function PjskScene({
     };
   }, [url]);
   useEffect(() => {
+    if (runtime) runtime.frameRate.limitWhenUnfocused = p.limitUnfocusedFps;
+  }, [runtime, p.limitUnfocusedFps]);
+  useEffect(() => {
     runtime?.configure(
       p.musicVolume,
       p.soundVolume,

@@ -219,6 +219,7 @@ export interface Preferences {
   autoDelay: number;
   waitVoice: boolean;
   reducedMotion: boolean;
+  limitUnfocusedFps: boolean;
   panelWidth: number;
   textLocale: Locale;
   voice: VoiceLanguage;
@@ -263,6 +264,7 @@ export const defaultPreferences: Preferences = {
   autoDelay: 1.8,
   waitVoice: true,
   reducedMotion: false,
+  limitUnfocusedFps: false,
   panelWidth: 244,
   textLocale: 'en',
   voice: 'zh-CN',
@@ -961,6 +963,7 @@ export function parseData(input: unknown): AppData {
     for (const key of [
       'waitVoice',
       'reducedMotion',
+      'limitUnfocusedFps',
       'chaptersOpen',
       'autoSyncOnStartup',
       'autoCheckUpdates',

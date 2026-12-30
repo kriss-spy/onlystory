@@ -180,6 +180,16 @@ export function Settings({
                 />
                 {t('Reduce scene motion')}
               </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={p.limitUnfocusedFps}
+                  onChange={(e) =>
+                    preferences({ limitUnfocusedFps: e.target.checked })
+                  }
+                />
+                {t('Lower the scene frame rate when the window loses focus')}
+              </label>
             </section>
           </>
         ) : null}

@@ -155,6 +155,10 @@ export default function BaScene({
       audio?.dispose();
     };
   }, [program, attempt]);
+  useEffect(() => {
+    const stage = players.current?.stage;
+    if (stage) stage.frameRate.limitWhenUnfocused = p.limitUnfocusedFps;
+  }, [program, attempt, p.limitUnfocusedFps]);
 
   useEffect(() => {
     const player = players.current;
