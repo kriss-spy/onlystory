@@ -415,10 +415,94 @@ it('checks preview media on the same origin and refuses unsafe file paths', asyn
   await expect(verifyBaReader(null, loaded, loaded.assets)).rejects.toThrow(
     'invalid media location',
   );
-  expect(request).not.toHaveBeenCalledWith(
-    expect.stringContaining('bad.png'),
-    expect.anything(),
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  null,
+  { ...file, url: 123 },
+  { ...file, url: prefix + 'media/.\t./bad.png' },
+  { ...file, bytes: -1 },
+  { ...file, sha256: [file.sha256] },
+])(
+  'rejects malformed inventory before fetching any preview media (%j)',
+  async (invalid) => {
+    const { loaded, files } = previewFixture(6);
+    files[5] = invalid as unknown as typeof file;
+    vi.stubGlobal('fetch', vi.fn());
+    await expect(verifyBaReader(null, loaded, [])).rejects.toThrow(
+      /invalid media/,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+it('does not fetch an already canceled preview', async () => {
+  const { loaded } = previewFixture(6);
+  vi.stubGlobal('fetch', vi.fn());
+  const error = Error('left preview');
+  await expect(
+    verifyBaReader(null, loaded, [], AbortSignal.abort(error)),
+  ).rejects.toBe(error);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([2, 1024 * 1024])(
+  'stops immediately when fetch aborts synchronously (%i bytes)',
+  async (size) => {
+    const { loaded, files } = previewFixture(6);
+    files[0].bytes = size;
+    const caller = new AbortController();
+    const error = Error('left preview');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        caller.abort(error);
+        throw Error('fetch interrupted');
+      }),
+    );
+    await expect(verifyBaReader(null, loaded, [], caller.signal)).rejects.toBe(
+      error,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('limits speculative reads when the first body fails slowly', async () => {
+  const { loaded } = previewFixture(20);
+  const error = Error('dropped');
+  const stream = new ReadableStream({
+    async pull(controller) {
+      await delay(5);
+      controller.error(error);
+    },
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (key) => new Response(key === url ? stream : 'ok')),
   );
+  await expect(verifyBaReader(null, loaded, [])).rejects.toBe(error);
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it('releases a stalled stream even when its cancellation never settles', async () => {
+  const { loaded } = previewFixture(6);
+  const caller = new AbortController();
+  const error = Error('left preview');
+  const cancel = vi.fn(() => new Promise<void>(() => {}));
+  const stream = new ReadableStream({ cancel });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (key) => new Response(key === url ? stream : 'ok')),
+  );
+  const result = verifyBaReader(null, loaded, [], caller.signal);
+  await delay(0);
+  expect(stream.locked).toBe(true);
+  caller.abort(error);
+  await expect(result).rejects.toBe(error);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(stream.locked).toBe(false);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it('bounds preview streams and reads larger files alone between small files', async () => {

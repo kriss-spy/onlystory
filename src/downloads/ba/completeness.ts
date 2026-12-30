@@ -23,6 +23,7 @@ export function assertBaAssets(assets: BaAssets) {
       !file.url ||
       !Number.isSafeInteger(file.bytes) ||
       file.bytes <= 0 ||
+      typeof file.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/.test(file.sha256)
     )
       incomplete('invalid media inventory');
@@ -341,6 +342,18 @@ function checkSceneRows(episode: Episode, scene: Scene, sourceRows?: number) {
   return [...warnings];
 }
 
+function assertMediaLocation(url: string) {
+  if (
+    typeof url !== 'string' ||
+    /[\t\n\r]/.test(url) ||
+    !/^\/private\/ba-(?:jp|gl|live)\/(?:\d+|shared)\/media\/[^?#%\\]+$/.test(
+      url,
+    ) ||
+    url.split('/').some((part) => part === '.' || part === '..')
+  )
+    incomplete('invalid media location: ' + url);
+}
+
 // Stream large movies instead of retaining the entire chapter in memory.
 async function checkMedia(
   cache: Cache | null,
@@ -349,13 +362,7 @@ async function checkMedia(
   cancellations?: Promise<void>[],
 ) {
   const { url } = file;
-  if (
-    !/^\/private\/ba-(?:jp|gl|live)\/(?:\d+|shared)\/media\/[^?#%\\]+$/.test(
-      url,
-    ) ||
-    url.split('/').some((part) => part === '.' || part === '..')
-  )
-    incomplete('invalid media location: ' + url);
+  assertMediaLocation(url);
   const response = cache
     ? await matchMedia(cache, url)
     : await fetch(url, { mode: 'same-origin', redirect: 'error', signal });
@@ -398,8 +405,20 @@ async function checkMedia(
   }
 }
 
-// Overlap up to 1 MiB of declared small media. Drain each run before
-// streaming a larger file alone, preserving the chapter's request order.
+// Wait for asynchronous cancellation, but a stream's underlying source can
+// leave cancel() pending even after the reader has closed and released its lock.
+async function drainCancellations(cancellations: Promise<void>[]) {
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 100);
+    void Promise.allSettled(cancellations).then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+// Limit each batch to 1 MiB of declared small files or one larger stream.
+// A slow failure can then cause at most three speculative requests.
 async function checkPreviewMedia(
   files: BaAssets['files'],
   signal?: AbortSignal,
@@ -408,28 +427,31 @@ async function checkPreviewMedia(
   const checking = signal
     ? AbortSignal.any([signal, stop.signal])
     : stop.signal;
-  // Stop scheduling immediately on failure, then wait for stream cleanup.
   const cancellations: Promise<void>[] = [];
-  let next = 0;
-  const small = () => next < files.length && files[next].bytes <= 256 * 1024;
-  const worker = async () => {
+  const check = async (file: BaAssets['files'][number]) => {
     try {
-      while (!checking.aborted && small())
-        await checkMedia(null, files[next++], checking, cancellations);
+      checking.throwIfAborted();
+      await checkMedia(null, file, checking, cancellations);
     } catch (error) {
-      // Preserve the first failure while the other workers finish canceling.
+      // Preserve the first failure while sibling fetches and reads settle.
       stop.abort(error);
     }
   };
-  try {
-    while (next < files.length) {
-      if (small()) await Promise.all(Array.from({ length: 4 }, worker));
-      else await checkMedia(null, files[next++], checking, cancellations);
-      checking.throwIfAborted();
-    }
-  } finally {
-    if (cancellations.length) await Promise.all(cancellations);
+  const smallFileBytes = 256 * 1024;
+  let next = 0;
+  while (!checking.aborted && next < files.length) {
+    const batch = [files[next++]];
+    if (batch[0].bytes <= smallFileBytes)
+      while (
+        batch.length < 4 &&
+        next < files.length &&
+        files[next].bytes <= smallFileBytes
+      )
+        batch.push(files[next++]);
+    await Promise.all(batch.map(check));
   }
+  if (cancellations.length) await drainCancellations(cancellations);
+  checking.throwIfAborted();
 }
 
 // A preview supplies its already loaded chapter. Installed stories must pass
@@ -455,8 +477,13 @@ export async function verifyBaReader(
         scene: episode.renderer?.payload as Scene,
         inventory: new Set(episode.assets),
       };
+  // Reject invalid locations before starting any requests. checkMedia also
+  // checks the actual URL at use because previews share the loaded scene.
   if (!cache && Array.isArray(scene?.assets?.files))
-    for (const file of scene.assets.files) inventory.add(file.url);
+    for (const file of scene.assets.files) {
+      assertMediaLocation(file?.url);
+      inventory.add(file.url);
+    }
   const decoded = decodeBaChapter(chapter, episode);
   // The renderer indexes these maps even when a particular chapter has no
   // entries. Check their shape before dereferencing nested asset metadata.
