@@ -238,17 +238,26 @@ export class BaStage {
       }
     this.state = state;
     this.changedAt = this.clock;
-    let previousImage = this.background.style.backgroundImage;
-    const active = this.spineBackground?.diagnostics.active;
-    if (this.spineBackground && active && active !== state.background) {
-      // A solid transition immediately replaces the entire overlay background.
-      const incoming = this.incomingTransition(row, instant)?.TransitionIn;
-      if (typeof incoming !== 'string' || incoming === 'bgoverlap')
-        previousImage = `url("${this.spineBackground.capture()}")`;
-    }
-    this.overlay.style.backgroundImage = previousImage;
+    this.clearCapture();
+    this.overlay.style.backgroundImage = this.background.style.backgroundImage;
     this.overlay.style.backgroundSize = 'cover';
     this.overlay.style.backgroundPosition = 'center';
+    const active = this.spineBackground?.diagnostics.active;
+    if (
+      this.spineBackground &&
+      active &&
+      active !== state.background &&
+      this.incomingTransition(row, instant)?.TransitionIn === 'bgoverlap'
+    ) {
+      const frame = this.spineBackground.capture();
+      Object.assign(frame.style, {
+        display: 'block',
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+      });
+      this.overlay.append(frame);
+    }
     const image = this.images.get(state.background);
     if (
       state.background &&
@@ -325,6 +334,11 @@ export class BaStage {
       .join(',');
     this.wake();
   }
+  private clearCapture(frame = this.overlay.firstElementChild) {
+    if (frame?.parentElement !== this.overlay) return;
+    frame.remove();
+    if (frame instanceof HTMLCanvasElement) frame.width = 0;
+  }
   transition(row: BaRow, instant: boolean) {
     const transition = this.incomingTransition(row, instant);
     if (!transition) return 0;
@@ -358,10 +372,17 @@ export class BaStage {
       duration: Math.max(1, duration),
       fill: 'forwards',
     });
+    const frame = this.overlay.firstElementChild;
+    if (frame) {
+      // A previous animation can settle after the next overlap has started.
+      const release = () => this.clearCapture(frame);
+      void animation.finished.then(release, release);
+    }
     this.animations.push(animation);
     return duration;
   }
   fadeOut(row: BaRow, instant: boolean) {
+    this.clearCapture();
     for (const animation of this.overlay.getAnimations()) animation.cancel();
     this.overlay.style.clipPath = 'none';
     this.overlay.style.opacity = '0';
@@ -631,6 +652,7 @@ export class BaStage {
     }
   };
   finish() {
+    this.clearCapture();
     this.exits.clear();
     this.presentation.finish();
     for (const animation of this.animations) animation.cancel();
