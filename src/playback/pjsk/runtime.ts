@@ -27,6 +27,27 @@ import type {
   NativeRecord,
 } from './types';
 
+// Let Pixi schedule rendering normally, including any frame rate limit.
+// Only reuse the last frame after the curtain has actually been painted.
+class PjskApplication extends Application {
+  constructor(private readonly frame: { hold: boolean; painted: boolean }) {
+    super({
+      width: 1280,
+      height: 720,
+      backgroundColor: 0x000000,
+      antialias: true,
+      autoDensity: true,
+      resolution: 2,
+    });
+  }
+
+  override render() {
+    if (this.frame.hold && this.frame.painted) return;
+    super.render();
+    this.frame.painted = this.frame.hold;
+  }
+}
+
 interface ModelView {
   model: Live2DModel;
   facial: Cubism4MotionManager;
@@ -65,6 +86,8 @@ export class PjskPlayer {
   private background = new Sprite(Texture.WHITE);
   private videoLayer = new Sprite(Texture.EMPTY);
   private curtain = new Graphics();
+  private worldFillsScreen = false;
+  private curtainFrame = { hold: false, painted: false };
   private models = new Map<string, ModelView>();
   private textures = new Map<string, Texture>();
   private videoBackgrounds = new Map<string, HTMLVideoElement>();
@@ -111,14 +134,7 @@ export class PjskPlayer {
     private report: (message: string) => void,
     private blocked: (value: boolean) => void,
   ) {
-    this.app = new Application({
-      width: 1280,
-      height: 720,
-      backgroundColor: 0x000000,
-      antialias: true,
-      autoDensity: true,
-      resolution: 2,
-    });
+    this.app = new PjskApplication(this.curtainFrame);
     this.app.view.setAttribute('aria-label', 'Original Project SEKAI scene');
     this.app.view.setAttribute('role', 'img');
     host.append(this.app.view as HTMLCanvasElement);
@@ -148,11 +164,11 @@ export class PjskPlayer {
     this.resize();
     this.app.ticker.add(() => this.tick());
     const { signal } = this.controller;
-    this.app.view.addEventListener('webglcontextrestored', this.wake, {
+    this.app.view.addEventListener('webglcontextrestored', this.repaint, {
       signal,
     });
-    document.addEventListener('visibilitychange', this.wake, { signal });
-    window.addEventListener('pageshow', this.wake, { signal });
+    document.addEventListener('visibilitychange', this.repaint, { signal });
+    window.addEventListener('pageshow', this.repaint, { signal });
     this.musicBus.connect(this.output.input);
     this.soundBus.connect(this.output.input);
     this.context.onstatechange = () => {
@@ -167,6 +183,11 @@ export class PjskPlayer {
     if (this.disposed) return;
     this.app.renderer.plugins.interaction.useSystemTicker = true;
     this.app.start();
+  };
+
+  private repaint = () => {
+    this.curtainFrame.painted = false;
+    this.wake();
   };
 
   private resize() {
@@ -185,7 +206,13 @@ export class PjskPlayer {
     this.frameRate.refresh();
     this.world.scale.set(scale);
     this.world.position.set((w - 1280 * scale) / 2, (h - 720 * scale) / 2);
-    this.wake();
+    // Actors can extend into the bars. Pixi also rounds the backing canvas
+    // to whole pixels, which can expose an edge at fractional resolutions.
+    this.worldFillsScreen =
+      w * 720 === h * 1280 &&
+      this.app.screen.width <= w &&
+      this.app.screen.height <= h;
+    this.repaint();
   }
 
   private async load() {
@@ -650,14 +677,29 @@ export class PjskPlayer {
       !this.reduced && now < this.shakeUntil ? Math.sin(now / 27) * 5 : 0,
       0,
     );
+    const covered =
+      this.worldFillsScreen &&
+      this.curtain.alpha === 1 &&
+      this.curtain.scale.x === 1 &&
+      this.curtain.scale.y === 1;
     let visibleModel = false;
     for (const view of this.models.values())
       if (view.model.visible) {
         visibleModel = true;
         view.hologram.uniforms.time = now / 1000;
         view.monitor.uniforms.time = now / 1000;
-        view.model.update(this.reduced ? 0 : this.app.ticker.deltaMS);
+        const { model } = view;
+        model.update(this.reduced ? 0 : this.app.ticker.deltaMS);
+        // Live2DModel.update only queues time. Consume it as the skipped
+        // draw would, including pose changes queued by a seek.
+        if (covered && model.alpha > 0 && model.deltaTime) {
+          model.internalModel.update(model.deltaTime, model.elapsedTime);
+          model.deltaTime = 0;
+        }
       }
+    this.actors.renderable = !covered || !visibleModel;
+    // Some movies are shown above the curtain.
+    this.curtainFrame.hold = covered && visibleModel && !this.activeVideo;
     // Pixi still runs its lower-priority render listener for this tick. Stop
     // only future frames, after applying the final tween and clearing shake.
     if (
@@ -1005,6 +1047,7 @@ export class PjskPlayer {
           name === 'light_up_legend_02',
       ),
     );
+    this.curtainFrame.painted = false;
     this.curtain
       .clear()
       .beginFill(state.curtain.color === 'white' ? 0xffffff : 0x000000)
