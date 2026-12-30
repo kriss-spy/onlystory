@@ -16,7 +16,12 @@ import {
   computeCrc32,
   activeBaJpMaintenance,
 } from '../desktop/source-downloader.cjs';
-import { extractBaCatalog, scriptNameHash } from '../desktop/ba-database.cjs';
+import {
+  extractBaCatalog,
+  extractBaCatalogFromFile,
+  scriptNameHash,
+} from '../desktop/ba-database.cjs';
+import glSchema from './ba-gl-schema-1.93.json' with { type: 'json' };
 import jpSchema from './ba-jp-schema-1.73.json' with { type: 'json' };
 import cnSnapshot from '../desktop/cn-snapshot.json' with { type: 'json' };
 import Module from 'node:module';
@@ -1200,6 +1205,167 @@ test('computeCrc32 matches IEEE 802.3 standard vector and multi-chunk streaming 
   assert.equal(ensured.sha256, expectedSha256);
   assert.equal(ensured.crc, String(expectedCrc));
   assert.deepEqual(await fs.readFile(ensured.file), combined);
+});
+
+test('desktop BA sync reads only missing script blobs with or without a group index', async (t) => {
+  const tempRoot = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'onlystory-groups-'),
+  );
+  const file = path.join(tempRoot, 'scripts.db');
+  const db = new DatabaseSync(file);
+  t.after(() => {
+    db.close();
+    return fs.rm(tempRoot, { recursive: true, force: true });
+  });
+  db.exec('CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB)');
+  const insert = db.prepare('INSERT INTO ScenarioScriptDBSchema VALUES (?, ?)');
+  function add(id, selection, teen = false) {
+    // Global ScenarioScriptExcel fields 0, 1 and 14.
+    const b = Buffer.alloc(64);
+    b.writeUInt32LE(40);
+    b.writeUInt16LE(34, 4);
+    b.writeUInt16LE(24, 6);
+    b.writeUInt16LE(8, 8);
+    b.writeUInt16LE(16, 10);
+    b.writeUInt16LE(20, 36);
+    b.writeInt32LE(36, 40);
+    b.writeBigInt64LE(BigInt(id), 48);
+    b.writeInt32LE(selection, 56);
+    b[60] = Number(teen);
+    insert.run(id, b);
+  }
+  const large = 83300100100;
+  add(large, 3);
+  add(20, 4);
+  add(10, 5);
+  add(large, 6, true);
+  add(30, 7, true);
+  add(large, 2);
+
+  // Mode lookup must still match a back link to an already cached group.
+  db.exec('CREATE TABLE ScenarioModeDBSchema (Bytes BLOB)');
+  const mode = Buffer.alloc(76);
+  mode.writeUInt32LE(52);
+  mode.writeUInt16LE(46, 4);
+  mode.writeUInt16LE(12, 6);
+  mode.writeUInt16LE(4, 8); // ModeId
+  mode.writeUInt16LE(8, 48); // BackScenarioGroupId
+  mode.writeInt32LE(48, 52);
+  mode.writeInt32LE(1, 56);
+  mode.writeUInt32LE(4, 60);
+  mode.writeUInt32LE(1, 64);
+  mode.writeBigInt64LE(20n, 68);
+  db.prepare('INSERT INTO ScenarioModeDBSchema VALUES (?)').run(mode);
+
+  // Count the blobs SQLite hands to JS, including rows discarded before decoding.
+  const prepare = DatabaseSync.prototype.prepare;
+  let blobs = 0;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    // Simulate a SQLite build without json_each.
+    if (/\bjson_each\b/i.test(sql)) throw Error('no such table: json_each');
+    const stmt = prepare.call(this, sql);
+    if (/ScenarioScriptDBSchema/i.test(sql)) {
+      const iterate = stmt.iterate.bind(stmt);
+      stmt.iterate = function* (...args) {
+        for (const row of iterate(...args)) {
+          if (row.Bytes) blobs++;
+          yield row;
+        }
+      };
+    }
+    return stmt;
+  });
+  const extract = (existingGroups) => {
+    blobs = 0;
+    return extractBaCatalogFromFile(file, {
+      tempRoot,
+      region: 'gl',
+      schema: glSchema,
+      keyCandidates: [],
+      existingGroups,
+    });
+  };
+  const full = await extract([]);
+  assert.equal(blobs, 6);
+  assert.deepEqual(full.allGroupIds, [10, 20, large]);
+  for (const indexed of [false, true]) {
+    if (indexed)
+      db.exec('CREATE INDEX by_group ON ScenarioScriptDBSchema(GroupId DESC)');
+    assert.deepEqual(await extract([99]), full);
+    assert.equal(blobs, 6);
+    const partial = await extract([20, 20, 99]);
+    assert.equal(blobs, 5);
+    assert.deepEqual(partial, {
+      ...full,
+      groupRows: full.groupRows.filter(([id]) => id !== 20),
+    });
+    assert.deepEqual(partial.modes[0].BackScenarioGroupId, [20]);
+    assert.deepEqual(
+      partial.groupRows.map(([id, rows]) => [
+        id,
+        rows.map((row) => row.SelectionGroup),
+      ]),
+      [
+        [10, [5]],
+        [large, [3, 2]],
+      ],
+    );
+    const cached = await extract([large, 30, 20, 10, 99]);
+    assert.equal(blobs, 0);
+    assert.deepEqual(cached.allGroupIds, [10, 20, 30, large]);
+    assert.equal(cached.totalGroupsInDb, 4);
+    assert.deepEqual(cached.groupRows, []);
+    assert.deepEqual(cached.modes, partial.modes);
+  }
+
+  // The original scan converts NULL to 0 and text to numbers after ordering.
+  // Binding the converted values in SQL would lose rows or change their order.
+  db.exec(`
+    ALTER TABLE ScenarioScriptDBSchema RENAME TO scripts;
+    CREATE TABLE ScenarioScriptDBSchema (GroupId TEXT, Bytes BLOB);
+    INSERT INTO ScenarioScriptDBSchema
+      SELECT CASE GroupId WHEN 10 THEN NULL WHEN 20 THEN '20' ELSE '00' || GroupId END, Bytes
+      FROM scripts ORDER BY rowid;
+  `);
+  const textIds = await extract([]);
+  assert.deepEqual(textIds.allGroupIds, [0, large, 20]);
+  assert.deepEqual(await extract([20]), {
+    ...textIds,
+    groupRows: textIds.groupRows.filter(([id]) => id !== 20),
+  });
+});
+
+test('desktop BA sync can cancel while scanning entirely cached groups', async (t) => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'onlystory-abort-'));
+  t.after(() => fs.rm(tempRoot, { recursive: true, force: true }));
+  const file = path.join(tempRoot, 'scripts.db');
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE ScenarioScriptDBSchema (GroupId INTEGER, Bytes BLOB);
+    WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n < 9000)
+    INSERT INTO ScenarioScriptDBSchema SELECT 10, zeroblob(8) FROM rows;
+  `);
+  db.close();
+
+  const controller = new AbortController();
+  const prepare = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    if (/ScenarioScriptDBSchema/i.test(sql))
+      setImmediate(() => controller.abort());
+    return prepare.call(this, sql);
+  });
+  await assert.rejects(
+    extractBaCatalogFromFile(file, {
+      tempRoot,
+      region: 'gl',
+      schema: glSchema,
+      keyCandidates: [],
+      existingGroups: [10],
+      signal: controller.signal,
+    }),
+    { name: 'AbortError' },
+  );
+  assert.deepEqual(await fs.readdir(tempRoot), ['scripts.db']);
 });
 
 test('main-process BA database extractor streams SQLCipher decrypt, queries node:sqlite, filters localize, skips existing groups, and cleans temp files', async (t) => {
