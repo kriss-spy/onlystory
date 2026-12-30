@@ -67,7 +67,10 @@ export class EventStage {
   private app: Application;
   private world = new Container();
   private views = new Map<string, View>();
-  private pending = new Map<string, AbortController>();
+  private pending = new Map<
+    string,
+    { url: string; controller: AbortController }
+  >();
   private wanted = new Set<string>();
   private observer: ResizeObserver;
   private animations = new Set<{
@@ -141,8 +144,7 @@ export class EventStage {
     if (changed && this.state) {
       for (const layer of this.state.layers)
         if (layer.kind === 'character') {
-          this.pending.get(layer.id)?.abort();
-          this.pending.delete(layer.id);
+          this.cancelPending(layer.id);
           this.remove(layer.id);
         }
       this.show(this.state, true);
@@ -164,17 +166,19 @@ export class EventStage {
     this.resize();
   }
 
+  private cancelPending(id: string) {
+    this.pending.get(id)?.controller.abort();
+    this.pending.delete(id);
+  }
+
   private updateLayers(state: SceneState) {
     this.wanted = new Set(
       state.layers
         .filter((layer) => layer.kind !== 'particle')
         .map((layer) => layer.id),
     );
-    for (const [id, controller] of this.pending)
-      if (!this.wanted.has(id)) {
-        controller.abort();
-        this.pending.delete(id);
-      }
+    for (const id of this.pending.keys())
+      if (!this.wanted.has(id)) this.cancelPending(id);
     for (const [id, view] of this.views)
       if (!this.wanted.has(id)) {
         view.timers.forEach(clearTimeout);
@@ -210,7 +214,13 @@ export class EventStage {
       if (old && old.url !== url) this.remove(layer.id);
       const view = this.views.get(layer.id);
       if (view) this.apply(view, layer, this.instant);
-      else if (!this.pending.has(layer.id)) void this.create(layer, url);
+      else {
+        // Sprite commands can reuse an ID for a different graphic.
+        const pending = this.pending.get(layer.id);
+        if (pending?.url === url) continue;
+        if (pending) this.cancelPending(layer.id);
+        void this.create(layer, url);
+      }
     }
   }
 
@@ -225,7 +235,7 @@ export class EventStage {
 
   private async create(layer: VisualLayer, url: string) {
     const controller = new AbortController();
-    this.pending.set(layer.id, controller);
+    this.pending.set(layer.id, { url, controller });
     let release = () => {};
     let visual: Sprite | Live2DModel | undefined;
     try {
@@ -304,7 +314,12 @@ export class EventStage {
       this.views.set(layer.id, view);
       this.world.addChild(root);
       const current = this.state?.layers.find((item) => item.id === layer.id);
-      if (current) this.apply(view, current, this.instant, true);
+      if (current) {
+        this.apply(view, current, this.instant, true);
+        // apply() draws late textures immediately. Resume ticks for any
+        // animation the new view started while the stage was idle.
+        if (!this.app.ticker.started && !this.canIdle()) this.wake();
+      }
     } catch (error) {
       if (!controller.signal.aborted && !this.disposed) {
         const message = error instanceof Error ? error.message : String(error);
@@ -316,7 +331,7 @@ export class EventStage {
       visual?.destroy({ children: true, texture: true, baseTexture: true });
       release();
     } finally {
-      if (this.pending.get(layer.id) === controller)
+      if (this.pending.get(layer.id)?.controller === controller)
         this.pending.delete(layer.id);
     }
   }
@@ -676,13 +691,7 @@ export class EventStage {
 
   private canIdle() {
     const layers = this.state?.layers;
-    if (
-      !layers?.length ||
-      this.pending.size ||
-      this.animations.size ||
-      this.views.size !== layers.length
-    )
-      return false;
+    if (!layers?.length || this.animations.size) return false;
     return layers.every((layer) => {
       if (
         (layer.kind !== 'background' && layer.kind !== 'sprite') ||
@@ -690,8 +699,10 @@ export class EventStage {
       )
         return false;
       const view = this.views.get(layer.id);
+      // Pending or failed graphics have nothing to animate until create() succeeds.
+      if (!view) return true;
       if (
-        view?.layer !== layer ||
+        view.layer !== layer ||
         view.motion ||
         view.hologram ||
         view.timers.length ||
@@ -765,7 +776,7 @@ export class EventStage {
     this.disposed = true;
     this.app.view.removeEventListener('webglcontextrestored', this.wake);
     this.observer.disconnect();
-    for (const controller of this.pending.values()) controller.abort();
+    for (const id of this.pending.keys()) this.cancelPending(id);
     for (const id of this.views.keys()) this.remove(id);
     this.app.destroy(true, { children: true });
   }

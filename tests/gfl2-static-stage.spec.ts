@@ -1,5 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 
+const overlayImage = (fill: string) => ({
+  contentType: 'image/svg+xml',
+  body: `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="100%" height="100%" fill="${fill}"/></svg>`,
+});
+
 async function setup(page: Page) {
   await page.goto('/library');
   return page.evaluateHandle(async () => {
@@ -15,6 +20,7 @@ async function setup(page: Page) {
         backgrounds: {
           room: { color: '#ff0000' },
           overlay: { url: '/overlay.svg' },
+          replacement: { url: '/replacement.svg' },
         },
         characters: { narrator: { kind: 'sound-only' } },
         layers: {},
@@ -98,10 +104,7 @@ test('static graphics sleep between shows, including after delayed fades and mot
   const ready = Promise.withResolvers<void>();
   await page.route('**/overlay.svg', async (route) => {
     await ready.promise;
-    await route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="100%" height="100%" fill="lime"/></svg>',
-    });
+    await route.fulfill(overlayImage('lime'));
   });
   await probe.evaluate(({ stage, room, overlay }) =>
     stage.show(
@@ -109,17 +112,11 @@ test('static graphics sleep between shows, including after delayed fades and mot
       false,
     ),
   );
-  const pending = await probe.evaluate(async (p) => ({
-    ...(await p.frames()),
-    pending: p.stage.diagnostics.pending,
-  }));
+  await idle(red);
+  expect(await probe.evaluate((p) => p.stage.diagnostics.pending)).toEqual([
+    'overlay',
+  ]);
   ready.resolve();
-  expect(pending).toMatchObject({
-    running: true,
-    polling: true,
-    pending: ['overlay'],
-    rgb: red,
-  });
   await idle(green);
 
   await probe.evaluate(({ stage, room, overlay }) =>
@@ -160,6 +157,143 @@ test('static graphics sleep between shows, including after delayed fades and mot
   expect(await probe.evaluate((p) => p.stage.diagnostics.loaded)).toEqual([
     'room',
   ]);
+  await probe.evaluate((p) => p.stage.dispose());
+});
+
+test('a dropped overlay reports once without redrawing and can be retried', async ({
+  page,
+}) => {
+  const probe = await setup(page);
+  const drop = Promise.withResolvers<void>();
+  await page.route(
+    '**/overlay.svg',
+    async (route) => {
+      await drop.promise;
+      await route.abort('connectionreset');
+    },
+    { times: 1 },
+  );
+  const show = () =>
+    probe.evaluate(({ stage, room, overlay }) =>
+      stage.show({ layers: [room, overlay] }, true),
+    );
+  await show();
+  const pending = await probe.evaluate((p) => p.frames());
+  drop.resolve();
+  expect(pending).toMatchObject({
+    running: false,
+    polling: false,
+    rgb: [255, 0, 0],
+    errors: [],
+  });
+  await expect
+    .poll(() => probe.evaluate((p) => p.stage.diagnostics.pending))
+    .toEqual([]);
+  expect(await probe.evaluate((p) => p.frames())).toEqual({
+    ...pending,
+    errors: [expect.any(String)],
+  });
+
+  await page.route('**/overlay.svg', (route) =>
+    route.fulfill(overlayImage('lime')),
+  );
+  await show();
+  await expect
+    .poll(() => probe.evaluate((p) => p.sample()))
+    .toMatchObject({
+      running: false,
+      polling: false,
+      rgb: [0, 255, 0],
+      errors: [expect.any(String)],
+    });
+  await probe.evaluate((p) => p.stage.dispose());
+});
+
+test('a reused sprite ID loads the new texture without waiting for the old one', async ({
+  page,
+}) => {
+  const probe = await setup(page);
+  const old = Promise.withResolvers<void>();
+  await page.route('**/overlay.svg', async (route) => {
+    await old.promise;
+    await route.fulfill(overlayImage('lime'));
+  });
+  await page.route('**/replacement.svg', (route) =>
+    route.fulfill(overlayImage('blue')),
+  );
+  const requested = page.waitForRequest('**/overlay.svg');
+  await probe.evaluate(({ stage, room, overlay }) =>
+    stage.show({ layers: [room, overlay] }, true),
+  );
+  await requested;
+  await probe.evaluate(({ stage, room, overlay }) =>
+    stage.show({ layers: [room, { ...overlay, asset: 'replacement' }] }, true),
+  );
+  await expect
+    .poll(() => probe.evaluate((p) => p.sample()))
+    .toMatchObject({
+      running: false,
+      polling: false,
+      rgb: [0, 0, 255],
+      errors: [],
+    });
+  const before = await probe.evaluate((p) => p.sample());
+  old.resolve();
+  expect(await probe.evaluate((p) => p.frames())).toEqual(before);
+  expect(await probe.evaluate((p) => p.stage.diagnostics.pending)).toEqual([]);
+  await probe.evaluate((p) => p.stage.dispose());
+});
+
+test('a pending sprite keeps other motion running and wakes for its latest tween', async ({
+  page,
+}) => {
+  const probe = await setup(page);
+  const ready = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route('**/overlay.svg', async (route) => {
+    requests++;
+    await ready.promise;
+    await route.fulfill(overlayImage('lime'));
+  });
+  const tween = {
+    type: 'ShakePosition',
+    args: { x: 10 },
+    loop: 0,
+    sourceRow: 2,
+  };
+  const requested = page.waitForRequest('**/overlay.svg');
+  await probe.evaluate(
+    ({ stage, room, overlay }, tween) =>
+      stage.show({ layers: [{ ...room, tween }, overlay] }, false),
+    tween,
+  );
+  await requested;
+  expect(await probe.evaluate((p) => p.frames())).toMatchObject({
+    running: true,
+    polling: true,
+    rgb: [255, 0, 0],
+  });
+  await probe.evaluate(
+    ({ stage, room, overlay }, tween) =>
+      stage.show({ layers: [room, { ...overlay, tween }] }, false),
+    tween,
+  );
+  const waiting = await probe.evaluate((p) => p.frames());
+  ready.resolve();
+  expect(waiting).toMatchObject({ running: false, polling: false });
+  await expect
+    .poll(() => probe.evaluate((p) => p.sample()))
+    .toMatchObject({
+      running: true,
+      polling: true,
+      rgb: [0, 255, 0],
+      errors: [],
+    });
+  const before = await probe.evaluate((p) => p.sample().renders);
+  expect((await probe.evaluate((p) => p.frames())).renders).toBeGreaterThan(
+    before,
+  );
+  expect(requests).toBe(1);
   await probe.evaluate((p) => p.stage.dispose());
 });
 
