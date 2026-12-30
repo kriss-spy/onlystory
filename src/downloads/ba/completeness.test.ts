@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { planBaChapterAssets } from '../ba-live';
 import { expect, it, vi, afterEach } from 'vitest';
 import type { Episode } from '../../model';
@@ -387,23 +389,30 @@ it('surfaces declared limitations before playback of local partial chapters', as
   expect(warn).toHaveBeenCalledWith(['No background']);
 });
 
-it('checks preview media on the same origin and refuses unsafe file paths', async () => {
+function previewFixture(count = 1) {
   const { live, story, program } = readerFixture();
+  const files = program.assets.files;
+  for (let i = 1; i < count; i++) files.push({ ...files[0], url: url + i });
   const loaded = {
     ...live,
     nodes: story.nodes,
     entryNodeId: story.entryNodeId,
     renderer: { id: 'ba-scene', payload: program },
   } as Episode;
+  return { loaded, files };
+}
+
+it('checks preview media on the same origin and refuses unsafe file paths', async () => {
+  const { loaded, files } = previewFixture();
   const request = vi.fn(async () => new Response('ok'));
   vi.stubGlobal('fetch', request);
-  await verifyBaReader(null, loaded, live.assets);
+  await verifyBaReader(null, loaded, loaded.assets);
   expect(request).toHaveBeenCalledWith(
     url,
     expect.objectContaining({ mode: 'same-origin', redirect: 'error' }),
   );
-  program.assets.files.push({ ...file, url: prefix + 'media/../bad.png' });
-  await expect(verifyBaReader(null, loaded, live.assets)).rejects.toThrow(
+  files.push({ ...file, url: prefix + 'media/../bad.png' });
+  await expect(verifyBaReader(null, loaded, loaded.assets)).rejects.toThrow(
     'invalid media location',
   );
   expect(request).not.toHaveBeenCalledWith(
@@ -411,6 +420,109 @@ it('checks preview media on the same origin and refuses unsafe file paths', asyn
     expect.anything(),
   );
 });
+
+it('bounds preview streams and reads larger files alone between small files', async () => {
+  const { loaded, files } = previewFixture(17);
+  const large = new Uint8Array(1024 * 1024);
+  const largeFiles = files.slice(7, 9);
+  const largeUrls = new Set(largeFiles.map((item) => item.url));
+  for (const item of largeFiles) {
+    item.bytes = large.length;
+    item.sha256 = createHash('sha256').update(large).digest('hex');
+  }
+  const active = new Set<string>();
+  const requested: string[] = [];
+  let peak = 0;
+  vi.stubGlobal('fetch', async (key: string) => {
+    requested.push(key);
+    active.add(key);
+    peak = Math.max(peak, active.size);
+    if ([...active].some((url) => largeUrls.has(url)))
+      expect(active.size).toBe(1);
+    return new Response(
+      new ReadableStream({
+        async pull(controller) {
+          await Promise.resolve();
+          controller.enqueue(
+            largeUrls.has(key) ? large : new TextEncoder().encode('ok'),
+          );
+          controller.close();
+          active.delete(key);
+        },
+      }),
+    );
+  });
+  expect(await verifyBaReader(null, loaded, [])).toBe(2 * large.length + 30);
+  expect(requested).toEqual(files.map((f) => f.url));
+  expect(peak).toBe(4);
+});
+
+it.each(['drop', 'damage', 'abort', 'oversize', 'html'] as const)(
+  'stops scheduling and drains preview requests and bodies on %s',
+  async (mode) => {
+    const { loaded, files } = previewFixture(12);
+    const caller = new AbortController();
+    const error = Error('interrupted');
+    let drained = 0;
+    const pending = (oversize = false) =>
+      new ReadableStream({
+        start(controller) {
+          if (oversize) controller.enqueue(new Uint8Array(3));
+        },
+        async cancel() {
+          await delay(5);
+          drained++;
+        },
+      });
+    const request = vi.fn(async (key: string, { signal }: RequestInit) => {
+      if (key === files[0].url) {
+        await delay(0);
+        if (mode === 'abort') {
+          caller.abort(error);
+          throw Error('fetch canceled');
+        }
+        if (mode === 'damage') return new Response('no');
+        if (mode === 'oversize') return new Response(pending(true));
+        if (mode === 'html')
+          return new Response(pending(), {
+            headers: { 'Content-Type': 'text/html' },
+          });
+        return new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(error);
+            },
+          }),
+        );
+      }
+      if (key === files[1].url) {
+        return new Promise<Response>((_, reject) => {
+          signal!.addEventListener('abort', () =>
+            setTimeout(() => {
+              drained++;
+              reject(Error('sibling fetch canceled'));
+            }, 0),
+          );
+        });
+      }
+      return new Response(pending());
+    });
+    vi.stubGlobal('fetch', request);
+    const result = verifyBaReader(null, loaded, [], caller.signal);
+    const message = {
+      damage: 'damaged file',
+      oversize: 'wrong file size',
+      html: 'missing file',
+    };
+    if (mode === 'drop' || mode === 'abort')
+      await expect(result).rejects.toBe(error);
+    else
+      await expect(result).rejects.toThrow(message[mode] + ': ' + files[0].url);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(drained).toBe(mode === 'oversize' || mode === 'html' ? 4 : 3);
+    expect(caller.signal.aborted).toBe(mode === 'abort');
+  },
+);
 
 it('cancels a preflight in the middle of hashing a streamed file', async () => {
   const { cache, live } = readerFixture();

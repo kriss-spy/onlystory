@@ -346,6 +346,7 @@ async function checkMedia(
   cache: Cache | null,
   file: BaAssets['files'][number],
   signal?: AbortSignal,
+  cancellations?: Promise<void>[],
 ) {
   const { url } = file;
   if (
@@ -362,13 +363,18 @@ async function checkMedia(
     !response?.ok ||
     !response.body ||
     response.headers.get('content-type')?.includes('text/html')
-  )
+  ) {
+    if (response?.body)
+      cancellations?.push(response.body.cancel().catch(() => {}));
     incomplete('missing file: ' + url);
+  }
   const reader = response.body.getReader();
   const cancel = () => {
-    void reader.cancel().catch(() => {});
+    const canceled = reader.cancel().catch(() => {});
+    cancellations?.push(canceled);
   };
-  signal?.addEventListener('abort', cancel, { once: true });
+  if (!cache && signal?.aborted) cancel();
+  else signal?.addEventListener('abort', cancel, { once: true });
   const hash = sha256.create();
   let bytes = 0;
   try {
@@ -389,6 +395,40 @@ async function checkMedia(
   } finally {
     signal?.removeEventListener('abort', cancel);
     reader.releaseLock();
+  }
+}
+
+// Overlap up to 1 MiB of declared small media. Drain each run before
+// streaming a larger file alone, preserving the chapter's request order.
+async function checkPreviewMedia(
+  files: BaAssets['files'],
+  signal?: AbortSignal,
+) {
+  const stop = new AbortController();
+  const checking = signal
+    ? AbortSignal.any([signal, stop.signal])
+    : stop.signal;
+  // Stop scheduling immediately on failure, then wait for stream cleanup.
+  const cancellations: Promise<void>[] = [];
+  let next = 0;
+  const small = () => next < files.length && files[next].bytes <= 256 * 1024;
+  const worker = async () => {
+    try {
+      while (!checking.aborted && small())
+        await checkMedia(null, files[next++], checking, cancellations);
+    } catch (error) {
+      // Preserve the first failure while the other workers finish canceling.
+      stop.abort(error);
+    }
+  };
+  try {
+    while (next < files.length) {
+      if (small()) await Promise.all(Array.from({ length: 4 }, worker));
+      else await checkMedia(null, files[next++], checking, cancellations);
+      checking.throwIfAborted();
+    }
+  } finally {
+    if (cancellations.length) await Promise.all(cancellations);
   }
 }
 
@@ -457,7 +497,7 @@ export async function verifyBaReader(
   if (expected.size !== scene.assets.files.length)
     incomplete('duplicate media entries');
   const warnings = checkSceneRows(decoded, scene, chapter.coverage?.sourceRows);
-  if (cache)
+  if (cache) {
     for (const url of inventory) {
       if (
         expected.has(url) ||
@@ -473,13 +513,12 @@ export async function verifyBaReader(
       )
         incomplete('missing file: ' + url);
     }
-  let bytes = 0;
-  for (const file of expected.values()) {
-    signal?.throwIfAborted();
-    await checkMedia(cache, file, signal);
-    bytes += file.bytes;
-  }
+    for (const file of expected.values()) {
+      signal?.throwIfAborted();
+      await checkMedia(cache, file, signal);
+    }
+  } else await checkPreviewMedia(scene.assets.files, signal);
   signal?.throwIfAborted();
   if (warnings.length) onWarning?.(warnings);
-  return bytes;
+  return scene.assets.files.reduce((total, file) => total + file.bytes, 0);
 }
