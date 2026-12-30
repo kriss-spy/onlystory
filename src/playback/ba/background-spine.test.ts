@@ -35,7 +35,6 @@ async function setup(kind = 'constant') {
   const canvas = Object.assign(new EventTarget(), {
     style: {},
     remove() {},
-    toDataURL: () => 'frame',
   });
   vi.stubGlobal(
     'document',
@@ -113,7 +112,6 @@ it('keeps the active frame across loops and redraws after each invalidation', as
     expect(background.diagnostics.frames).toBe(++frames);
     expect(clear).toHaveBeenCalledTimes(frames);
     expect(drawSkeleton).toHaveBeenCalledTimes(frames);
-    expect(background.capture()).toBe('frame');
   }
   redraw();
   host.clientWidth = 400;
@@ -140,7 +138,7 @@ it('keeps the active frame across loops and redraws after each invalidation', as
   redraw();
   background.show(0);
   expect(background.draw(1, false)).toBe(false);
-  expect(background.capture()).toBe('');
+  expect(background.diagnostics.active).toBe(0);
   background.show(1);
   redraw();
   background.dispose();
