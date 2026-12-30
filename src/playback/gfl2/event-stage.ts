@@ -24,6 +24,7 @@ import {
 } from './hologram-filter';
 import { isHologramEffect } from './effect-assets';
 import { applyOriginalBlinkBlend } from './eye-blink';
+import { captureBlurredBackground } from './blurred-background';
 
 interface View {
   root: Container;
@@ -66,6 +67,7 @@ const number = (value: unknown, fallback = 0) =>
 export class EventStage {
   private app: Application;
   private world = new Container();
+  private releaseBackdrop?: () => void;
   private views = new Map<string, View>();
   private pending = new Map<
     string,
@@ -110,6 +112,7 @@ export class EventStage {
     this.observer.observe(host);
     this.resize();
     this.app.ticker.add(() => this.tick());
+    this.app.view.addEventListener('webglcontextlost', this.clearBackdrop);
     this.app.view.addEventListener('webglcontextrestored', this.wake);
   }
 
@@ -118,7 +121,13 @@ export class EventStage {
     this.app.start();
   };
 
+  private clearBackdrop = () => {
+    this.releaseBackdrop?.();
+    this.releaseBackdrop = undefined;
+  };
+
   private resize() {
+    this.clearBackdrop();
     const width = Math.max(1, this.host.clientWidth),
       height = Math.max(1, this.host.clientHeight);
     this.app.renderer.resize(width, height);
@@ -152,6 +161,7 @@ export class EventStage {
   }
 
   show(state: SceneState, instant: boolean) {
+    this.clearBackdrop();
     this.wake();
     this.state = state;
     this.instant = instant || this.reduced;
@@ -631,6 +641,43 @@ export class EventStage {
       done,
     });
   }
+
+  private updateBackdrop() {
+    // A show or resize invalidates the entire snapshot. Wait for late layers
+    // and transitions before trusting the sorted order and the bottom image.
+    if (
+      this.views.size < 2 ||
+      this.pending.size ||
+      this.animations.size ||
+      this.world.sortDirty
+    )
+      return;
+    let bottom: View | undefined;
+    let playing = false;
+    for (const view of this.views.values()) {
+      if (view.root === this.world.children[0]) bottom = view;
+      else if (
+        view.motion ||
+        ('autoUpdate' in view.visual && view.visual.autoUpdate)
+      )
+        playing = true;
+    }
+    if (!playing) this.clearBackdrop();
+    else if (
+      !this.releaseBackdrop &&
+      bottom?.layer.kind === 'background' &&
+      (bottom.layer.shaders?._Radius ?? 0) > 0 &&
+      !bottom.motion &&
+      !bottom.layer.effect &&
+      bottom.root.alpha > 0 &&
+      bottom.url === this.asset(bottom.layer)?.url &&
+      bottom.visual instanceof Sprite &&
+      bottom.visual.texture.valid &&
+      bottom.visual.texture.baseTexture.resource instanceof ImageResource
+    )
+      this.releaseBackdrop = captureBlurredBackground(this.app, bottom.root);
+  }
+
   private tick() {
     const now = performance.now();
     for (const view of this.views.values()) {
@@ -680,6 +727,7 @@ export class EventStage {
         animation.done?.();
       }
     }
+    this.updateBackdrop();
     // Pixi still renders this tick at LOW priority, including the last
     // frame of any fade or motion. stop() cancels only future ticks.
     if (this.canIdle()) {
@@ -774,6 +822,8 @@ export class EventStage {
   }
   dispose() {
     this.disposed = true;
+    this.app.view.removeEventListener('webglcontextlost', this.clearBackdrop);
+    this.clearBackdrop();
     this.app.view.removeEventListener('webglcontextrestored', this.wake);
     this.observer.disconnect();
     for (const id of this.pending.keys()) this.cancelPending(id);
