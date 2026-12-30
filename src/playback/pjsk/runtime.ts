@@ -155,7 +155,9 @@ export class PjskPlayer {
   }
 
   private wake = () => {
-    if (!this.disposed) this.app.start();
+    if (this.disposed) return;
+    this.app.renderer.plugins.interaction.useSystemTicker = true;
+    this.app.start();
   };
 
   private resize() {
@@ -425,7 +427,10 @@ export class PjskPlayer {
   ) {
     this.musicBus.gain.value = music;
     this.soundBus.gain.value = sound;
-    this.reduced = reduced;
+    if (this.reduced !== reduced) {
+      this.reduced = reduced;
+      this.wake();
+    }
     if (this.activeVideo) {
       if (reduced) this.activeVideo.pause();
       else this.playVideoBackground(this.activeVideo);
@@ -568,23 +573,29 @@ export class PjskPlayer {
     }
     this.scene.position.set(640 + this.camera.x, 360 + this.camera.y);
     this.scene.scale.set(this.camera.zoom);
-    this.drawOverlays(now);
+    let animatedEffects = this.drawOverlays(now);
     for (let i = 0; i < this.particles.children.length; i++) {
       const particle = this.particles.children[i] as Sprite;
       const time = this.reduced ? 0 : now / 1000;
       const effectSprite = this.effectSpriteState.get(particle);
+      if (effectSprite?.kind === 'image' || effectSprite?.kind === 'vignette')
+        continue;
+      if (effectSprite?.kind === 'eye') {
+        const progress = this.reduced
+          ? 1
+          : Math.min(1, Math.max(0, (time - effectSprite.started) / 0.5));
+        particle.alpha = effectSprite.name.includes('open')
+          ? 1 - progress
+          : progress;
+        // A reduced-motion skip finishes the fade even if motion resumes
+        // before its original end time. Keep this sprite at its final alpha.
+        if (progress === 1) effectSprite.kind = 'image';
+        else animatedEffects = true;
+        continue;
+      }
+      animatedEffects = true;
       if (effectSprite) {
         const { kind, index } = effectSprite;
-        if (kind === 'image' || kind === 'vignette') continue;
-        if (kind === 'eye') {
-          const progress = this.reduced
-            ? 1
-            : Math.min(1, Math.max(0, (time - effectSprite.started) / 0.5));
-          particle.alpha = effectSprite.name.includes('open')
-            ? 1 - progress
-            : progress;
-          continue;
-        }
         const falling = ['rain', 'snow', 'petals'].includes(kind);
         const speed = kind === 'rain' ? 450 : falling ? 25 : -15;
         particle.x =
@@ -642,14 +653,16 @@ export class PjskPlayer {
     if (
       !visibleModel &&
       !this.activeVideo &&
-      !this.state?.scenarioEffects?.length &&
-      !this.particles.children.length &&
+      (!animatedEffects || this.reduced) &&
       !this.tweeners.size &&
       now >= this.shakeUntil
-    )
+    ) {
       this.app.stop();
+      this.app.renderer.plugins.interaction.useSystemTicker = false;
+    }
   }
   private drawOverlays(now: number) {
+    let animated = false;
     this.overlays.clear();
     for (const name of this.state?.scenarioEffects ?? []) {
       if (this.spriteEffects.has(name)) continue;
@@ -669,6 +682,7 @@ export class PjskPlayer {
           .endFill();
         continue;
       }
+      animated = true;
       const rain = name === 'rain_07';
       const bug = name.startsWith('bug_');
       const direction = name.endsWith('_l') ? -1 : 1;
@@ -689,6 +703,7 @@ export class PjskPlayer {
           );
       }
     }
+    return animated;
   }
   private syncParticles(names: string[]) {
     const key = names.join(',');
