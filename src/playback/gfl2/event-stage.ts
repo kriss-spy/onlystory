@@ -304,7 +304,12 @@ export class EventStage {
       this.views.set(layer.id, view);
       this.world.addChild(root);
       const current = this.state?.layers.find((item) => item.id === layer.id);
-      if (current) this.apply(view, current, this.instant, true);
+      if (current) {
+        this.apply(view, current, this.instant, true);
+        // apply() draws late textures immediately. Resume ticks for any
+        // animation the new view started while the stage was idle.
+        if (!this.app.ticker.started && !this.canIdle()) this.wake();
+      }
     } catch (error) {
       if (!controller.signal.aborted && !this.disposed) {
         const message = error instanceof Error ? error.message : String(error);
@@ -676,13 +681,7 @@ export class EventStage {
 
   private canIdle() {
     const layers = this.state?.layers;
-    if (
-      !layers?.length ||
-      this.pending.size ||
-      this.animations.size ||
-      this.views.size !== layers.length
-    )
-      return false;
+    if (!layers?.length || this.animations.size) return false;
     return layers.every((layer) => {
       if (
         (layer.kind !== 'background' && layer.kind !== 'sprite') ||
@@ -690,8 +689,10 @@ export class EventStage {
       )
         return false;
       const view = this.views.get(layer.id);
+      // Pending or failed graphics have nothing to animate until create() succeeds.
+      if (!view) return true;
       if (
-        view?.layer !== layer ||
+        view.layer !== layer ||
         view.motion ||
         view.hologram ||
         view.timers.length ||

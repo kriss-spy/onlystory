@@ -1,5 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 
+const greenOverlay = {
+  contentType: 'image/svg+xml',
+  body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="100%" height="100%" fill="lime"/></svg>',
+};
+
 async function setup(page: Page) {
   await page.goto('/library');
   return page.evaluateHandle(async () => {
@@ -98,10 +103,7 @@ test('static graphics sleep between shows, including after delayed fades and mot
   const ready = Promise.withResolvers<void>();
   await page.route('**/overlay.svg', async (route) => {
     await ready.promise;
-    await route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="100%" height="100%" fill="lime"/></svg>',
-    });
+    await route.fulfill(greenOverlay);
   });
   await probe.evaluate(({ stage, room, overlay }) =>
     stage.show(
@@ -109,17 +111,11 @@ test('static graphics sleep between shows, including after delayed fades and mot
       false,
     ),
   );
-  const pending = await probe.evaluate(async (p) => ({
-    ...(await p.frames()),
-    pending: p.stage.diagnostics.pending,
-  }));
+  await idle(red);
+  expect(await probe.evaluate((p) => p.stage.diagnostics.pending)).toEqual([
+    'overlay',
+  ]);
   ready.resolve();
-  expect(pending).toMatchObject({
-    running: true,
-    polling: true,
-    pending: ['overlay'],
-    rgb: red,
-  });
   await idle(green);
 
   await probe.evaluate(({ stage, room, overlay }) =>
@@ -160,6 +156,53 @@ test('static graphics sleep between shows, including after delayed fades and mot
   expect(await probe.evaluate((p) => p.stage.diagnostics.loaded)).toEqual([
     'room',
   ]);
+  await probe.evaluate((p) => p.stage.dispose());
+});
+
+test('a dropped overlay reports once without redrawing and can be retried', async ({
+  page,
+}) => {
+  const probe = await setup(page);
+  const drop = Promise.withResolvers<void>();
+  await page.route(
+    '**/overlay.svg',
+    async (route) => {
+      await drop.promise;
+      await route.abort('connectionreset');
+    },
+    { times: 1 },
+  );
+  const show = () =>
+    probe.evaluate(({ stage, room, overlay }) =>
+      stage.show({ layers: [room, overlay] }, true),
+    );
+  await show();
+  const pending = await probe.evaluate((p) => p.frames());
+  drop.resolve();
+  expect(pending).toMatchObject({
+    running: false,
+    polling: false,
+    rgb: [255, 0, 0],
+    errors: [],
+  });
+  await expect
+    .poll(() => probe.evaluate((p) => p.stage.diagnostics.pending))
+    .toEqual([]);
+  expect(await probe.evaluate((p) => p.frames())).toEqual({
+    ...pending,
+    errors: [expect.any(String)],
+  });
+
+  await page.route('**/overlay.svg', (route) => route.fulfill(greenOverlay));
+  await show();
+  await expect
+    .poll(() => probe.evaluate((p) => p.sample()))
+    .toMatchObject({
+      running: false,
+      polling: false,
+      rgb: [0, 255, 0],
+      errors: [expect.any(String)],
+    });
   await probe.evaluate((p) => p.stage.dispose());
 });
 
