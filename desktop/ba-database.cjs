@@ -615,30 +615,61 @@ async function extractBaCatalogFromFile(srcPath, options) {
       // Some databases omit stages. Retain the scenario links alone.
     }
 
-    const allGroupIds = new Set();
+    const discoveredIds = [];
     const groupRows = new Map();
     const scriptDecoder = compileDecoder(schema, 'ScenarioScriptExcel');
     if (!scriptDecoder) {
       throw Error('Unknown pinned BA table ScenarioScriptExcel');
     }
 
-    const scriptStmt = db.prepare(
-      'SELECT GroupId, Bytes FROM ScenarioScriptDBSchema ORDER BY GroupId, rowid',
-    );
+    let scriptRows;
     let rowsScanned = 0;
-    for (const record of scriptStmt.iterate()) {
+    if (!existingSet.size) {
+      scriptRows = db
+        .prepare(
+          'SELECT GroupId, Bytes FROM ScenarioScriptDBSchema ORDER BY GroupId, rowid',
+        )
+        .iterate();
+    } else {
+      // The GroupId index covers this scan. Count skipped rows so even a
+      // fully cached sync yields to cancellation at regular intervals.
+      const groups = db.prepare(
+        'SELECT GroupId, count(*) AS rowCount FROM ScenarioScriptDBSchema GROUP BY GroupId ORDER BY GroupId',
+      );
+      const missing = [];
+      for (const { GroupId, rowCount } of groups.iterate()) {
+        const id = Number(GroupId);
+        discoveredIds.push(id);
+        if (!existingSet.has(id)) missing.push(id);
+        rowsScanned += rowCount;
+        if (rowsScanned >= 8192) {
+          await new Promise((resolve) => setImmediate(resolve));
+          signal?.throwIfAborted();
+          rowsScanned = 0;
+        }
+      }
+
+      // One bound list avoids SQLite's parameter limit and repeated table
+      // scans on snapshots without a GroupId index.
+      scriptRows = missing.length
+        ? db
+            .prepare(
+              `SELECT GroupId, Bytes FROM ScenarioScriptDBSchema
+               WHERE GroupId IN (SELECT value FROM json_each(?))
+               ORDER BY GroupId, rowid`,
+            )
+            .iterate(JSON.stringify(missing))
+        : [];
+    }
+
+    for (const record of scriptRows) {
       if (++rowsScanned % 8192 === 0) {
         await new Promise((resolve) => setImmediate(resolve));
         signal?.throwIfAborted();
       }
       const groupId = Number(record.GroupId);
-      if (existingSet.has(groupId)) {
-        allGroupIds.add(groupId);
-        continue;
-      }
       const row = scriptDecoder(record.Bytes);
       if (row.TeenMode) continue;
-      allGroupIds.add(groupId);
       let list = groupRows.get(groupId);
       if (!list) {
         list = [];
@@ -648,6 +679,13 @@ async function extractBaCatalogFromFile(srcPath, options) {
     }
 
     signal?.throwIfAborted();
+
+    // Preserve database order, excluding new groups with only TeenMode rows.
+    const allGroupIds = new Set(
+      existingSet.size
+        ? discoveredIds.filter((id) => existingSet.has(id) || groupRows.has(id))
+        : groupRows.keys(),
+    );
 
     const modes = decodeScenarioModes(db, schema, allGroupIds, allowShiftProbe);
     const eventSeasons = safeDecodeTable(
