@@ -170,19 +170,18 @@ export interface Episode {
     continuation?: { group: number; offset: number };
   };
 }
-// Persistence reuses serialized snapshots by identity, including their history.
 export interface Frame {
-  readonly node: string;
-  readonly answers: Readonly<Record<string, string>>;
+  node: string;
+  answers: Record<string, string>;
 }
 export interface ReadingSave {
-  readonly route?: 'main' | 'chronology';
-  readonly episodeId: string;
-  readonly frames: readonly Frame[];
-  readonly seen: readonly string[];
-  readonly updatedAt: string;
-  readonly completed: boolean;
-  readonly videoTime: number;
+  route?: 'main' | 'chronology';
+  episodeId: string;
+  frames: Frame[];
+  seen: string[];
+  updatedAt: string;
+  completed: boolean;
+  videoTime: number;
 }
 export interface Bookmark {
   id: string;
@@ -380,11 +379,6 @@ export function playerNameText(
 export const localizedText = (text: LocalizedText, locale: Locale) =>
   text[locale] || text.ja || text.en || text['zh-CN'];
 export function startSave(episode: Episode): ReadingSave {
-  return createSave(episode);
-}
-
-// Replay builds a private mutable history before publishing the snapshot.
-function createSave(episode: Episode) {
   return {
     episodeId: episode.id,
     frames: [
@@ -393,7 +387,7 @@ function createSave(episode: Episode) {
         answers: {},
       },
     ],
-    seen: [] as string[],
+    seen: [],
     updatedAt: new Date().toISOString(),
     completed: false,
     videoTime: 0,
@@ -499,7 +493,7 @@ export function matchesRememberedFrame(
 export function readingTimeline(
   episode: Episode,
   save: ReadingSave,
-  remembered: readonly Frame[] = [],
+  remembered: Frame[] = [],
 ) {
   const nodes = new Map(episode.nodes.map((node) => [node.id, node]));
   const frames = [...save.frames];
@@ -724,7 +718,7 @@ export function restorePassage(
       throw new Error('The branch information in this link is invalid.');
     answers = value as Record<string, string | string[]>;
   }
-  let save = createSave(episode);
+  let save = startSave(episode);
   const lookup = replayLookup(episode);
   const seen = new Set<string>();
   const consumed = new Map<string, number>();
@@ -760,7 +754,7 @@ export function restorePassage(
         (node.source?.row ?? Infinity) < offset &&
         (target?.kind === 'end' || (target?.source?.row ?? -1) >= offset)
       ) {
-        save = createSave({ ...episode, entryNodeId: entry });
+        save = startSave({ ...episode, entryNodeId: entry });
         node = lookup(entry)!;
         seen.clear();
         continue;
@@ -833,7 +827,7 @@ function resumeGfl1Save(episode: Episode, save: ReadingSave): ReadingSave {
     if (missing.size)
       throw new Error('This passage is unavailable in the current story.');
   }
-  const { frames } = createSave(episode);
+  const { frames } = startSave(episode);
   const reached = new Map<string, string>();
   const origins = new Map<string, string>();
   const latestAnswers = new Map<string, string>();
@@ -841,7 +835,7 @@ function resumeGfl1Save(episode: Episode, save: ReadingSave): ReadingSave {
     const node = lookup(actual.node);
     if (!node || !matchesPassage(episode, node, original.node)) return false;
     reached.set(original.node, actual.node);
-    const projected: Record<string, string> = {};
+    const projected: Frame['answers'] = {};
     for (const [key, value] of Object.entries(actual.answers)) {
       const origin = origins.get(key) ?? key;
       if (!latestAnswers.has(origin) || latestAnswers.get(origin) === key)

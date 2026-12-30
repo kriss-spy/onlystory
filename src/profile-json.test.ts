@@ -3,6 +3,7 @@ import { episodes } from './fixtures';
 import {
   emptyData,
   markSeen,
+  mergeData,
   parseData,
   saveProgress,
   startSave,
@@ -32,25 +33,46 @@ it('writes the same compact profile as JSON.stringify across edits and reloads',
     expect(serializeProfile(profile)).toBe(JSON.stringify(profile));
 });
 
-it('reuses unchanged histories and accepts replacements with the same ID and timestamp', () => {
-  let reads = 0;
-  const original = startSave(episodes[0]);
-  const saved = {
-    ...original,
-    get frames() {
-      reads++;
-      return original.frames;
-    },
-  };
-  const first = saveProgress(emptyData(), saved, 1);
-  serializeProfile(first);
-  expect(reads).toBe(1);
-  const second = saveProgress(first, startSave(episodes[1]), 2);
-  serializeProfile(second);
-  expect(reads).toBe(1);
+it('includes in-place edits even when the episode ID and timestamp stay the same', () => {
+  const save = startSave(episodes[0]);
+  const data = saveProgress(emptyData(), save, 1);
+  expect(serializeProfile(data)).toBe(JSON.stringify(data));
+  save.frames[0].answers.choice = 'changed';
+  save.seen.push(save.frames[0].node);
+  save.videoTime = 18;
+  expect(serializeProfile(data)).toBe(JSON.stringify(data));
+});
 
-  const replacement = { ...original, videoTime: 18 };
-  const updated = saveProgress(second, replacement, 3);
-  expect(serializeProfile(updated)).toBe(JSON.stringify(updated));
-  expect(reads).toBe(1);
+it('preserves key order, escaped text and unknown JSON fields after a backup merge', () => {
+  const save = startSave(episodes[0]);
+  const current = saveProgress(emptyData(), save, 1);
+  const backup = parseData(JSON.parse(serializeProfile(current)));
+  const newer = backup.saves[save.episodeId];
+  newer.updatedAt = new Date(Date.parse(save.updatedAt) + 1).toISOString();
+  newer.videoTime = 42;
+  const point = {
+    id: 'point',
+    episodeId: save.episodeId,
+    label: '"saves":{}',
+    snapshot: newer,
+    createdAt: newer.updatedAt,
+  };
+  backup.bookmarks.push(point);
+  backup.checkpoints.push(point);
+  const merged = mergeData(current, backup);
+  const profile = {
+    ...merged,
+    saves: {
+      ...merged.saves,
+      ['__proto__']: { ...save, episodeId: '__proto__' },
+      '1': { ...save, episodeId: '1' },
+      saves: { ...save, episodeId: 'saves' },
+    },
+    extra: { saves: [null, '雪', false] },
+  };
+  expect(serializeProfile(profile)).toBe(JSON.stringify(profile));
+  const restored = parseData(JSON.parse(serializeProfile(merged)));
+  expect(restored.saves[save.episodeId].videoTime).toBe(42);
+  expect(restored.bookmarks).toEqual([point]);
+  expect(restored.checkpoints).toEqual([point]);
 });

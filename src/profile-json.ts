@@ -1,34 +1,23 @@
-import type { AppData, ReadingSave } from './model';
+import type { AppData } from './model';
 
-// Reader updates replace immutable snapshots. Import and cross-tab sync also
-// create new objects, even when the episode ID and timestamp stay the same.
-const encodedSaves = new WeakMap<ReadingSave, string>();
-
+// Chrome serializes individual histories faster than a multi-megabyte profile.
+// Join once and keep no JSON between writes. Preserve property order and let
+// JSON.stringify handle all names and values, including future profile fields.
 export function serializeProfile(data: AppData): string {
-  // Join once so we don't also allocate a complete copy of the saves object.
-  const parts: string[] = ['{'];
-  for (const [key, value] of Object.entries(data)) {
-    if (value === undefined) continue;
-    if (parts.length > 1) parts.push(',');
-    parts.push(JSON.stringify(key), ':');
-    if (key !== 'saves') {
-      parts.push(JSON.stringify(value));
-      continue;
-    }
+  const parts: string[] = [];
+  function appendObject(record: object) {
     parts.push('{');
     let first = true;
-    for (const [id, save] of Object.entries(data.saves)) {
+    for (const [key, value] of Object.entries(record)) {
+      if (value === undefined) continue;
       if (!first) parts.push(',');
       first = false;
-      let json = encodedSaves.get(save);
-      if (json === undefined) {
-        json = JSON.stringify(save);
-        encodedSaves.set(save, json);
-      }
-      parts.push(JSON.stringify(id), ':', json);
+      parts.push(JSON.stringify(key), ':');
+      if (record === data && key === 'saves') appendObject(data.saves);
+      else parts.push(JSON.stringify(value));
     }
     parts.push('}');
   }
-  parts.push('}');
+  appendObject(data);
   return parts.join('');
 }
