@@ -24,6 +24,7 @@ import {
 } from './hologram-filter';
 import { isHologramEffect } from './effect-assets';
 import { applyOriginalBlinkBlend } from './eye-blink';
+import { captureBlurredBackground } from './blurred-background';
 
 interface View {
   root: Container;
@@ -66,8 +67,12 @@ const number = (value: unknown, fallback = 0) =>
 export class EventStage {
   private app: Application;
   private world = new Container();
+  private releaseBackdrop?: () => void;
   private views = new Map<string, View>();
-  private pending = new Map<string, AbortController>();
+  private pending = new Map<
+    string,
+    { controller: AbortController; url: string }
+  >();
   private wanted = new Set<string>();
   private observer: ResizeObserver;
   private animations = new Set<{
@@ -107,6 +112,7 @@ export class EventStage {
     this.observer.observe(host);
     this.resize();
     this.app.ticker.add(() => this.tick());
+    this.app.view.addEventListener('webglcontextlost', this.clearBackdrop);
     this.app.view.addEventListener('webglcontextrestored', this.wake);
   }
 
@@ -115,7 +121,13 @@ export class EventStage {
     this.app.start();
   };
 
+  private clearBackdrop = () => {
+    this.releaseBackdrop?.();
+    this.releaseBackdrop = undefined;
+  };
+
   private resize() {
+    this.clearBackdrop();
     const width = Math.max(1, this.host.clientWidth),
       height = Math.max(1, this.host.clientHeight);
     this.app.renderer.resize(width, height);
@@ -141,7 +153,7 @@ export class EventStage {
     if (changed && this.state) {
       for (const layer of this.state.layers)
         if (layer.kind === 'character') {
-          this.pending.get(layer.id)?.abort();
+          this.pending.get(layer.id)?.controller.abort();
           this.pending.delete(layer.id);
           this.remove(layer.id);
         }
@@ -150,6 +162,7 @@ export class EventStage {
   }
 
   show(state: SceneState, instant: boolean) {
+    this.clearBackdrop();
     this.wake();
     this.state = state;
     this.instant = instant || this.reduced;
@@ -170,7 +183,7 @@ export class EventStage {
         .filter((layer) => layer.kind !== 'particle')
         .map((layer) => layer.id),
     );
-    for (const [id, controller] of this.pending)
+    for (const [id, { controller }] of this.pending)
       if (!this.wanted.has(id)) {
         controller.abort();
         this.pending.delete(id);
@@ -210,7 +223,13 @@ export class EventStage {
       if (old && old.url !== url) this.remove(layer.id);
       const view = this.views.get(layer.id);
       if (view) this.apply(view, layer, this.instant);
-      else if (!this.pending.has(layer.id)) void this.create(layer, url);
+      else {
+        // A delayed image may have the same layer ID as its replacement.
+        const request = this.pending.get(layer.id);
+        if (request?.url === url) continue;
+        request?.controller.abort();
+        void this.create(layer, url);
+      }
     }
   }
 
@@ -225,7 +244,7 @@ export class EventStage {
 
   private async create(layer: VisualLayer, url: string) {
     const controller = new AbortController();
-    this.pending.set(layer.id, controller);
+    this.pending.set(layer.id, { controller, url });
     let release = () => {};
     let visual: Sprite | Live2DModel | undefined;
     try {
@@ -316,7 +335,7 @@ export class EventStage {
       visual?.destroy({ children: true, texture: true, baseTexture: true });
       release();
     } finally {
-      if (this.pending.get(layer.id) === controller)
+      if (this.pending.get(layer.id)?.controller === controller)
         this.pending.delete(layer.id);
     }
   }
@@ -616,6 +635,42 @@ export class EventStage {
       done,
     });
   }
+
+  private updateBackdrop() {
+    // A show or resize invalidates the entire snapshot. Wait for late layers
+    // and transitions before trusting the sorted order and the bottom image.
+    if (
+      this.views.size < 2 ||
+      this.pending.size ||
+      this.animations.size ||
+      this.world.sortDirty
+    )
+      return;
+    let bottom: View | undefined;
+    let playing = false;
+    for (const view of this.views.values()) {
+      if (view.root === this.world.children[0]) bottom = view;
+      else if (
+        view.motion ||
+        ('autoUpdate' in view.visual && view.visual.autoUpdate)
+      )
+        playing = true;
+    }
+    if (!playing) this.clearBackdrop();
+    else if (
+      !this.releaseBackdrop &&
+      bottom?.layer.kind === 'background' &&
+      (bottom.layer.shaders?._Radius ?? 0) > 0 &&
+      !bottom.motion &&
+      !bottom.layer.effect &&
+      bottom.root.alpha > 0 &&
+      bottom.visual instanceof Sprite &&
+      bottom.visual.texture.valid &&
+      bottom.visual.texture.baseTexture.resource instanceof ImageResource
+    )
+      this.releaseBackdrop = captureBlurredBackground(this.app, bottom.root);
+  }
+
   private tick() {
     const now = performance.now();
     for (const view of this.views.values()) {
@@ -665,6 +720,7 @@ export class EventStage {
         animation.done?.();
       }
     }
+    this.updateBackdrop();
     // Pixi still renders this tick at LOW priority, including the last
     // frame of any fade or motion. stop() cancels only future ticks.
     if (this.canIdle()) {
@@ -763,9 +819,11 @@ export class EventStage {
   }
   dispose() {
     this.disposed = true;
+    this.app.view.removeEventListener('webglcontextlost', this.clearBackdrop);
+    this.clearBackdrop();
     this.app.view.removeEventListener('webglcontextrestored', this.wake);
     this.observer.disconnect();
-    for (const controller of this.pending.values()) controller.abort();
+    for (const { controller } of this.pending.values()) controller.abort();
     for (const id of this.views.keys()) this.remove(id);
     this.app.destroy(true, { children: true });
   }
