@@ -3,6 +3,7 @@ import {
   Container,
   Graphics,
   ImageResource,
+  type Renderer,
   Sprite,
   Texture,
   Ticker,
@@ -63,6 +64,36 @@ interface View {
 }
 const number = (value: unknown, fallback = 0) =>
   Number.isFinite(Number(value)) ? Number(value) : fallback;
+
+// A single sprite can blend directly, even during a fade. Live2D needs the
+// intermediate texture to composite its parts and mask as a group.
+class GraphicLayer extends Container {
+  override render(renderer: Renderer) {
+    const matrix = this.filters?.[0];
+    if (
+      this.filters?.length === 1 &&
+      matrix instanceof filters.ColorMatrixFilter &&
+      matrix.matrix[0] === 1 &&
+      matrix.matrix[6] === 1 &&
+      matrix.matrix[12] === 1
+    ) {
+      // The canvas uses MSAA but filter textures do not. Keep the pass on
+      // fractional or rotated edges. Check after transforms on every frame
+      // since a tween, zoom or resize can change pixel alignment.
+      const { b, c } = this.worldTransform;
+      const { left, top, right, bottom } = this.getBounds(true);
+      const { resolution } = renderer;
+      matrix.enabled =
+        b !== 0 ||
+        c !== 0 ||
+        !Number.isInteger(left * resolution) ||
+        !Number.isInteger(top * resolution) ||
+        !Number.isInteger(right * resolution) ||
+        !Number.isInteger(bottom * resolution);
+    }
+    super.render(renderer);
+  }
+}
 
 export class EventStage {
   private app: Application;
@@ -293,7 +324,8 @@ export class EventStage {
         return;
       }
       visual.anchor.set(0.5);
-      const root = new Container();
+      const root =
+        layer.kind === 'character' ? new Container() : new GraphicLayer();
       root.addChild(visual);
       if (layer.kind === 'character') {
         const crop = new Graphics();
