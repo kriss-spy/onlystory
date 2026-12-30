@@ -154,9 +154,31 @@ export async function reclaimRemovedMedia(
       return empty;
     }
     needsScan = true;
+    const expired: { key: Request; removal: Removal }[] = [];
+    const pending: Removal[] = [];
+    let blocked = false;
+    let nextExpiry: number | undefined;
+    for (const key of journals) {
+      try {
+        const removal = await readRemoval(cache, key);
+        if (!removal) {
+          blocked = true;
+          continue;
+        }
+        if (removal.expires > now) {
+          nextExpiry = Math.min(nextExpiry ?? Infinity, removal.expires);
+          pending.push(removal);
+        } else expired.push({ key, removal });
+      } catch {
+        blocked = true;
+      }
+    }
+    // Only expired journals can authorize deletion. Keep scanning on each
+    // pass, but defer dependency checks until expiry or an explicit audit.
+    if (!dryRun && !expired.length) return { ...empty, blocked, nextExpiry };
+
     const data = readData();
     const retained = new Set<string>();
-    let blocked = false;
     for (const [id, installed] of Object.entries(data.installed)) {
       if (!installed) continue;
       const installation = data.installations?.[id];
@@ -180,25 +202,15 @@ export async function reclaimRemovedMedia(
         blocked = true;
       }
     }
-    const expired: { key: Request; removal: Removal }[] = [];
-    const candidates = new Set<string>();
-    let nextExpiry: number | undefined;
-    for (const key of journals) {
+    for (const removal of pending) {
       try {
-        const removal = await readRemoval(cache, key);
-        if (!removal) {
-          blocked = true;
-          continue;
-        }
-        if (removal.expires > now) {
-          nextExpiry = Math.min(nextExpiry ?? Infinity, removal.expires);
-          for (const url of removal.files)
-            retained.add(await canonicalMediaPath(cache, url));
-        } else expired.push({ key, removal });
+        for (const url of removal.files)
+          retained.add(await canonicalMediaPath(cache, url));
       } catch {
         blocked = true;
       }
     }
+    const candidates = new Set<string>();
     for (const { removal } of expired)
       for (const url of removal.files) {
         // Shell resources, covers and demo previews are outside removal's scope.
