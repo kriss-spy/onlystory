@@ -587,7 +587,10 @@ export class PjskPlayer {
         particle.alpha = effectSprite.name.includes('open')
           ? 1 - progress
           : progress;
-        if (progress < 1) animatedEffects = true;
+        // A reduced-motion skip finishes the fade even if motion resumes
+        // before its original end time. Keep this sprite at its final alpha.
+        if (progress === 1) effectSprite.kind = 'image';
+        else animatedEffects = true;
         continue;
       }
       animatedEffects = true;

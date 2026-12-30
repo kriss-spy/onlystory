@@ -42,6 +42,7 @@ async function loadScene(page: Page, background?: string) {
       eyelids: overlay('eye_close_quick_01'),
       mask: overlay('mask', 'shade'),
       closing: overlay('eye_close'),
+      opening: overlay('eye_open'),
       snow: overlay('black_out_02', 'snow'),
     };
     const program = {
@@ -54,6 +55,7 @@ async function loadScene(page: Page, background?: string) {
           mask: { kind: 'image', textures: [texture] },
           shade: { kind: 'vignette', textures: [texture] },
           eye_close: { kind: 'eye', textures: [texture] },
+          eye_open: { kind: 'eye', textures: [texture] },
           snow: { kind: 'snow', textures: [texture] },
         },
         backgrounds: {
@@ -125,12 +127,8 @@ test('static overlays sleep after their last frame and moving sprites wake', asy
   const mask = await settledFrame(page);
   expect(mask.equals(room)).toBe(false);
   // The eye sprite fades to the same opaque texture as the static mask.
-  const before = await page.evaluate(() => (window as any).renders);
   await seek('closing');
   expect((await settledFrame(page)).equals(mask)).toBe(true);
-  expect(await page.evaluate(() => (window as any).renders)).toBeGreaterThan(
-    before + 1,
-  );
 
   await seek('snow');
   const reduced = (value: boolean) =>
@@ -146,6 +144,100 @@ test('static overlays sleep after their last frame and moving sprites wake', asy
   await seek('blackout');
   expect((await settledFrame(page)).equals(blackout)).toBe(true);
   await page.evaluate(() => (window as any).player.dispose());
+});
+
+test('resuming motion keeps a completed eye fade on its last frame', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await loadScene(page);
+  const room = await settledFrame(page);
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  const alpha = () =>
+    page.evaluate(() => (window as any).player.particles.children[0].alpha);
+  for (const [name, target] of Object.entries({ closing: 1, opening: 0 })) {
+    await page.evaluate((n) => (window as any).seek(n), name);
+    await page.clock.runFor(128);
+    expect(await alpha()).toBeGreaterThan(0);
+    expect(await alpha()).toBeLessThan(1);
+    expect(await page.evaluate(() => (window as any).polling())).toBe(true);
+    for (const reduced of [true, false]) {
+      await page.evaluate(
+        (v) => (window as any).player.configure(1, 1, v),
+        reduced,
+      );
+      await page.clock.runFor(32);
+      expect(await alpha()).toBe(target);
+      expect(await page.evaluate(() => (window as any).polling())).toBe(false);
+    }
+  }
+  await page.clock.resume();
+  expect((await settledFrame(page)).equals(room)).toBe(true);
+  await page.evaluate(() => (window as any).player.dispose());
+});
+
+test('a late background wakes the player and an idle canvas still receives input', async ({
+  page,
+}) => {
+  const release = Promise.withResolvers<void>();
+  await page.route('**/late.svg', async (route) => {
+    await release.promise;
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="green"/></svg>',
+    });
+  });
+  const requested = page.waitForRequest('**/late.svg');
+  const loading = loadScene(page, '/late.svg');
+  await requested;
+  const empty = await settledFrame(page);
+  release.resolve();
+  await loading;
+  const room = await settledFrame(page);
+  expect(room.equals(empty)).toBe(false);
+
+  await page.evaluate(() => {
+    const probe = window as any;
+    probe.player.app.renderer.plugins.interaction.once('pointerdown', () => {
+      probe.pressed = true;
+    });
+    document.querySelector('#stage')!.addEventListener('click', () => {
+      probe.seek('blackout');
+    });
+  });
+  await page.locator('canvas').click();
+  expect(await page.evaluate(() => (window as any).pressed)).toBe(true);
+  expect((await settledFrame(page)).equals(room)).toBe(false);
+  await page.evaluate(() => (window as any).player.dispose());
+});
+
+test('a visible model keeps a static overlay awake until the scene changes', async ({
+  page,
+}) => {
+  await loadScene(page);
+  const room = await settledFrame(page);
+  await page.evaluate(() => (window as any).seek('blackout'));
+  await settledFrame(page);
+  await page.evaluate(() => {
+    const probe = window as any;
+    // Only the model update and shader clocks participate in the idle check.
+    probe.updates = 0;
+    probe.player.models.set('actor', {
+      model: { visible: true, update: () => probe.updates++ },
+      hologram: { uniforms: {} },
+      monitor: { uniforms: {} },
+    });
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await page.waitForFunction(() => (window as any).updates >= 3);
+  expect(await page.evaluate(() => (window as any).polling())).toBe(true);
+  await page.evaluate(() => (window as any).seek('room'));
+  expect((await settledFrame(page)).equals(room)).toBe(true);
+  await page.evaluate(() => {
+    const { player } = window as any;
+    player.models.delete('actor');
+    player.dispose();
+  });
 });
 
 test('static PJSK frames survive transitions, rain, seeks and resize', async ({
