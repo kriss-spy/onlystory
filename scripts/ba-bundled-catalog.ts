@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { Plugin } from 'vite';
+import { packBaCatalog } from '../src/ba-catalog-assets.ts';
+import type { Episode } from '../src/model.ts';
 import catalog from '../src/downloads/ba/catalog.json' with { type: 'json' };
 
 // A clean build has no private imports. The pinned download recipes contain
@@ -13,7 +15,7 @@ export function baBundledCatalog(): Plugin {
     enforce: 'pre',
     load(id) {
       if (!id.endsWith('/src/generated/ba-stories.json')) return;
-      const episodes: { id: string }[] = JSON.parse(readFileSync(id, 'utf8'));
+      const episodes: Episode[] = JSON.parse(readFileSync(id, 'utf8'));
       const known = new Set(episodes.map((episode) => episode.id));
       for (const entry of catalog) {
         if (known.has(entry.id)) continue;
@@ -29,7 +31,7 @@ export function baBundledCatalog(): Plugin {
           throw Error('Mismatched Blue Archive episode: ' + entry.recipe);
         episodes.push(episode);
       }
-      return JSON.stringify(episodes);
+      return JSON.stringify(packBaCatalog(episodes));
     },
   };
 }
