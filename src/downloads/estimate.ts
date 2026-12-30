@@ -10,6 +10,7 @@ import {
 import { isBaImport } from './providers';
 import { baDownloadById } from './ba-catalog';
 import { baEstimateIndex } from './ba/estimate-index';
+import { estimateRevision } from './ba/estimate-revision';
 
 const PJSK_LOOKUP_BATCH = 8;
 
@@ -54,43 +55,39 @@ async function estimateUncachedBa(
     return;
   }
   signal.throwIfAborted();
-  if (
-    !Array.isArray(names) ||
-    names.some((name) => typeof name !== 'string') ||
-    names.includes('onlystory.ba-output.v1') ||
-    names.includes('onlystory.ba-source.v1')
-  )
-    return;
+  if (!Array.isArray(names) || !Array.isArray(baEstimateIndex.sizes)) return;
+  for (const name of names) {
+    if (
+      typeof name !== 'string' ||
+      name.startsWith('onlystory.ba-output.') ||
+      name.startsWith('onlystory.ba-source.')
+    )
+      return;
+  }
   const unique = new Set<number>();
   let bytes = 0;
   for (const episode of episodes) {
     const entry = baDownloadById.get(episode.id);
-    if (!entry) return;
-    const version = baEstimateIndex.versions[entry.group];
-    const base = '/private/ba-jp/' + entry.group + '/';
+    if (!entry || !Array.isArray(entry.inputs) || !entry.inputs.length) return;
+    const version = baEstimateIndex.versions?.[entry.group];
     if (
       !version ||
-      episode.content?.url !== base + 'chapter.json?v=' + version ||
-      episode.content.sceneUrl !== base + 'scenes.json?v=' + version ||
-      !Array.isArray(entry.inputs) ||
-      !entry.inputs.length
+      version !== estimateRevision(entry, episode, baEstimateIndex.sizes)
     )
       return;
     let total = 0;
     for (const id of entry.inputs) {
-      const input = baEstimateIndex.inputs[id];
-      if (!Number.isSafeInteger(id) || !Array.isArray(input)) return;
-      const [identity, size] = input;
+      const size = baEstimateIndex.sizes[id];
       if (
-        !Number.isSafeInteger(identity) ||
-        identity < 0 ||
+        !Number.isSafeInteger(id) ||
+        size == null ||
         !Number.isSafeInteger(size) ||
         size <= 0
       )
         return;
       total += size;
-      if (unique.has(identity)) continue;
-      unique.add(identity);
+      if (unique.has(id)) continue;
+      unique.add(id);
       bytes += size;
     }
     if (total !== entry.downloadBytes) return;

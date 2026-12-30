@@ -1,7 +1,7 @@
 import type { Plugin } from 'vite';
 
-// Both the app and browser source probes must receive only the numeric
-// identities, sizes and revisions, never the Node recipe reader or manifests.
+// The app and browser probes need only sizes and revisions. Keep the Node
+// recipe reader and the source registry out of the browser.
 export function baEstimatePlugin(): Plugin {
   return {
     name: 'onlystory-ba-estimate-index',

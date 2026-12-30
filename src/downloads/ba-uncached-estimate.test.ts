@@ -3,7 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, test, vi } from 'vitest';
 import { baEstimateIndex } from './ba/estimate-index';
 import { baDownloads, loadBaRecipe, type BaRecipe } from './ba-catalog';
-import { requiredBaInputs } from './ba/output-cache.mjs';
+import { requiredBaInputs, sha256 } from './ba/output-cache.mjs';
 import sources from './ba/sources.json';
 import { estimateDownloads } from './estimate';
 import { BA_IMPORT_ID } from './providers';
@@ -49,10 +49,7 @@ test('catalog identities and sizes match all required originals with empty cache
     const required = await requiredBaInputs(recipe, estimate);
     expect(required.map((input) => input.id)).toEqual(item.inputs);
     expect(required.map(({ sha256, bytes }) => [sha256, bytes])).toEqual(
-      item.inputs.map((id) => {
-        const [identity, bytes] = baEstimateIndex.inputs[id]!;
-        return [sources[identity].sha256, bytes];
-      }),
+      item.inputs.map((id) => [sources[id].sha256, baEstimateIndex.sizes[id]]),
     );
     for (const input of required) originals.set(input.sha256, input.bytes);
   }
@@ -77,6 +74,8 @@ test('catalog identities and sizes match all required originals with empty cache
 test.each([
   ['output cache', async () => ['onlystory.ba-output.v1']],
   ['source cache', async () => ['onlystory.ba-source.v1']],
+  ['another cache version', async () => ['onlystory.ba-output.v2']],
+  ['incomplete listing', async () => Array<string>(1)],
   ['missing keys API', undefined],
   [
     'inaccessible storage',
@@ -162,5 +161,143 @@ test('rechecks storage after a download starts and propagates a dropped recipe f
   await expect(estimateDownloads([episode], signal)).rejects.toThrow(
     'Connection dropped',
   );
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test('same-size input substitutions cannot collapse two different originals', async () => {
+  const prologue = baDownloads.find((item) => item.id === BA_IMPORT_ID)!;
+  const recipe: BaRecipe = JSON.parse(
+    gunzipSync(packed(prologue.recipe)).toString(),
+  );
+  const pair = recipe.inputs.find((a) =>
+    recipe.inputs.some((b) => a.bytes === b.bytes && a.sha256 !== b.sha256),
+  )!;
+  const other = recipe.inputs.find(
+    (b) => b.bytes === pair.bytes && b.sha256 !== pair.sha256,
+  )!;
+  const original = prologue.inputs;
+  const open = storage(async () => []);
+  try {
+    prologue.inputs = original.map((id) => (id === pair.id ? other.id : id));
+    await expect(
+      estimateDownloads([recipe.episode], signal),
+    ).resolves.toMatchObject({
+      files: new Set(recipe.inputs.map((input) => input.sha256)).size,
+      bytes: prologue.downloadBytes,
+    });
+    expect(open).toHaveBeenCalledWith('onlystory.ba-output.v1');
+  } finally {
+    prologue.inputs = original;
+  }
+});
+
+test('stale index sizes still trigger verification when their errors cancel out', async () => {
+  storage(async () => []);
+  const fetch = vi.fn(async () => new Response(packed(entry.recipe)));
+  vi.stubGlobal('fetch', fetch);
+  const [a, b] = entry.inputs;
+  const { sizes } = baEstimateIndex;
+  const original = [sizes[a]!, sizes[b]!];
+  try {
+    sizes[a] = original[0] + 1;
+    sizes[b] = original[1] - 1;
+    await expect(estimateDownloads([episode], signal)).resolves.toMatchObject({
+      bytes: entry.downloadBytes,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    [sizes[a], sizes[b]] = original;
+  }
+});
+
+test('a stale recipe digest must still fail verification', async () => {
+  storage(async () => []);
+  vi.stubGlobal('fetch', async () => new Response(packed(entry.recipe)));
+  const original = entry.sha256;
+  try {
+    entry.sha256 = '0'.repeat(64);
+    await expect(estimateDownloads([episode], signal)).rejects.toThrow(
+      'failed verification',
+    );
+  } finally {
+    entry.sha256 = original;
+  }
+});
+
+test('partial database and output caches only reuse verified originals across the whole selection', async () => {
+  const [first, second] = baDownloads
+    .filter((item) => item.id !== BA_IMPORT_ID)
+    .slice(0, 2)
+    .map(
+      (item) =>
+        JSON.parse(gunzipSync(packed(item.recipe)).toString()) as Pick<
+          BaRecipe,
+          'episode' | 'group'
+        > & {
+          outputs: { input: number; url: string }[];
+          source: { input: number };
+          localization: { input: number };
+        },
+    );
+  const shared = first.outputs.find((output) =>
+    second.outputs.some(
+      (other) => other.url === output.url && other.input === output.input,
+    ),
+  )!;
+  const data = new TextEncoder().encode('{}');
+  const hash = await sha256(data);
+  let corrupt = false;
+  vi.stubGlobal('caches', {
+    keys: async () => [
+      'onlystory.media.v1',
+      'onlystory.ba-output.v1',
+      'onlystory.ba-source.v1',
+    ],
+    open: async (name: string) => ({
+      put: async () => {},
+      match: async (key: string) => {
+        if (
+          name === 'onlystory.ba-source.v1' &&
+          (key.endsWith('/characters') || key.endsWith('/' + first.group))
+        )
+          return new Response(data, {
+            headers: { 'X-Onlystory-SHA256': hash },
+          });
+        if (name === 'onlystory.ba-output.v1')
+          return Response.json({ sha256: hash, bytes: data.length });
+        if (name === 'onlystory.media.v1' && key === shared.url)
+          return new Response(corrupt ? '[]' : data);
+      },
+    }),
+  });
+  vi.stubGlobal('fetch', async (name: string) => new Response(packed(name)));
+  const media = sources[shared.input].bytes;
+  const databases =
+    sources[first.source.input].bytes + sources[first.localization.input].bytes;
+  await expect(
+    estimateDownloads([first.episode], signal),
+  ).resolves.toMatchObject({ reusedBytes: databases + media });
+  const both = [first.episode, second.episode];
+  await expect(estimateDownloads(both, signal)).resolves.toMatchObject({
+    reusedBytes: media,
+  });
+  corrupt = true;
+  await expect(estimateDownloads(both, signal)).resolves.toMatchObject({
+    reusedBytes: 0,
+  });
+});
+
+test('mixed live and pinned selections retain unknown files and the original recipe path', async () => {
+  storage(async () => []);
+  const fetch = vi.fn(async () => new Response(packed(entry.recipe)));
+  vi.stubGlobal('fetch', fetch);
+  const live = { ...episode, id: 'live', acquisition: 'ba-live-v1' as const };
+  await expect(
+    estimateDownloads([episode, live], signal),
+  ).resolves.toMatchObject({
+    bytes: entry.downloadBytes,
+    unknownFiles: 1,
+    files: entry.inputs.length + 1,
+  });
   expect(fetch).toHaveBeenCalledOnce();
 });
