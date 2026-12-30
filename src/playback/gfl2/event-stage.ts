@@ -94,7 +94,9 @@ export class EventStage {
   ) {
     this.app = new Application({
       backgroundColor: 0x000000,
-      antialias: true,
+      // Pixi rasterizes rotated and fractional edges in single-sample filter
+      // textures. The canvas only composites pixel-aligned rectangles.
+      antialias: false,
       autoDensity: true,
       resolution: Math.min(devicePixelRatio || 1, 2),
     });

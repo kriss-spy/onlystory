@@ -75,6 +75,79 @@ async function setup(page: Page) {
   });
 }
 
+test.describe('GFL2 canvas at fractional density', () => {
+  test.use({ deviceScaleFactor: 1.25 });
+
+  test('moving filtered edges match a multisampled canvas', async ({
+    page,
+  }) => {
+    const probe = await setup(page);
+    const result = await probe.evaluate(({ stage, room, gl, host }) => {
+      const renderer = stage.app.renderer;
+      const reference = new renderer.constructor({
+        width: host.clientWidth,
+        height: host.clientHeight,
+        resolution: renderer.resolution,
+        antialias: true,
+      });
+      const pixels = (target: typeof renderer) => {
+        target.render(stage.app.stage);
+        const context: WebGLRenderingContext = target.gl;
+        const { drawingBufferWidth: w, drawingBufferHeight: h } = context;
+        const data = new Uint8Array(w * h * 4);
+        context.readPixels(
+          0,
+          0,
+          w,
+          h,
+          context.RGBA,
+          context.UNSIGNED_BYTE,
+          data,
+        );
+        return data;
+      };
+      try {
+        const layer = {
+          ...room,
+          x: 501.25,
+          rotation: 17,
+          darkness: 0.5,
+          maskHeight: 0.2,
+          tween: { type: 'MoveTo', args: { time: 1 }, loop: 1, sourceRow: 2 },
+        };
+        stage.show({ layers: [layer] }, false);
+        stage.app.stop();
+        const view = stage.views.get(room.id);
+        const frames = [120, 510, 870].map((elapsed) => {
+          view.motion.start = performance.now() - elapsed;
+          stage.tick();
+          const actual = pixels(renderer);
+          const expected = pixels(reference);
+          return {
+            matches: actual.every((value, i) => value === expected[i]),
+            red: actual.filter((value, i) => i % 4 === 0 && value > 0).length,
+          };
+        });
+        return {
+          samples: gl.getParameter(gl.SAMPLES),
+          referenceSamples: reference.gl.getParameter(gl.SAMPLES),
+          frames,
+        };
+      } finally {
+        reference.destroy(true);
+        stage.dispose();
+      }
+    });
+    expect(result.samples).toBe(0);
+    test.skip(!result.referenceSamples, 'WebGL did not provide MSAA');
+    expect(result.frames.every((frame) => frame.matches)).toBe(true);
+    const [start, middle, end] = result.frames.map((frame) => frame.red);
+    expect(start).toBeGreaterThan(middle);
+    expect(middle).toBeGreaterThan(end);
+    expect(end).toBeGreaterThan(0);
+  });
+});
+
 test('static graphics sleep between shows, including after delayed fades and motion', async ({
   page,
 }) => {
