@@ -101,7 +101,17 @@ export class BaSpineBackground {
     this.active = this.models.has(id) ? id : 0;
   }
   capture() {
-    return this.active ? this.canvas.toDataURL('image/png') : '';
+    const frame = document.createElement('canvas');
+    frame.width = this.canvas.width;
+    frame.height = this.canvas.height;
+    const context = frame.getContext('2d');
+    if (!context) {
+      const image = new Image();
+      image.src = this.canvas.toDataURL('image/png');
+      return image;
+    }
+    context.drawImage(this.canvas, 0, 0);
+    return frame;
   }
   draw(delta: number, reduced: boolean) {
     const model = this.models.get(this.active);
