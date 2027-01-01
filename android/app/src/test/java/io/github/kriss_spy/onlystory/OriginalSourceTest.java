@@ -1,14 +1,41 @@
 package io.github.kriss_spy.onlystory;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
+import java.io.EOFException;
 import java.io.IOException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
+import javax.net.ssl.SSLHandshakeException;
 import org.junit.Test;
 
 public class OriginalSourceTest {
     private static final String SNAPSHOT = "https://static-hs.bluearchive-cn.com/snapshot.db";
+
+    @Test public void onlyTemporaryDownloadFailuresAreRetryable() {
+        URI uri = URI.create("https://storage.sekai.best/sekai-jp-assets/example?prefix=private");
+        for (int status : new int[] {408, 429, 500, 502, 503, 504}) {
+            OriginalSource.TransferFailure error = new OriginalSource.TransferFailure(uri, status,
+                new IOException("Upstream source returned HTTP " + status));
+            assertEquals("TRANSIENT_NETWORK", error.code);
+            assertEquals("Network error (storage.sekai.best): Upstream source returned HTTP " + status,
+                error.getMessage());
+        }
+        for (IOException error : new IOException[] {new SocketException(), new SocketTimeoutException(),
+                new UnknownHostException(), new EOFException()}) {
+            assertEquals("TRANSIENT_NETWORK", new OriginalSource.TransferFailure(uri, 0, error).code);
+        }
+        for (int status : new int[] {200, 301, 400, 403, 404, 501}) {
+            assertNull(new OriginalSource.TransferFailure(uri, status, new IOException()).code);
+        }
+        assertNull(new OriginalSource.TransferFailure(uri, 0, new SSLHandshakeException("TLS")).code);
+        assertEquals("SOURCE_TOO_LARGE",
+            new OriginalSource.TransferFailure(uri, 200, new OriginalSource.TooLarge()).code);
+    }
 
     @Test public void slowOriginalsAndSekaiMediaHaveReadTimeoutsWithoutAnOverallDeadline() {
         for (String url : new String[] {

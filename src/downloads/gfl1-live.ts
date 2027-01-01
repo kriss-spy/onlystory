@@ -1,5 +1,6 @@
 import { unzipSync } from 'fflate';
-import { load, type Asset, type Texture2DData } from 'unity-asset-reader';
+import { load, type Asset } from 'unity-asset-reader';
+import { androidBackgrounds, type ImageAsset } from './gfl1/backgrounds';
 import { convertBrowserAudio } from './ba/convert';
 import { getBaWorkerPool } from './ba/worker-pool';
 import type { Episode } from '../model';
@@ -660,6 +661,7 @@ const indexProgressListeners = new Set<
 type PortraitList = ({ name: string; url: string } | null)[];
 type ResolvedPortraits = [name: string, expressions: PortraitList][];
 const MAX_CACHED_BUNDLES = 7;
+const LARGE_ANDROID_BUNDLE = 16 * 1024 * 1024;
 const DESKTOP_PORTRAIT_TRIM_BYTES = 96 * 1024 * 1024;
 const MAX_PORTRAIT_REQUESTS = 128;
 const MAX_PORTRAIT_SLOTS_PER_REQUEST = 1024;
@@ -708,7 +710,8 @@ async function withGfl1ChapterSlot<T>(
   work: () => Promise<T>,
 ): Promise<T> {
   signal.throwIfAborted();
-  if (activeGfl1Chapters >= GFL1_MAX_CONCURRENT_CHAPTERS) {
+  // Several chapters can otherwise hold separate large Blobs in one WebView.
+  if (activeGfl1Chapters >= (isAndroid() ? 1 : GFL1_MAX_CONCURRENT_CHAPTERS)) {
     await new Promise<void>((resolve, reject) => {
       const wake = () => {
         signal.removeEventListener('abort', onAbort);
@@ -1032,6 +1035,44 @@ function trimDesktopPortraits(incomingBytes: number) {
   }
 }
 
+// The Android bridge has already verified and stored this original. Blob
+// slices let WebView read just the required blocks into JS ArrayBuffers.
+async function readBackgroundBlob(
+  prepare: NonNullable<
+    NonNullable<Window['onlystoryDesktop']>['prepareCatalogAsset']
+  >,
+  url: string,
+  entry: ResdataFile,
+  signal: AbortSignal,
+) {
+  try {
+    const source = await raceWithAbort(
+      prepare({
+        url,
+        bytes: entry.sizeCompress,
+        sha1: transferHash(entry),
+        filename: entry.resname + '.ab',
+      }),
+      signal,
+    );
+    signal.throwIfAborted();
+    if (source.kind !== 'url') throw Error('Missing Android background file.');
+    const response = await fetch(source.url, { cache: 'no-store', signal });
+    if (!response.ok) throw Error('Cannot read GFL1 background file.');
+    const blob = await response.blob();
+    if (blob.size !== entry.sizeCompress)
+      throw Error('Incomplete GFL1 background file.');
+    return blob;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (cancelled(error)) throw error;
+    throw new Gfl1TransferError(
+      error instanceof Error ? error.message : String(error),
+      { cause: error },
+    );
+  }
+}
+
 async function readCdnBinary(
   url: string,
   entry: ResdataFile,
@@ -1088,6 +1129,9 @@ async function readCdnBinary(
       }
       // A desktop read may finish after cancellation, a reset or a retry.
       if (inFlightBundleLoads.get(key)?.controller !== controller) return bytes;
+      // Android retains verified originals on disk. Avoid pinning large
+      // archives in the WebView across chapters or regional retries.
+      if (isAndroid() && bytes.byteLength >= LARGE_ANDROID_BUNDLE) return bytes;
       if (sessionBundleCache.size >= MAX_CACHED_BUNDLES) {
         const firstKey = sessionBundleCache.keys().next().value;
         if (firstKey) sessionBundleCache.delete(firstKey);
@@ -1472,7 +1516,7 @@ async function canReusePortraits(
 async function storeImageInCache(
   cache: Cache,
   textureUrls: Map<string, string>,
-  texAsset: Asset<'Texture2D'>,
+  texAsset: ImageAsset,
   bundle: string,
   signal: AbortSignal,
 ): Promise<string> {
@@ -1482,7 +1526,7 @@ async function storeImageInCache(
     return existing;
   // Only the codec worker can initialize the decoder under the desktop CSP.
   // Transfer this texture's bytes without detaching the shared Unity bundle.
-  const texture = texAsset.reader.read() as Texture2DData;
+  const texture = texAsset.reader.read();
   const imageData = new Uint8Array(texture.imageData);
   const { png, sha256 } = await getBaWorkerPool().runTask<{
     png: Uint8Array<ArrayBuffer>;
@@ -1825,23 +1869,32 @@ export async function downloadDynamicGfl1Chapter(
       signal.throwIfAborted();
       try {
         const url = `${index.cdnBase}${entry.resname}.ab`;
-        const buf = await readCdnBinary(
-          url,
-          entry,
-          `${entry.resname}.ab`,
-          signal,
-          fetchImpl,
-          desktopFetch,
-          readCatalogAsset,
-          bundleProgress,
-        );
-        bytesTransferred += buf.byteLength;
+        const prepare =
+          isAndroid() && entry.sizeCompress >= LARGE_ANDROID_BUNDLE
+            ? window.onlystoryDesktop?.prepareCatalogAsset
+            : undefined;
+        const buf = prepare
+          ? await readBackgroundBlob(prepare, url, entry, signal)
+          : await readCdnBinary(
+              url,
+              entry,
+              `${entry.resname}.ab`,
+              signal,
+              fetchImpl,
+              desktopFetch,
+              readCatalogAsset,
+              bundleProgress,
+            );
+        bytesTransferred += buf instanceof Blob ? buf.size : buf.byteLength;
         report(0, 0.9, 'Processing images');
-        const env = load(buf);
         const wantedByLower = new Map(
           targets.map((t) => [t.name.toLowerCase(), t]),
         );
-        for (const asset of env.assets('Texture2D')) {
+        const textures =
+          buf instanceof Blob
+            ? androidBackgrounds(buf, wantedByLower)
+            : load(buf).assets('Texture2D');
+        for await (const asset of textures) {
           const matched = asset.name
             ? wantedByLower.get(asset.name.toLowerCase())
             : undefined;

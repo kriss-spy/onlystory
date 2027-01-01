@@ -214,3 +214,35 @@ it('does not start a regional fallback after native cancellation', async () => {
     github.mock.calls.some(([url]) => url.startsWith(GFL1_CN_DATA_BASE)),
   ).toBe(false);
 });
+
+it('uses the verified file bridge for a large Android background and recovers a short local read via CN', async () => {
+  const { run, read, us } = fixture();
+  const bytes = 114_436_343;
+  us.BaseAssetBundles[2].sizeCompress = bytes;
+  const prepare = vi.fn(async () => ({
+    kind: 'url' as const,
+    url: 'https://localhost/original.bin',
+    verified: true as const,
+    bytes,
+    sha256: 'a'.repeat(64),
+  }));
+  window.onlystoryDesktop!.prepareCatalogAsset = prepare;
+  vi.stubGlobal('fetch', async () => new Response(Uint8Array.of(6)));
+  const files = await run();
+  expect(prepare).toHaveBeenCalledWith({
+    filename: 'usOutside.ab',
+    url: GFL1_CDN_BASE + 'usOutside.ab',
+    sha1: hash(6),
+    bytes,
+  });
+  expect(read.mock.calls.map(([spec]) => spec.filename)).toEqual([
+    'usTemplate.ab',
+    'usHall.ab',
+    'cnTemplate.ab',
+    'cnGarden.ab',
+    'cnRoof.ab',
+    'cnBank.dat',
+  ]);
+  expect(files.filter((url) => url.endsWith('.png'))).toHaveLength(3);
+  expect(files.filter((url) => url.endsWith('.ogg'))).toHaveLength(1);
+});

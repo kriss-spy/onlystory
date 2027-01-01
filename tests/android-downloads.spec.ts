@@ -1,5 +1,22 @@
 import { expect, test } from '@playwright/test';
 
+test('an empty GFL2 catalog explains what Android supports', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'onlystoryDesktop', {
+      value: { platform: 'android' },
+    });
+  });
+  await page.goto('/games/gfl2');
+  await expect(
+    page.getByRole('heading', { name: 'GFL2 is unavailable on Android' }),
+  ).toBeVisible();
+  await expect(page.getByText(/web reader on a computer/)).toBeVisible();
+  await expect(page.getByText('Story setup help')).toHaveCount(0);
+  await expect(page.getByText('Live story discovery')).toHaveCount(0);
+});
+
 test('Android gives network guidance, shows the blocked host and retries from the download page', async ({
   page,
 }) => {

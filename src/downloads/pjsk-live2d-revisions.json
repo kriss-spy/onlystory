@@ -238,5 +238,145 @@
   "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v2/main/19_ena/v2_19ena_motion_base/facial/face_surprise_04.motion3.json": {
     "sha256": "8737920fe41fb882accac03294746d52afdcf4baf62b5b57aed92fec6b9f7c0b",
     "bytes": 7732
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_angry_01.motion3.json": {
+    "sha256": "bfd836cd151a154df9acb967c1c9fb01b85d2e43cc04e169b2b04225991847d7",
+    "bytes": 5058
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_blushed_01.motion3.json": {
+    "sha256": "71b75290cc86d1d93a7a667f77b43c6dc457ad74e5bb48755a6b6e444f069ece",
+    "bytes": 5072
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_cheek_01.motion3.json": {
+    "sha256": "4ede47385d0398c050bc68880fcb03a1984f39d401b6c74bd4e9136ab52841d3",
+    "bytes": 4824
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_cheek_03.motion3.json": {
+    "sha256": "eacdf2f011dcb7affded1338f8aecb938eebc4e75a27381cce06a5cd65dc3b10",
+    "bytes": 5402
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_closeeye_01.motion3.json": {
+    "sha256": "820da7df3852c50a458df69b72df8ea3814d77ef1d938157f5c8c437d753c78d",
+    "bytes": 5032
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_closeeye_02.motion3.json": {
+    "sha256": "9c2e434e461e7a66123cc035403f6d88b9626dc724dd4887c927f1eae2f16ba3",
+    "bytes": 5040
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_darkangry_01.motion3.json": {
+    "sha256": "49ecd11de7aecff5b998ed4587e806995acba88cfd4121ea0fd679a4fc765b6c",
+    "bytes": 3994
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_darkcool_01.motion3.json": {
+    "sha256": "80179daa7d6b404ddfc0c46bb7b2450ef76df8cc64fbb7058abc7b8f35c47b72",
+    "bytes": 3994
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_darknormal_01.motion3.json": {
+    "sha256": "9dc525ab9a499e26befb058e137683e28dd6a09d609c72c04404f2f7b666daba",
+    "bytes": 3964
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_darksad_01.motion3.json": {
+    "sha256": "997edff3df804e5609efc2b049a9b61caae7d73cd6dcbc7110c228d60e182300",
+    "bytes": 3994
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_darksmallmouth_01.motion3.json": {
+    "sha256": "116a10625795979a8c6a22dbc8ed40706fd15e6077de708230418e3d9ba27cf2",
+    "bytes": 3970
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_darksmile_01.motion3.json": {
+    "sha256": "63e91a8d843093e5bb7f243be3d604ffb284fd95f03119869b813cf6911a3be1",
+    "bytes": 3968
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_darksmile_02.motion3.json": {
+    "sha256": "ed353c35cacff75ede946297b82acded71fe05088c294dd9fc7d6759cd1d03c7",
+    "bytes": 3976
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_doya_01.motion3.json": {
+    "sha256": "1050e1e81efdee25c31ddf128e362c8f27309fdd977796757110c84557181541",
+    "bytes": 5255
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_hawawa_01.motion3.json": {
+    "sha256": "da2502d67e538c2751fe44f56c43e987dbde4c5d02fc41342906364855abc1f7",
+    "bytes": 5096
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_normal_01.motion3.json": {
+    "sha256": "d7f1de51bb84aa5c9a51f26e8cd7fb0179a46c0083239461b508271bfbcf8a40",
+    "bytes": 5032
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sad_01.motion3.json": {
+    "sha256": "0314e83f443778f813b8f3cd05411e34c5c0483c8089ad122359cb2dab95669a",
+    "bytes": 5054
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sad_02.motion3.json": {
+    "sha256": "35a867402b89f1662aa4accf86677d76448dabf28b638b6295db39d32d62afe3",
+    "bytes": 5086
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sad_04.motion3.json": {
+    "sha256": "b166cf7aae5090c02654ee05945180f5c83aa9843296626130015b4edbf56cc1",
+    "bytes": 5102
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_serious_01.motion3.json": {
+    "sha256": "9cdf4a6296477e0c2ff9a6847399457427d371203a7409ff6cb4dfa6c091c948",
+    "bytes": 5571
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sleepy_01.motion3.json": {
+    "sha256": "ad341509627c654f6aa3220a458d571463b140face1d4e0f59fa04b457431eb7",
+    "bytes": 5239
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sleepy_02.motion3.json": {
+    "sha256": "6083f932243108d9319bf838cc69db28f8ac777e4ab4d7489cc3a7191ea7d4f7",
+    "bytes": 5241
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sleepy_03.motion3.json": {
+    "sha256": "1ef0a909bdc17a1d590320fc066c3d2f2e9811f9e54fe5e25fe5d540af91da05",
+    "bytes": 5215
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sleepy_04.motion3.json": {
+    "sha256": "713e27924d262bb47a557f7808cb21c1c356e1b527959c25b3f10e6b93af82b5",
+    "bytes": 5219
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_smallmouth_01.motion3.json": {
+    "sha256": "5fe6f192aa2854194eb0e1862719479ebad30e7ce9eeca3f00e2971c24510f3d",
+    "bytes": 5050
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_smile_01.motion3.json": {
+    "sha256": "28f210897e7c0811e8e69b0a7bba13469ef42499558e0e822a722edd73f06107",
+    "bytes": 5032
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_smile_02.motion3.json": {
+    "sha256": "afab953c1b17dbd3133a10f36a00c6799a76a1d4c8dcd2d7ba8fe8c52eff067e",
+    "bytes": 5068
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_smile_03.motion3.json": {
+    "sha256": "71c6289a0af47946c587ba4cc4030231a327c559bf90c80c0817c9b6cf2934a5",
+    "bytes": 5571
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_smile_04.motion3.json": {
+    "sha256": "1fa3eb91290393aaeaf371e9fec14fe7b8c04938eca9b9a0f6c9eb0f7e5819a2",
+    "bytes": 5068
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_smile_05.motion3.json": {
+    "sha256": "2b6454138d78b7418d3c7e12880b7add7ff7e2472f62e692c1020a0b93d9e8a6",
+    "bytes": 5072
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_smile_06.motion3.json": {
+    "sha256": "ff32a17089f6b6c518310354b661608f9613cdef16501237254e714cecb4d2cc",
+    "bytes": 5072
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_sparkling_01.motion3.json": {
+    "sha256": "566997010e73919ef79bc0f2d9f68837dd569840d481af825a0be719d3992bb4",
+    "bytes": 5449
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_surprise_01.motion3.json": {
+    "sha256": "5a0e2d40244e5c3edfd1b33560db0f30e66feda4a2ed2644c8f4c46c9745a1c7",
+    "bytes": 5203
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_trouble_01.motion3.json": {
+    "sha256": "6ca9ffc8b180de07c12ffac7ec5486a296751155701550cd1795902f1e5e1038",
+    "bytes": 5062
+  },
+  "https://storage.sekai.best/sekai-live2d-assets/live2d/motion/v1/main/24_luka/24luka_motion_base/facial/face_wink_01.motion3.json": {
+    "sha256": "6850ac90a84e9519f067dbeb120419efdd6d441d214f9ce0c5c7acfb2d3b2b7e",
+    "bytes": 5754
   }
 }

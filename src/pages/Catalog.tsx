@@ -319,6 +319,22 @@ export function CatalogPage() {
         />
       </main>
     );
+  if (
+    game.id === 'gfl2' &&
+    !events.length &&
+    !examples &&
+    window.onlystoryDesktop?.platform === 'android'
+  )
+    return (
+      <main className="page">
+        <PageTitle title={game.name} />
+        <EmptyState title={t('GFL2 is unavailable on Android')}>
+          {t(
+            'This app cannot download or import GFL2 stories. To read them, open a prepared local library in the web reader on a computer.',
+          )}
+        </EmptyState>
+      </main>
+    );
   const resume = recent && episodeById(recent.episodeId);
   const render = (index: number, start?: number) => {
     const event = filtered[index];

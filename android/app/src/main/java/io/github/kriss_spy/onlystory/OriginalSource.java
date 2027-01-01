@@ -1,8 +1,12 @@
 package io.github.kriss_spy.onlystory;
 
+import java.io.EOFException;
 import java.io.IOException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -77,6 +81,27 @@ final class OriginalSource {
 
     private static boolean mirror(URI uri) {
         return uri.getHost().equals("ba.pokeguy.dev") || uri.getHost().equals("ba.zmkimu.com");
+    }
+
+    static final class TooLarge extends IOException {
+        TooLarge() {
+            super("Upstream response exceeds maximum allowed size.");
+        }
+    }
+
+    // Report temporary failures at the HTTP boundary. The caller chooses
+    // whether to retry, without parsing localized socket error messages.
+    static final class TransferFailure extends IOException {
+        final String code;
+
+        TransferFailure(URI uri, int status, IOException cause) {
+            super("Network error (" + uri.getHost() + "): " +
+                (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage()), cause);
+            boolean temporary = cause instanceof SocketException || cause instanceof SocketTimeoutException ||
+                cause instanceof UnknownHostException || cause instanceof EOFException ||
+                status == 408 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504;
+            code = cause instanceof TooLarge ? "SOURCE_TOO_LARGE" : temporary ? "TRANSIENT_NETWORK" : null;
+        }
     }
 
     enum RequestPolicy {

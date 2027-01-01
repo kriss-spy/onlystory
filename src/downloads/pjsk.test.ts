@@ -17,7 +17,7 @@ import {
   flushPjskVerifiedIndex,
 } from './pjsk-verified-index';
 import type { Episode } from '../model';
-import type { PjskRecipe } from './pjsk-recipe';
+import { PjskSourceChangedError, type PjskRecipe } from './pjsk-recipe';
 import { createHash } from 'node:crypto';
 
 function emptyCache() {
@@ -29,6 +29,31 @@ function emptyCache() {
 const episode = recipe.episode as Episode;
 afterEach(() => vi.unstubAllGlobals());
 describe('direct PJSK acquisition', () => {
+  it('identifies a changed file when Android stops an oversized download', async () => {
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('fetch', async () => {
+      throw Object.assign(
+        Error(
+          'Network error (storage.sekai.best): Upstream response exceeds maximum allowed size.',
+        ),
+        { code: 'SOURCE_TOO_LARGE' },
+      );
+    });
+    const cache = emptyCache();
+    const job = downloadPjskChapter(
+      episode,
+      cache,
+      new AbortController().signal,
+      () => {},
+      { maxConcurrentFiles: 1 },
+    );
+    await expect(job).rejects.toBeInstanceOf(PjskSourceChangedError);
+    await expect(job).rejects.toThrow(
+      recipe.scenario.sourceUrl.split('/').at(-1)!,
+    );
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
   it('retries blocked scenario, Live2D and audio transfers without re-fetching verified files or discovery indexes', async () => {
     const chapter = recipe as unknown as PjskRecipe;
     const original = { ...chapter };

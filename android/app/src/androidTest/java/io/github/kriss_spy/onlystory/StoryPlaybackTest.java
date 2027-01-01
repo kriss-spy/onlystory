@@ -56,6 +56,7 @@ public class StoryPlaybackTest {
     }
 
     @Test public void projectSekai() throws Exception { exercise("pjsk-cn-event-1000065"); }
+    @Test public void projectSekaiMainStory() throws Exception { exercise("pjsk-cn-unit-4"); }
     @Test public void girlsFrontline() throws Exception { exercise("gfl1-1-1-1"); }
     @Test public void blueArchiveChoices() throws Exception { exercise("ba-jp-11000"); }
     @Test public void blueArchive() throws Exception { exercise("ba-jp-11001"); }

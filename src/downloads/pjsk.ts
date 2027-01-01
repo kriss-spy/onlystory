@@ -436,6 +436,7 @@ async function fetchAndCachePjskFile(
             const networkFailure = pjskNetworkFailure(
               file.sourceUrl!,
               controller.signal,
+              file,
             );
             const response = await fetchPjsk(
               file.sourceUrl!,

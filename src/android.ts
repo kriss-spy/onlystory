@@ -49,14 +49,47 @@ async function readLocal(url: string, signal?: AbortSignal | null) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
+function waitForRetry(ms: number, signal?: AbortSignal | null) {
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
 export async function fetchAndroidSource(
   plugin: Pick<AndroidPlugin, 'fetchAllowlisted' | 'release'>,
   url: string,
   { maxBytes, signal, validate }: SourceFetchOptions = {},
 ) {
+  async function transfer(mirror: boolean) {
+    // A single chapter can need hundreds of SEKAI requests. Retry only a
+    // native transport interruption, before publishing any bytes to the reader.
+    const delays = [500, 1500];
+    for (let i = 0; ; i++) {
+      signal?.throwIfAborted();
+      try {
+        return await plugin.fetchAllowlisted({ url, maxBytes, mirror });
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (
+          i >= delays.length ||
+          !url.startsWith('https://storage.sekai.best/') ||
+          (error as { code?: string })?.code !== 'TRANSIENT_NETWORK'
+        )
+          throw error;
+        await waitForRetry(delays[i], signal);
+      }
+    }
+  }
   async function attempt(mirror: boolean) {
-    signal?.throwIfAborted();
-    const result = await plugin.fetchAllowlisted({ url, maxBytes, mirror });
+    const result = await transfer(mirror);
     try {
       signal?.throwIfAborted();
       const bytes = await readLocal(result.url, signal);

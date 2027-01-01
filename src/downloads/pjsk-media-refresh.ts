@@ -1,4 +1,4 @@
-import { fetchPjsk } from '../android';
+import { android, fetchPjsk } from '../android';
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { parseVoiceListing } from '../../scripts/pjsk-voice-listing.mjs';
@@ -76,35 +76,56 @@ async function listMedia(bucket: string, prefix: string, signal: AbortSignal) {
     }).catch(networkFailure);
     if (response.status !== 200)
       throw new PjskNetworkError(url.href, `HTTP ${response.status}`);
-    const page = parseVoiceListing(await response.text().catch(networkFailure));
+    const xml = await response.text().catch(networkFailure);
+    let page;
+    try {
+      page = parseVoiceListing(xml);
+    } catch {
+      return;
+    }
     for (const item of page.entries) {
       if (
         !item.key.startsWith(prefix) ||
         entries.has(item.key) ||
         entries.size >= 5000
       )
-        throw Error('Invalid media listing.');
+        return;
       entries.set(item.key, item);
     }
     if (
       page.continuation &&
       (!page.entries.length || page.continuation === continuation)
     )
-      throw Error('Invalid media listing pagination.');
+      return;
     continuation = page.continuation;
   } while (continuation);
   return entries;
 }
 
+function startListing(bucket: string, prefix: string) {
+  const controller = new AbortController();
+  // Android applies metadata limits when the native request starts. A
+  // WebView timer would also count time queued behind large transfers.
+  const signal = android
+    ? controller.signal
+    : AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
+  return {
+    request: listMedia(bucket, prefix, signal),
+    controller,
+    waiting: new Set<AbortSignal>(),
+  };
+}
+
 // Voice clips share a directory per chapter. Share the listing across workers
 // without coupling the cancellation of individual file transfers.
 export function createMediaRefresh() {
-  const listings = new Map<string, Promise<Listing>>();
+  const listings = new Map<string, ReturnType<typeof startListing>>();
   return async (
     file: PjskFile,
     bytes: Uint8Array<ArrayBuffer>,
     signal: AbortSignal,
   ): Promise<PjskFile> => {
+    signal.throwIfAborted();
     const source = mediaSource(file);
     if (
       !source ||
@@ -117,19 +138,24 @@ export function createMediaRefresh() {
       ? key.slice(0, key.lastIndexOf('/') + 1)
       : key;
     const name = bucket + '/' + prefix;
-    let pending = listings.get(name);
-    if (!pending) {
-      pending = listMedia(bucket, prefix, AbortSignal.timeout(30000));
-      listings.set(name, pending);
-    }
-    const entry = await pending
-      .then((list) => list.get(key))
-      .catch((error) => {
-        signal.throwIfAborted();
-        if (error instanceof PjskNetworkError) throw error;
-        return undefined;
-      });
+    const shared = listings.get(name) ?? startListing(bucket, prefix);
+    listings.set(name, shared);
+    shared.waiting.add(signal);
+    const abort = () => {
+      shared.waiting.delete(signal);
+      if (!shared.waiting.size && listings.get(name) === shared) {
+        listings.delete(name);
+        shared.controller.abort();
+      }
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+    const listing = await shared.request.finally(() => {
+      signal.removeEventListener('abort', abort);
+      shared.waiting.delete(signal);
+    });
     signal.throwIfAborted();
+    const entry = listing?.get(key);
     if (
       !entry ||
       entry.bytes !== bytes.length ||

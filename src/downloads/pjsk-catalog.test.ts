@@ -3,8 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { compileChapter, rewriteModel, isPjskSourceFile } from './pjsk';
+import {
+  compileChapter,
+  rewriteModel,
+  isPjskSourceFile,
+  verifyPjskFile,
+} from './pjsk';
 import { pjskDownloads } from './pjsk-catalog';
+import { playbackFiles } from './pjsk-playback-files';
+import { withModelRevision } from './pjsk-revisions';
 import type { PjskRecipe } from './pjsk-recipe';
 import { pjskLibraryRoot } from '../../scripts/local-environment.mjs';
 
@@ -38,6 +45,37 @@ it('ships a pinned recipe for every imported main and event chapter', () => {
     }
   }
 }, 30_000);
+
+it.each([4, 5, 50000])(
+  'retains both reviewed Luka facial motion revisions in main story %i',
+  async (id) => {
+    const recipe = JSON.parse(
+      gunzipSync(
+        fs.readFileSync(
+          `src/downloads/pjsk-recipes/pjsk-cn-unit-${id}.json.gz`,
+        ),
+      ).toString(),
+    ) as PjskRecipe;
+    const faces = playbackFiles(recipe).filter((file) =>
+      file.sourceUrl?.includes('/24luka_motion_base/facial/'),
+    );
+    expect(faces.length).toBeGreaterThan(0);
+    for (const original of faces) {
+      const file = withModelRevision(original);
+      expect(file).toMatchObject(original);
+      const { alternate } = file;
+      if (!alternate) throw Error('Missing revision for ' + original.sourceUrl);
+      expect(alternate.sourceUrl).toBe(original.sourceUrl);
+      expect(isPjskSourceFile(alternate)).toBe(true);
+      expect(alternate.url).not.toBe(original.url);
+      expect(alternate.bytes).toBeGreaterThan(original.bytes);
+      // A matching size alone cannot authorize a replacement motion.
+      expect(
+        await verifyPjskFile(new Uint8Array(alternate.bytes), alternate),
+      ).toBe(false);
+    }
+  },
+);
 
 it.skipIf(process.env.PJSK_VERIFY_CATALOG !== '1')(
   'reconstructs every chapter and model using the production browser compiler',

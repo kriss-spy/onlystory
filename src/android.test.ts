@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createAndroidCache, fetchAndroidSource } from './android';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 it('publishes bounded native chunks and keeps revision queries distinct on restart', async () => {
   vi.stubGlobal('location', new URL('https://localhost/downloads'));
@@ -51,6 +54,110 @@ it('publishes bounded native chunks and keeps revision queries distinct on resta
 
 const github =
   'https://raw.githubusercontent.com/gf-data-tools/gf-data-us/main/version.json';
+
+const sekai =
+  'https://storage.sekai.best/sekai-cn-assets/scenario/unitstory/school-refusal-story-chapter/nightcode_01_00.asset';
+const interrupted = () =>
+  Object.assign(Error('Network error (storage.sekai.best): Connection reset'), {
+    code: 'TRANSIENT_NETWORK',
+  });
+
+it.each([
+  sekai,
+  'https://storage.sekai.best/sekai-jp-assets/?list-type=2&prefix=sound%2F',
+])(
+  'retries interrupted Project SEKAI transfers before exposing a single complete body (%s)',
+  async (url) => {
+    vi.useFakeTimers();
+    const plugin = {
+      fetchAllowlisted: vi
+        .fn()
+        .mockRejectedValueOnce(interrupted())
+        .mockRejectedValueOnce(interrupted())
+        .mockResolvedValueOnce({
+          token: 'complete',
+          url: 'local',
+          status: 200,
+          contentType: 'application/json',
+        }),
+      release: vi.fn(),
+    };
+    const read = vi.fn(async () => new Response('{}'));
+    vi.stubGlobal('fetch', read);
+    const validate = vi.fn();
+    const result = fetchAndroidSource(plugin, url, { maxBytes: 2, validate });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(plugin.fetchAllowlisted).toHaveBeenCalledTimes(1);
+    await vi.runAllTimersAsync();
+    expect((await result).bytes).toEqual(new TextEncoder().encode('{}'));
+    expect(plugin.fetchAllowlisted.mock.calls).toEqual(
+      Array(3).fill([{ url, mirror: false, maxBytes: 2 }]),
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(plugin.release).toHaveBeenCalledTimes(1);
+    expect(plugin.release).toHaveBeenCalledWith({ token: 'complete' });
+  },
+);
+
+it('limits retries and preserves the final Project SEKAI transport error', async () => {
+  vi.useFakeTimers();
+  const final = interrupted();
+  const plugin = {
+    fetchAllowlisted: vi
+      .fn()
+      .mockRejectedValueOnce(interrupted())
+      .mockRejectedValue(final),
+    release: vi.fn(),
+  };
+  const rejected = expect(fetchAndroidSource(plugin, sekai)).rejects.toBe(
+    final,
+  );
+  await vi.runAllTimersAsync();
+  await rejected;
+  expect(plugin.fetchAllowlisted).toHaveBeenCalledTimes(3);
+  expect(plugin.release).not.toHaveBeenCalled();
+});
+
+it('cancels Project SEKAI retries during backoff without starting another request', async () => {
+  vi.useFakeTimers();
+  const plugin = {
+    fetchAllowlisted: vi.fn().mockRejectedValue(interrupted()),
+    release: vi.fn(),
+  };
+  const controller = new AbortController();
+  const { signal } = controller;
+  const rejected = expect(
+    fetchAndroidSource(plugin, sekai, { signal }),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.advanceTimersByTimeAsync(1);
+  controller.abort();
+  await rejected;
+  expect(vi.getTimerCount()).toBe(0);
+  expect(plugin.fetchAllowlisted).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [
+    sekai,
+    Error(
+      'Network error (storage.sekai.best): Upstream source returned HTTP 403',
+    ),
+  ],
+  [sekai, Error('ENOSPC')],
+  [sekai, Object.assign(Error('Download cancelled.'), { code: 'ABORTED' })],
+  [github, interrupted()],
+])(
+  'does not retry permanent, canceled or non-SEKAI failures (%#)',
+  async (url, error) => {
+    const plugin = {
+      fetchAllowlisted: vi.fn().mockRejectedValue(error),
+      release: vi.fn(),
+    };
+    await expect(fetchAndroidSource(plugin, url)).rejects.toBe(error);
+    expect(plugin.fetchAllowlisted).toHaveBeenCalledTimes(1);
+  },
+);
 
 it.each(['timeout', 'html', 'short', 'oversize', 'partial', 'direct'])(
   'validates the GitHub response and releases each temporary file (%s)',

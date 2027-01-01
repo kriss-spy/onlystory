@@ -9,6 +9,8 @@ Onlystory packages its web reader in a Capacitor WebView. It needs a current And
 3. Tap **Read story**. Installed stories remain under **Downloads → Installed**. The reader saves your passage locally. Use **Downloads → Storage** to check collection sizes or clear retained source files. Clearing originals preserves prepared chapters.
 4. Use **Settings → Library → App installation** to check GitHub for updates. Install the signed APK over the current installation to keep your data. Uninstalling clears the app-private library and reading progress.
 
+**Girls’ Frontline 2** has no Android downloader or library import. To read GFL2 stories, use the web reader with a [local library prepared on a computer](asset-setup-for-agents.md#girls-frontline-2).
+
 ## Network recovery
 
 Keep Onlystory in the foreground during a transfer. If a required server is unreachable, the error identifies its host. Switch networks or connect to a VPN, then choose **Retry**. A failed sync leaves the last usable catalog in place. Retrying a story can reuse completed, verified originals and prepared files. A partially transferred file starts over. Avoid **Clear original files** between attempts.
@@ -17,7 +19,7 @@ Large Android transfers can continue as long as data keeps arriving. Publisher d
 
 - **Girls’ Frontline 1** uses the US story text. Android tries the US resource manifest and CDN first. If a transfer fails, it looks up remaining assets and audio cues in the CN manifest, then verifies the CN files against their own sizes and SHA-1 values. Releases may split bundles differently. Missing regional equivalents can still require US access.
 - **Blue Archive** keeps JP and Global media separate. If the bundled Global discovery request to `nxm-eu-bagl.nexon.com` stalls for five seconds, sync shows **Global snapshot** with its version. The snapshot can omit newer stories. Its database and media still require `ba.dn.nexoncdn.co.kr`. The CN translation database cannot replace them. Custom endpoints keep their own discovery behavior.
-- **Project SEKAI** can sync GitHub metadata while scenarios, Live2D or voices on `storage.sekai.best` remain unavailable. No compatible alternate media source has been verified.
+- **Project SEKAI** can sync GitHub metadata while scenarios, Live2D or voices on `storage.sekai.best` remain unavailable. Android retries a temporarily interrupted file or directory request up to twice. A changed motion file needs a reviewed checksum. Changing networks will not fix a file that fails that check.
 
 ### GitHub mirrors
 
@@ -29,7 +31,7 @@ Run `node scripts/pin-android-github.mjs` to refresh the GFL1 and Project SEKAI 
 
 ### Verification for issue 117
 
-**Mainland Android phone playback is unverified.** The following tests measured server connectivity and replayed individual responses through the reader.
+The build 2 phone report confirmed that the first Blue Archive story worked. GFL1 failed near the end of the download and Project SEKAI failed on an early main story. The exact chapters, network and error messages are unknown. The following checks separate server connectivity and local importer replays from phone playback.
 
 #### Aliyun Hangzhou
 
@@ -55,6 +57,15 @@ Locally, the Android Java verifier matched all 12 captured GH-Proxy URLs and fil
 The second 0.4.6 debug APK uses version code 2 and the same signing certificate as build 1. A local JVM test ran the compiled Android transfer loop against two HTTP streams. The stream that sent one byte every 12 seconds finished in 36 seconds. The stream that stopped after one byte timed out after 30 seconds. This test also backdated the start of both requests by six minutes to exercise the old deadline.
 
 A separate Aliyun Hangzhou retest on 2027-01-01 used the same 30-second read timeout without a total download deadline. The live JP 1.76 database reached 103,371,127 bytes at three minutes and 197,851,083 bytes at six minutes. It finished in 438.9 seconds with all 233,021,440 bytes and matched the binary table's CRC32 (`1931037718`). The longest gap between body reads was 892 ms. This was an HTTPS transfer on the server. Phone playback still needs verification.
+
+#### Main stories in debug build 3
+
+On 2027-01-01 a second round of Aliyun Hangzhou tests checked the opening main stories.
+
+- **Project SEKAI** — All 13 sampled CN main-story scripts matched after retrying three failed connections. In VIRTUAL SINGER’s `pjsk-cn-unit-4` (秘密练习), the server returned 5,032 bytes for `face_smile_01.motion3.json` against a 4,886-byte limit. Replaying this file with the original limits reproduced the failure. The updated importer accepts 35 additional Luka facial motion files by exact size and SHA-256. Each matched its directory entry. Removing the new final parameter and adjusting the curve and point counts reproduced each previous file’s SHA-256. A local replay of 秘密练习 with ten captured inputs and 75 simulated cache hits decoded 51 passages. A second import reused the cache without network requests.
+- **GFL1** — The complete US and CN background archives for `gfl1-1-1-1` matched their publisher checksums in Hangzhou. The Android importer now extracts the required blocks from large Unity 2018 backgrounds and processes one GFL1 story at a time. Local comparisons matched all 431 US and 429 CN textures with the full decoder. The first chapter reopened in a simulated Android bridge using real backgrounds, portraits and a generated audio test tone. This verifies extraction and reduces memory use. The cause of the reported phone failure is unconfirmed.
+
+Build 3 has not been tested on a physical phone. For the next device test, include `pjsk-cn-unit-4` and Leo/need’s prologue (`pjsk-cn-unit-50000`) alongside the stories below.
 
 #### Development VPS and emulator
 

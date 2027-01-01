@@ -8,13 +8,22 @@ export class PjskNetworkError extends Error {
   }
 }
 
-export function pjskNetworkFailure(url: string, signal?: AbortSignal) {
+export function pjskNetworkFailure(
+  url: string,
+  signal?: AbortSignal,
+  file?: PjskFile,
+) {
   return (cause: unknown): never => {
     signal?.throwIfAborted();
+    // The native bridge enforces the same byte limit before WebView can
+    // inspect the body. Report the file just as the streaming reader does.
+    const code = (cause as { code?: string })?.code;
+    if (file && code === 'SOURCE_TOO_LARGE')
+      throw new PjskSourceChangedError(file);
     // Local storage errors and Android lifecycle cancellation also cross the
     // native fetch bridge. Switching networks cannot resolve those.
     if (
-      (cause as { code?: string })?.code === 'ABORTED' ||
+      code === 'ABORTED' ||
       (cause instanceof Error &&
         (cause.name === 'AbortError' ||
           /ENOSPC|EACCES|EROFS|Cannot read downloaded file/.test(

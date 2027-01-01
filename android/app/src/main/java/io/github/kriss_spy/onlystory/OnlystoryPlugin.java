@@ -12,6 +12,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -99,6 +100,8 @@ public final class OnlystoryPlugin extends Plugin {
             } catch (Exception e) {
                 if (pool == network && epoch != generation.get()) {
                     call.reject("Download cancelled.", "ABORTED");
+                } else if (e instanceof OriginalSource.TransferFailure) {
+                    call.reject(e.getMessage(), ((OriginalSource.TransferFailure) e).code, e);
                 } else {
                     call.reject(e.getMessage() == null ? "Android file operation failed." : e.getMessage(), e);
                 }
@@ -200,7 +203,7 @@ public final class OnlystoryPlugin extends Plugin {
             check(epoch);
             if (deadline != 0 && System.nanoTime() - deadline > 0) throw new IOException("Download timed out.");
             total += n;
-            if (total > max) throw new IOException("Upstream response exceeds maximum allowed size.");
+            if (total > max) throw new OriginalSource.TooLarge();
             if (digest != null) digest.update(buffer, n);
             if (out != null) out.write(buffer, 0, n);
         }
@@ -221,13 +224,14 @@ public final class OnlystoryPlugin extends Plugin {
             if (source != null) source.checkHost(uri);
             HttpURLConnection http = (HttpURLConnection) uri.toURL().openConnection();
             active.put(http, epoch);
+            int status = 0;
             try {
                 check(epoch);
                 http.setInstanceFollowRedirects(false);
                 http.setUseCaches(false);
                 http.setConnectTimeout(policy.connectMs);
                 http.setReadTimeout(policy.idleMs);
-                int status = http.getResponseCode();
+                status = http.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     if (policy == OriginalSource.RequestPolicy.GITHUB || policy == OriginalSource.RequestPolicy.MIRROR)
                         throw new IOException("Unexpected GitHub redirect.");
@@ -238,12 +242,12 @@ public final class OnlystoryPlugin extends Plugin {
                 }
                 if (status != 200) throw new IOException("Upstream source returned HTTP " + status);
                 long length = http.getContentLengthLong();
-                if (length > max) throw new IOException("Upstream response exceeds maximum allowed size.");
+                if (length > max) throw new OriginalSource.TooLarge();
                 try (InputStream in = http.getInputStream(); FileOutputStream out = new FileOutputStream(file)) {
                     copy(in, out, digest, max, epoch, deadline);
                 }
                 if (file.length() == 0 || (length >= 0 && file.length() != length))
-                    throw new IOException("Incomplete upstream response.");
+                    throw new EOFException("Incomplete upstream response.");
                 // Capture the serving host for network field tests, never the request path or query.
                 if (debug) Log.d("OnlystorySource", uri.getHost() + " received " + file.length() + " bytes");
                 String type = http.getContentType();
@@ -254,8 +258,7 @@ public final class OnlystoryPlugin extends Plugin {
                 String message = e.getMessage();
                 if (message != null && (message.contains("ENOSPC") || message.contains("EACCES") ||
                     message.contains("EROFS"))) throw e;
-                throw new IOException("Network error (" + uri.getHost() + "): " +
-                    (message == null ? e.getClass().getSimpleName() : message), e);
+                throw new OriginalSource.TransferFailure(uri, status, e);
             } finally {
                 active.remove(http);
                 http.disconnect();
