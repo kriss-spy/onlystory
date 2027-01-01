@@ -1,4 +1,4 @@
-import { fetchPjsk } from '../android';
+import { android, fetchPjsk } from '../android';
 import type { Episode } from '../model';
 import type { Program } from '../playback/pjsk/types';
 import {
@@ -16,6 +16,8 @@ import {
 } from './pjsk-revisions';
 import { pjskDownloadById } from './pjsk-catalog';
 import {
+  PjskNetworkError,
+  pjskNetworkFailure,
   PjskSourceChangedError,
   type PjskRecipe,
   type PjskFile,
@@ -431,26 +433,38 @@ async function fetchAndCachePjskFile(
               mediaLimit(file),
               file.alternate?.bytes ?? 0,
             );
+            const networkFailure = pjskNetworkFailure(
+              file.sourceUrl!,
+              controller.signal,
+            );
             const response = await fetchPjsk(
               file.sourceUrl!,
               {
                 credentials: 'omit',
                 redirect: 'error',
-                signal: AbortSignal.any([
-                  controller.signal,
-                  AbortSignal.timeout(60000),
-                ]),
+                // Native HTTP enforces inactivity while the WebView waits for the file.
+                signal: android
+                  ? controller.signal
+                  : AbortSignal.any([
+                      controller.signal,
+                      AbortSignal.timeout(60000),
+                    ]),
               },
               limit,
-            );
+            ).catch(networkFailure);
             if (response.status !== 200 || !response.body)
-              throw new Error(`Source returned ${response.status}.`);
+              throw new PjskNetworkError(
+                file.sourceUrl!,
+                `HTTP ${response.status}`,
+              );
             const reader = response.body.getReader();
             const chunks: Uint8Array[] = [];
             let received = 0;
             try {
               for (;;) {
-                const { done, value } = await reader.read();
+                const { done, value } = await reader
+                  .read()
+                  .catch(networkFailure);
                 if (done) break;
                 controller.signal.throwIfAborted();
                 received += value.byteLength;
@@ -536,7 +550,12 @@ async function fetchAndCachePjskFile(
     });
   } finally {
     current.subscribers.delete(listener);
-    if (!current.subscribers.size) current.controller.abort();
+    if (!current.subscribers.size) {
+      // A native transfer can finish late after cancellation. A retry must
+      // start a fresh request instead of subscribing to the aborted one.
+      if (inFlight.get(key) === current) inFlight.delete(key);
+      current.controller.abort();
+    }
   }
 }
 

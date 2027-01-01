@@ -61,6 +61,18 @@ export interface DesktopAllowlistedFetchResult {
   status: number;
 }
 
+export interface SourceFetchOptions {
+  maxBytes?: number;
+  // Android runs this in the WebView before accepting a direct or mirrored
+  // file. Neither the callback nor the AbortSignal crosses the native bridge.
+  signal?: AbortSignal | null;
+  validate?: (
+    bytes: Uint8Array<ArrayBuffer>,
+    isMirror: boolean,
+    pinnedVersion?: string,
+  ) => void | Promise<void>;
+}
+
 export interface DesktopBaCatalogExtractionRequest {
   spec: DesktopCatalogAssetSpec;
   region: 'jp' | 'gl' | 'cn';
@@ -108,7 +120,7 @@ declare global {
       prepareOriginal?: (id: number) => Promise<DesktopPreparedOriginal>;
       fetchAllowlisted?: (
         url: string,
-        options?: { maxBytes?: number },
+        options?: SourceFetchOptions,
       ) => Promise<DesktopAllowlistedFetchResult>;
       prepareCatalogAsset?: (
         spec: DesktopCatalogAssetSpec,

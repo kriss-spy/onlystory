@@ -2,7 +2,12 @@ import { fetchPjsk } from '../android';
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { parseVoiceListing } from '../../scripts/pjsk-voice-listing.mjs';
-import { PjskSourceChangedError, type PjskFile } from './pjsk-recipe';
+import {
+  PjskNetworkError,
+  pjskNetworkFailure,
+  PjskSourceChangedError,
+  type PjskFile,
+} from './pjsk-recipe';
 
 // Only replace passive media from the same reviewed URL. No scripts, model
 // settings, motions, binaries or arbitrary hosts can use this path.
@@ -62,14 +67,16 @@ async function listMedia(bucket: string, prefix: string, signal: AbortSignal) {
     url.searchParams.set('list-type', '2');
     url.searchParams.set('prefix', prefix);
     if (continuation) url.searchParams.set('continuation-token', continuation);
+    const networkFailure = pjskNetworkFailure(url.href);
     const response = await fetchPjsk(url.href, {
       credentials: 'omit',
       signal,
       cache: 'no-cache',
       redirect: 'error',
-    });
-    if (!response.ok) throw Error('Media listing unavailable.');
-    const page = parseVoiceListing(await response.text());
+    }).catch(networkFailure);
+    if (response.status !== 200)
+      throw new PjskNetworkError(url.href, `HTTP ${response.status}`);
+    const page = parseVoiceListing(await response.text().catch(networkFailure));
     for (const item of page.entries) {
       if (
         !item.key.startsWith(prefix) ||
@@ -117,7 +124,11 @@ export function createMediaRefresh() {
     }
     const entry = await pending
       .then((list) => list.get(key))
-      .catch(() => undefined);
+      .catch((error) => {
+        signal.throwIfAborted();
+        if (error instanceof PjskNetworkError) throw error;
+        return undefined;
+      });
     signal.throwIfAborted();
     if (
       !entry ||

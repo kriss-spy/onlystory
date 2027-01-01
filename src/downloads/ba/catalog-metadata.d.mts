@@ -10,6 +10,7 @@ export function readBaMetadata(
   url: string,
   readBytes: (url: string) => Promise<Uint8Array>,
   allowSnapshot?: boolean,
+  signal?: AbortSignal,
 ): Promise<unknown>;
 export function excelFromTableBytes(data: Uint8Array): {
   Name: string;

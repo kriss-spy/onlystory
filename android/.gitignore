@@ -105,3 +105,4 @@ app/src/main/res/xml/config.xml
 app/src/main/assets/sources.json
 app/src/main/assets/cn-snapshot.json
 app/src/main/assets/native-transforms.json
+app/src/main/assets/github-pins.tsv

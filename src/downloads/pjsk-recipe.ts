@@ -1,5 +1,31 @@
 import type { Program } from '../playback/pjsk/types';
 
+export class PjskNetworkError extends Error {
+  constructor(url: string, cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    const prefix = `Network error (${new URL(url).hostname}): `;
+    super(reason.startsWith(prefix) ? reason : prefix + reason, { cause });
+  }
+}
+
+export function pjskNetworkFailure(url: string, signal?: AbortSignal) {
+  return (cause: unknown): never => {
+    signal?.throwIfAborted();
+    // Local storage errors and Android lifecycle cancellation also cross the
+    // native fetch bridge. Switching networks cannot resolve those.
+    if (
+      (cause as { code?: string })?.code === 'ABORTED' ||
+      (cause instanceof Error &&
+        (cause.name === 'AbortError' ||
+          /ENOSPC|EACCES|EROFS|Cannot read downloaded file/.test(
+            cause.message,
+          )))
+    )
+      throw cause;
+    throw new PjskNetworkError(url, cause);
+  };
+}
+
 export class PjskSourceChangedError extends Error {
   constructor(file: PjskFile) {
     const name = file.sourceUrl?.split('/').at(-1) ?? 'media file';

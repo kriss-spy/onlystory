@@ -13,6 +13,8 @@ export const USER_CATALOG_STORAGE_KEY = 'onlystory.user-catalog.v1';
 export interface GameSyncState {
   lastSyncedAt: string;
   version?: string;
+  /** GFL1's data version is opaque. The bundle release is ordered. */
+  gfl1BundleVersion?: string;
   catalogUrl?: string;
   discoveredCount: number;
   englishCatalog?: string;

@@ -29,7 +29,7 @@ function emptyCache() {
 const episode = recipe.episode as Episode;
 afterEach(() => vi.unstubAllGlobals());
 describe('direct PJSK acquisition', () => {
-  it('does not acquire discovery indexes or require them in the installed cache', async () => {
+  it('retries blocked scenario, Live2D and audio transfers without re-fetching verified files or discovery indexes', async () => {
     const chapter = recipe as unknown as PjskRecipe;
     const original = { ...chapter };
     const digest = (bytes: Uint8Array) =>
@@ -59,6 +59,22 @@ describe('direct PJSK acquisition', () => {
     const discovery = chapter.media.files.find((file) =>
       file.sourceUrl?.endsWith('/live2d/model_list.json'),
     )!;
+    const assets = ['moc3', 'mp3'].map((ext) => {
+      const sourceUrl = chapter.media.files.find((file) =>
+        file.sourceUrl?.endsWith('.' + ext),
+      )!.sourceUrl!;
+      const data = new TextEncoder().encode('Fixture ' + ext);
+      const sha256 = digest(data);
+      return {
+        data,
+        file: {
+          sourceUrl,
+          url: `/private/pjsk/assets/${sha256}.${ext}`,
+          bytes: data.length,
+          sha256,
+        },
+      };
+    });
     const contents = new Map<string, Response>();
     const cache = {
       match: async (url: string) => contents.get(url)?.clone(),
@@ -66,14 +82,27 @@ describe('direct PJSK acquisition', () => {
         contents.set(url, response);
       },
     } as unknown as Cache;
-    const fetcher = vi.fn(
-      async (url: string) =>
-        new Response(
-          url === discovery.sourceUrl
-            ? new Uint8Array(discovery.bytes + 1)
-            : bytes,
-        ),
-    );
+    const sources = [
+      chapter.scenario.sourceUrl!,
+      ...assets.map(({ file }) => file.sourceUrl),
+    ];
+    let blocked = 0;
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === sources[blocked]) {
+        if (blocked === 0) throw new TypeError('Connection timed out');
+        if (blocked === 1) return new Response(null, { status: 503 });
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError('Connection lost'));
+            },
+          }),
+        );
+      }
+      return new Response(
+        assets.find(({ file }) => file.sourceUrl === url)?.data ?? bytes,
+      );
+    });
     vi.stubGlobal('fetch', fetcher);
     vi.stubGlobal('navigator', {});
     try {
@@ -91,7 +120,7 @@ describe('direct PJSK acquisition', () => {
           voices: {},
           sounds: {},
           models: {},
-          files: [discovery],
+          files: [discovery, ...assets.map(({ file }) => file)],
         },
         models: [],
       });
@@ -103,15 +132,29 @@ describe('direct PJSK acquisition', () => {
         url: `/private/pjsk/assets/${digest(new TextEncoder().encode(JSON.stringify(generated.text)))}.json`,
       };
       const progress = vi.fn();
-      const installed = await downloadPjskChapter(
-        episode,
-        cache,
-        new AbortController().signal,
-        progress,
+      const attempt = () =>
+        downloadPjskChapter(
+          episode,
+          cache,
+          new AbortController().signal,
+          progress,
+          { maxConcurrentFiles: 1 },
+        );
+      for (const reason of [
+        'Connection timed out',
+        'HTTP 503',
+        'Connection lost',
+      ]) {
+        await expect(attempt()).rejects.toThrow(
+          `Network error (storage.sekai.best): ${reason}`,
+        );
+        expect(contents.size).toBe(blocked);
+        blocked++;
+      }
+      const installed = await attempt();
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual(
+        sources.flatMap((source) => [source, source]),
       );
-      expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-        chapter.scenario.sourceUrl,
-      ]);
       expect(installed).not.toContain(discovery.url);
       expect(installed).toContain(chapter.scenario.url);
       expect(installed).toContain(chapter.program.url);
@@ -119,10 +162,10 @@ describe('direct PJSK acquisition', () => {
       expect(chapter.media.files).toContain(discovery);
       expect(progress).toHaveBeenLastCalledWith(
         expect.objectContaining({
-          filesDone: 1,
-          filesTotal: 1,
-          bytes: bytes.length,
-          total: bytes.length,
+          filesDone: sources.length,
+          filesTotal: sources.length,
+          bytes: bytes.length + assets[0].data.length + assets[1].data.length,
+          total: bytes.length + assets[0].data.length + assets[1].data.length,
         }),
       );
     } finally {
@@ -289,6 +332,40 @@ describe('direct PJSK acquisition', () => {
       await rejected;
     }
     expect(cache.put).not.toHaveBeenCalled();
+  });
+  it('starts a fresh transfer before a canceled native request settles and preserves local disk failures', async () => {
+    vi.stubGlobal('navigator', {});
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetcher = vi
+      .fn()
+      .mockReturnValueOnce(pending)
+      .mockRejectedValue(new Error('ENOSPC'));
+    vi.stubGlobal('fetch', fetcher);
+    const cache = emptyCache();
+    const chapter = recipe as unknown as PjskRecipe;
+    const media = chapter.media;
+    const first = new AbortController();
+    const attempt = (signal: AbortSignal) =>
+      downloadPjskChapter(episode, cache, signal, () => {});
+    try {
+      chapter.media = { ...media, files: [] };
+      const canceled = expect(attempt(first.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+      first.abort();
+      await canceled;
+      await expect(attempt(new AbortController().signal)).rejects.toThrow(
+        'PJSK download failed: ENOSPC',
+      );
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      finish(new Response('late'));
+      chapter.media = media;
+    }
   });
   it('rejects unreviewed scripts before compilation', () => {
     expect(() => compileChapter({ ScenarioId: 'another-chapter' })).toThrow(

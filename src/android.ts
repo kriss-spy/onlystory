@@ -2,17 +2,23 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import type {
   DesktopCatalogAssetSpec,
   DesktopPreparedOriginal,
+  SourceFetchOptions,
 } from './downloads/providers';
 
 type Prepared = Extract<DesktopPreparedOriginal, { kind: 'url' }>;
 interface AndroidPlugin {
   prepareOriginal(options: { id: number }): Promise<Prepared>;
   prepareCatalogAsset(spec: DesktopCatalogAssetSpec): Promise<Prepared>;
-  fetchAllowlisted(options: { url: string; maxBytes?: number }): Promise<{
+  fetchAllowlisted(options: {
+    url: string;
+    maxBytes?: number;
+    mirror?: boolean;
+  }): Promise<{
     token: string;
     url: string;
     status: number;
     contentType: string;
+    pinnedVersion?: string;
   }>;
   release(options: { token: string }): Promise<void>;
   cancelDownloads(): Promise<void>;
@@ -43,6 +49,59 @@ async function readLocal(url: string, signal?: AbortSignal | null) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
+export async function fetchAndroidSource(
+  plugin: Pick<AndroidPlugin, 'fetchAllowlisted' | 'release'>,
+  url: string,
+  { maxBytes, signal, validate }: SourceFetchOptions = {},
+) {
+  async function attempt(mirror: boolean) {
+    signal?.throwIfAborted();
+    const result = await plugin.fetchAllowlisted({ url, maxBytes, mirror });
+    try {
+      signal?.throwIfAborted();
+      const bytes = await readLocal(result.url, signal);
+      if (
+        result.status !== 200 ||
+        !bytes.length ||
+        (maxBytes && bytes.length > maxBytes)
+      )
+        throw Error(
+          `Invalid response from ${new URL(url).hostname} (HTTP ${result.status}).`,
+        );
+      await validate?.(bytes, mirror, result.pinnedVersion);
+      signal?.throwIfAborted();
+      return { bytes, status: result.status, contentType: result.contentType };
+    } finally {
+      await plugin.release({ token: result.token });
+    }
+  }
+  try {
+    return await attempt(false);
+  } catch (error) {
+    signal?.throwIfAborted();
+    // Only reviewed game importers provide validators. The native plugin
+    // resolves the exact URL against the APK's pins and verifies the bytes.
+    if (
+      !validate ||
+      !url.startsWith('https://raw.githubusercontent.com/') ||
+      (error as { code?: string })?.code === 'ABORTED'
+    )
+      throw error;
+    try {
+      return await attempt(true);
+    } catch (fallback) {
+      signal?.throwIfAborted();
+      if ((fallback as { code?: string })?.code === 'ABORTED') throw fallback;
+      const reason = (cause: unknown) =>
+        cause instanceof Error ? cause.message : String(cause);
+      throw Error(
+        `raw.githubusercontent.com — ${reason(error)} ${reason(fallback)}`,
+        { cause: fallback },
+      );
+    }
+  }
+}
+
 export function installAndroidBridge() {
   const plugin = android;
   if (!plugin) return;
@@ -55,18 +114,8 @@ export function installAndroidBridge() {
     prepareCatalogAsset: (spec) => plugin.prepareCatalogAsset(spec),
     readCatalogAsset: async (spec) =>
       readLocal((await plugin.prepareCatalogAsset(spec)).url),
-    async fetchAllowlisted(url, options) {
-      const result = await plugin.fetchAllowlisted({ url, ...options });
-      try {
-        return {
-          bytes: await readLocal(result.url),
-          status: result.status,
-          contentType: result.contentType,
-        };
-      } finally {
-        await plugin.release({ token: result.token });
-      }
-    },
+    fetchAllowlisted: (url, options) =>
+      fetchAndroidSource(plugin, url, options),
     cancelDownloads: () => plugin.cancelDownloads(),
   };
 }
@@ -77,24 +126,22 @@ export async function fetchPjsk(
   input: RequestInfo | URL,
   init?: RequestInit,
   maxBytes = 128 * 1024 * 1024,
+  validate?: SourceFetchOptions['validate'],
 ): Promise<Response> {
   if (!android) return fetch(input, init);
   const url = input instanceof Request ? input.url : String(input);
-  init?.signal?.throwIfAborted();
-  const result = await android.fetchAllowlisted({ url, maxBytes });
-  try {
-    init?.signal?.throwIfAborted();
-    const bytes = await readLocal(result.url, init?.signal);
-    return new Response(result.status === 204 ? null : bytes, {
-      status: result.status,
-      headers: {
-        'Content-Type': result.contentType,
-        'Content-Length': String(bytes.length),
-      },
-    });
-  } finally {
-    await android.release({ token: result.token });
-  }
+  const { bytes, status, contentType } = await fetchAndroidSource(
+    android,
+    url,
+    { maxBytes, signal: init?.signal, validate },
+  );
+  return new Response(bytes, {
+    status,
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(bytes.length),
+    },
+  });
 }
 
 type MediaPlugin = Pick<

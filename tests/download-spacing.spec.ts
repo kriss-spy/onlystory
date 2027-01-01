@@ -1,18 +1,22 @@
 import { expect, test } from '@playwright/test';
+import sources from '../src/downloads/ba/sources.json' with { type: 'json' };
 
 test('download instructions keep spaces around sizes and file counts', async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    let reads = 0;
-    Object.defineProperty(window, 'onlystoryDesktop', {
-      value: {
-        readOriginal: async () =>
-          ++reads === 1 ? new ArrayBuffer(0) : new Promise(() => {}),
-        cancelDownloads: async () => {},
-      },
-    });
-  });
+  await page.addInitScript(
+    (sizes: Record<number, number>) => {
+      let reads = 0;
+      Object.defineProperty(window, 'onlystoryDesktop', {
+        value: {
+          readOriginal: async (id: number) =>
+            ++reads === 1 ? new ArrayBuffer(sizes[id]) : new Promise(() => {}),
+          cancelDownloads: async () => {},
+        },
+      });
+    },
+    Object.fromEntries(sources.map(({ id, bytes }) => [id, bytes])),
+  );
   await page.goto('/downloads/ba-jp-11000', { waitUntil: 'domcontentloaded' });
   const originals = page.locator('section[aria-labelledby="originals-title"]');
   await expect(

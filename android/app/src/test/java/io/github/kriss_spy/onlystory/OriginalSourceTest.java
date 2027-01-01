@@ -10,6 +10,31 @@ import org.junit.Test;
 public class OriginalSourceTest {
     private static final String SNAPSHOT = "https://static-hs.bluearchive-cn.com/snapshot.db";
 
+    @Test public void slowOriginalsAndSekaiMediaHaveReadTimeoutsWithoutAnOverallDeadline() {
+        for (String url : new String[] {
+            "https://prod-clientpatch.bluearchiveyostar.com/version/TableBundles/ExcelDB.db",
+            "https://ba.dn.nexoncdn.co.kr/Preload/TableBundles/ExcelDB.db",
+            "https://gf-cn.cdn.sunborngame.com/pc3080/example.ab",
+            "https://storage.sekai.best/sekai-jp-assets/scene.mp4", SNAPSHOT
+        }) {
+            URI uri = URI.create(url);
+            boolean original = !uri.getHost().equals("storage.sekai.best");
+            OriginalSource.RequestPolicy policy = OriginalSource.RequestPolicy.forUrl(uri, original);
+            assertEquals(15000, policy.connectMs);
+            assertEquals(30000, policy.idleMs);
+            assertEquals(0, policy.deadlineNanos(uri, 123));
+        }
+    }
+
+    @Test public void discoveryAndBucketListingsStillHaveTotalLimits() {
+        URI discovery = URI.create("https://nxm-eu-bagl.nexon.com/patch/server_info.json");
+        URI listing = URI.create("https://storage.sekai.best/sekai-jp-assets/?list-type=2");
+        assertEquals(5_000_000_123L, OriginalSource.RequestPolicy.forUrl(discovery, false)
+            .deadlineNanos(discovery, 123));
+        assertEquals(60_000_000_123L, OriginalSource.RequestPolicy.forUrl(listing, false)
+            .deadlineNanos(listing, 123));
+    }
+
     @Test public void acceptsReviewedSources() throws Exception {
         for (String url : new String[] {
             "https://storage.sekai.best/sekai-jp-assets/?prefix=bg%2F",

@@ -2,7 +2,7 @@ import { openMediaCache } from '../media-cache.mjs';
 import { StoryLimitations } from '../components/StoryLimitations';
 import { canRepairBa } from '../downloads/ba/repair';
 import { verifyBaReader } from '../downloads/ba/completeness';
-import { transferFraction } from '../download-status';
+import { downloadError, transferFraction } from '../download-status';
 import { eventArtwork } from '../covers';
 import { EventCover } from '../components/EventCover';
 import {
@@ -351,7 +351,7 @@ function EpisodeReader({
             <>
               {transfer?.status === 'failed' ? (
                 <p role="alert" className="error-text">
-                  {transfer.error}
+                  {downloadError(transfer.error, t)}
                 </p>
               ) : transfer?.status === 'canceled' ? (
                 <p role="status">
@@ -463,7 +463,7 @@ function EpisodeReader({
               </ul>
               {transfer?.status === 'failed' && (
                 <p role="alert" className="error-text">
-                  {transfer.error}
+                  {downloadError(transfer.error, t)}
                 </p>
               )}
               <div className="gate-actions">

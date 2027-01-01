@@ -44,6 +44,15 @@ it('verifies changed clips against one listing and stores their actual content a
   expect(pjskRevision(cache, voice('a'))).toEqual(a);
 });
 
+it('distinguishes an unreachable listing from a changed clip', async () => {
+  vi.stubGlobal('fetch', async () => {
+    throw new TypeError('Connection timed out');
+  });
+  await expect(createMediaRefresh()(voice('a'), body, signal)).rejects.toThrow(
+    'Network error (storage.sekai.best): Connection timed out',
+  );
+});
+
 it.each([
   entry('other'),
   entry('a', '0'.repeat(32)),

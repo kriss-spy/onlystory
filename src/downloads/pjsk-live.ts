@@ -18,12 +18,12 @@ import { builtInEpisodeIds } from '../content';
 import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
-  setGameSyncState,
   updateEpisodeDiagnostics,
   upsertUserCatalog,
   type PjskLiveRecipe,
 } from './user-catalog';
 import { sharePendingPjskRequest } from './pjsk-pending';
+import { PjskNetworkError, pjskNetworkFailure } from './pjsk-recipe';
 import { PJSK_MAX_CONCURRENT_FILES, type DownloadProgress } from './pjsk';
 
 export type PjskLiveRegion = 'cn' | 'jp' | 'en' | 'tc' | 'kr';
@@ -153,6 +153,18 @@ function resolveEventGroup(
  * Constructs Episode records, cover art metadata, and dynamic acquisition recipes.
  */
 export function diffPjskCatalog(input: PjskLiveDiffInput): PjskLiveDiffResult {
+  return diffPjskEntries(
+    input,
+    catalogEntries(input.eventStoriesRows, input.region, 'event'),
+    catalogEntries(input.unitStoriesRows ?? [], input.region, 'unit'),
+  );
+}
+
+function diffPjskEntries(
+  input: Omit<PjskLiveDiffInput, 'eventStoriesRows' | 'unitStoriesRows'>,
+  eventEntries: ReturnType<typeof catalogEntries>,
+  unitEntries: ReturnType<typeof catalogEntries>,
+): PjskLiveDiffResult {
   const region = input.region;
   const mediaRegion = input.mediaRegion ?? 'jp';
   const discoveredAt = input.discoveredAt ?? new Date().toISOString();
@@ -161,13 +173,6 @@ export function diffPjskCatalog(input: PjskLiveDiffInput): PjskLiveDiffResult {
     input.eventsRows.map((event) => [String(event.id), event]),
   );
   let unitsById: Map<string, RawEventStoryUnit[]> | undefined;
-
-  const eventEntries = Array.isArray(input.eventStoriesRows)
-    ? catalogEntries(input.eventStoriesRows, region, 'event')
-    : [];
-  const unitEntries = Array.isArray(input.unitStoriesRows)
-    ? catalogEntries(input.unitStoriesRows, region, 'unit')
-    : [];
 
   const maxEventId = input.eventsRows.reduce(
     (max, event) => (event.id > max ? event.id : max),
@@ -319,15 +324,34 @@ export interface PjskLiveSyncResult {
   syncedAt: string;
 }
 
-async function fetchJson<T>(
+async function fetchJson<Row, T>(
   url: string,
   fetchImpl: typeof fetch,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  read: (rows: Row[]) => T,
 ): Promise<T> {
-  const response = await fetchImpl(url, { credentials: 'omit', signal });
-  if (!response.ok)
+  // Validate each Android candidate before accepting it. A 200 response can
+  // still be an error page, the wrong table, or an older branch snapshot.
+  let parsed: T | undefined;
+  const parse = (bytes: Uint8Array<ArrayBuffer>) => {
+    const rows = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+    );
+    if (!Array.isArray(rows) || !rows.length)
+      throw Error(`Invalid or empty Project SEKAI table: ${url}`);
+    return read(rows);
+  };
+  const validate = (bytes: Uint8Array<ArrayBuffer>) => {
+    parsed = parse(bytes);
+  };
+  const init = { credentials: 'omit', signal } as const;
+  const response =
+    fetchImpl === fetchPjsk
+      ? await fetchPjsk(url, init, undefined, validate)
+      : await fetchImpl(url, init);
+  if (response.status !== 200)
     throw new Error(`PJSK master request failed (${response.status}): ${url}`);
-  return (await response.json()) as T;
+  return parsed ?? parse(new Uint8Array(await response.arrayBuffer()));
 }
 
 /**
@@ -342,28 +366,108 @@ export async function syncPjskLiveCatalog(
   const fetchImpl = options.fetchImpl ?? fetchPjsk;
   const signal = options.signal;
   const base = pjskMasterBase(region);
+  const snapshot = getUserCatalogSnapshot();
+  const previous = /^(\w+)-events-(\d+)-(\d+)$/.exec(
+    snapshot.syncState.pjsk?.version ?? '',
+  );
+  const sameRegion = previous?.[1] === region;
+  const known = Object.values(snapshot.recipes).filter(
+    (recipe): recipe is PjskLiveRecipe =>
+      recipe.kind === 'pjsk-live' && recipe.region === region,
+  );
+  const readStories =
+    (kind: 'event' | 'unit') => (rows: Record<string, unknown>[]) => {
+      const entries = catalogEntries(rows, region, kind);
+      const ids = new Set(entries.map((entry) => entry.id));
+      if (
+        !entries.length ||
+        known.some(
+          (recipe) => recipe.storyKind === kind && !ids.has(recipe.episodeId),
+        )
+      )
+        throw Error(`Incomplete Project SEKAI ${kind} stories.`);
+      if (
+        kind === 'event' &&
+        rows.some(
+          (row) =>
+            !Number.isSafeInteger(row.eventId) ||
+            !Array.isArray(row.eventStoryEpisodes) ||
+            !row.eventStoryEpisodes.length,
+        )
+      )
+        throw Error('Invalid Project SEKAI event story.');
+      if (kind === 'unit' && rows.some((row) => typeof row.unit !== 'string'))
+        throw Error('Invalid Project SEKAI unit story.');
+      return entries;
+    };
 
   options.onProgress?.('Fetching Project SEKAI catalog metadata…');
-  const [eventsRows, eventStoriesRows, unitStoriesRows, eventStoryUnitsRows] =
+  const [eventsRows, eventEntries, unitEntries, eventStoryUnitsRows] =
     await Promise.all([
-      fetchJson<RawPjskEvent[]>(`${base}events.json`, fetchImpl, signal),
-      fetchJson<Record<string, unknown>[]>(
+      fetchJson(
+        `${base}events.json`,
+        fetchImpl,
+        signal,
+        (rows: RawPjskEvent[]) => {
+          const ids = new Set(rows.map((row) => row.id));
+          if (
+            ids.size !== rows.length ||
+            rows.some(
+              (row) =>
+                !Number.isSafeInteger(row.id) ||
+                typeof row.name !== 'string' ||
+                !row.name.trim() ||
+                !Number.isSafeInteger(row.startAt),
+            )
+          )
+            throw Error('Invalid Project SEKAI event metadata.');
+          if (sameRegion && !ids.has(Number(previous[2])))
+            throw Error('Stale Project SEKAI event metadata.');
+          return rows;
+        },
+      ),
+      fetchJson(
         masterUrl(region, 'event'),
         fetchImpl,
         signal,
+        readStories('event'),
       ),
-      fetchJson<Record<string, unknown>[]>(
+      fetchJson(
         masterUrl(region, 'unit'),
         fetchImpl,
         signal,
-      ).catch(() => [] as Record<string, unknown>[]),
-      fetchJson<RawEventStoryUnit[]>(
+        readStories('unit'),
+      ).catch((error) => {
+        if (known.some((recipe) => recipe.storyKind === 'unit')) throw error;
+        return [];
+      }),
+      fetchJson(
         `${base}eventStoryUnits.json`,
         fetchImpl,
         signal,
-      ).catch(() => [] as RawEventStoryUnit[]),
+        (rows: RawEventStoryUnit[]) => {
+          if (
+            rows.some(
+              (row) =>
+                !Number.isSafeInteger(row.eventStoryId) ||
+                typeof row.unit !== 'string',
+            )
+          )
+            throw Error('Invalid Project SEKAI event units.');
+          return rows;
+        },
+      ).catch(() => []),
     ]);
 
+  signal?.throwIfAborted();
+  const eventIds = new Set(eventsRows.map((event) => String(event.id)));
+  if (eventEntries.some((entry) => !eventIds.has(entry.collection)))
+    throw Error('Project SEKAI event tables do not match.');
+  if (
+    sameRegion &&
+    eventEntries.length + unitEntries.length < Number(previous[3])
+  )
+    throw Error('Incomplete Project SEKAI catalog.');
   const currentSnapshot = getUserCatalogSnapshot();
   const existingIds = new Set<string>([
     ...builtInEpisodeIds,
@@ -371,35 +475,35 @@ export async function syncPjskLiveCatalog(
   ]);
 
   const syncedAt = new Date().toISOString();
-  const diff = diffPjskCatalog({
-    region,
-    mediaRegion,
-    eventsRows,
-    eventStoriesRows,
-    unitStoriesRows,
-    eventStoryUnitsRows,
-    existingIds,
-    discoveredAt: syncedAt,
-  });
+  const diff = diffPjskEntries(
+    {
+      region,
+      mediaRegion,
+      eventsRows,
+      eventStoryUnitsRows,
+      existingIds,
+      discoveredAt: syncedAt,
+    },
+    eventEntries,
+    unitEntries,
+  );
 
-  if (diff.episodes.length) {
-    await upsertUserCatalog({
-      episodes: diff.episodes,
-      covers: diff.covers,
-      recipes: diff.recipes,
-      builtInIds: builtInEpisodeIds,
-    });
-  }
-
-  const afterSnapshot = getUserCatalogSnapshot();
-  const pjskCount = afterSnapshot.episodes.filter(
-    (ep) => ep.game === 'pjsk',
-  ).length;
-  await setGameSyncState('pjsk', {
-    lastSyncedAt: syncedAt,
-    version: diff.version,
-    catalogUrl: `${base}events.json`,
-    discoveredCount: pjskCount,
+  const pjskCount =
+    currentSnapshot.episodes.filter((ep) => ep.game === 'pjsk').length +
+    diff.episodes.length;
+  await upsertUserCatalog({
+    episodes: diff.episodes,
+    covers: diff.covers,
+    recipes: diff.recipes,
+    builtInIds: builtInEpisodeIds,
+    syncState: {
+      pjsk: {
+        lastSyncedAt: syncedAt,
+        version: diff.version,
+        catalogUrl: `${base}events.json`,
+        discoveredCount: pjskCount,
+      },
+    },
   });
 
   return {
@@ -462,20 +566,37 @@ async function fetchAsset(
   fetchImpl: typeof fetch,
   signal: AbortSignal,
 ) {
-  const response = await fetchImpl(url, { credentials: 'omit', signal });
-  if (!response.ok || response.status === 206) {
-    throw Object.assign(new Error(`HTTP ${response.status}: ${url}`), {
-      status: response.status,
-    });
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const networkFailure = pjskNetworkFailure(url, signal);
+  const response = await fetchImpl(url, { credentials: 'omit', signal }).catch(
+    networkFailure,
+  );
+  if (response.status !== 200)
+    throw new PjskNetworkError(url, `HTTP ${response.status}`);
+  const bytes = new Uint8Array(
+    await response.arrayBuffer().catch(networkFailure),
+  );
+  if (!bytes.length) throw new PjskNetworkError(url, 'Empty response.');
   signal.throwIfAborted();
   return { bytes, sha256: await sha256Hex(bytes) };
 }
 
-const fetchCharacters = sharePendingPjskRequest(fetchJson<RawCharacter2d[]>);
-const fetchModelList = sharePendingPjskRequest(
-  fetchJson<RawLive2dModelEntry[]>,
+const fetchCharacters = sharePendingPjskRequest((url, fetchImpl, signal) =>
+  fetchJson(url, fetchImpl, signal, (rows: RawCharacter2d[]) => {
+    if (
+      !rows.some((row) => row.assetName) ||
+      rows.some(
+        (row) =>
+          !Number.isSafeInteger(row.id) ||
+          (row.assetName !== undefined && typeof row.assetName !== 'string') ||
+          (row.unit !== undefined && typeof row.unit !== 'string'),
+      )
+    )
+      throw Error('Invalid Project SEKAI character metadata.');
+    return rows;
+  }),
+);
+const fetchModelList = sharePendingPjskRequest((url, fetchImpl, signal) =>
+  fetchJson(url, fetchImpl, signal, (rows: RawLive2dModelEntry[]) => rows),
 );
 const fetchModelAsset = sharePendingPjskRequest(fetchAsset);
 
@@ -714,10 +835,10 @@ export async function downloadDynamicPjskChapter(
       else if (dep.kind === 'bgm') media.music[rawRef] = file.url;
       else if (dep.kind === 'sound-effect') media.sounds[rawRef] = file.url;
       else if (dep.kind === 'voice') media.voices[rawRef] = file.url;
-    } catch {
+    } catch (error) {
       diagnostics.push({
         code: `missing-${dep.kind}`,
-        detail: `Failed to fetch ${dep.kind}: ${rawRef}`,
+        detail: `Failed to fetch ${dep.kind} ${rawRef}: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
   });
@@ -731,10 +852,10 @@ export async function downloadDynamicPjskChapter(
         : `${mediaBase}scenario/movie/${name}/${name}.mp4`;
       const file = await fetchAndStore(url);
       media.movies![name] = file.url;
-    } catch {
+    } catch (error) {
       diagnostics.push({
         code: 'missing-movie',
-        detail: `Failed to fetch movie: ${rec.StringVal}`,
+        detail: `Failed to fetch movie ${rec.StringVal}: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
   });
@@ -747,7 +868,7 @@ export async function downloadDynamicPjskChapter(
     if (!modelEntry) {
       diagnostics.push({
         code: 'missing-model',
-        detail: `Model not found in live2d/model_list.json: ${costume}`,
+        detail: `Model not found in ${PJSK_LIVE2D_BASE}live2d/model_list.json: ${costume}`,
       });
       return;
     }
@@ -773,8 +894,8 @@ export async function downloadDynamicPjskChapter(
               (modelBase + refs[key]).toLowerCase(),
             ]);
             refs[key] = fetched.url;
-          } catch {
-            if (key === 'Moc') throw new Error(`Missing Moc for ${costume}`);
+          } catch (error) {
+            if (key === 'Moc') throw error;
             delete refs[key];
           }
         }

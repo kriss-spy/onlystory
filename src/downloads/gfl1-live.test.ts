@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearGfl1SessionCaches,
   diffGfl1Catalog,
@@ -15,7 +15,11 @@ import { extractAcbStreams, parseAfs2, parseCriUtfTable } from './gfl1/cri-acb';
 import { decodeGfl1Story } from '../playback/gfl1/story';
 import { passageUrl, startSave } from '../model';
 import { groupStoryEvents, storySections } from '../catalog';
-import { hasOnlineSource, isDynamicGfl1 } from './providers';
+import {
+  hasOnlineSource,
+  isDynamicGfl1,
+  type SourceFetchOptions,
+} from './providers';
 import { runCatalogMetadataSync } from './startup-sync';
 import {
   clearUserCatalog,
@@ -39,6 +43,7 @@ function createMemoryCache(): Cache {
 }
 
 describe('GFL1 live catalog & downloader', () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(async () => {
     clearGfl1SessionCaches();
     await clearUserCatalog();
@@ -227,6 +232,40 @@ describe('GFL1 live catalog & downloader', () => {
       return new Response(body, { status: 200 });
     };
   }
+
+  it('validates each Android catalog candidate and never publishes stale or mixed releases', async () => {
+    vi.stubGlobal('window', { onlystoryDesktop: { platform: 'android' } });
+    const source = gfl1Fetch();
+    let data = 'live';
+    let bundle = '42';
+    let mirrorVersion = data;
+    const desktopFetch = async (url: string, options?: SourceFetchOptions) => {
+      const bytes = url.endsWith('version.json')
+        ? new TextEncoder().encode(
+            JSON.stringify({ data_version: data, ab_version: bundle }),
+          )
+        : new Uint8Array(await (await source(url)).arrayBuffer());
+      const validate = options!.validate!;
+      // HTTP 200 with valid JSON of the wrong shape, or a non-table text file.
+      expect(() => validate(new TextEncoder().encode('[]'), false)).toThrow();
+      await validate(bytes, !url.endsWith('version.json'), mirrorVersion);
+      return { bytes, status: 200, contentType: 'text/plain' };
+    };
+    const sync = () => syncGfl1LiveCatalog({ desktopFetch, force: true });
+    expect((await sync()).addedEpisodes).toBe(2);
+    const current = getUserCatalogSnapshot();
+    expect(current.syncState.gfl1?.gfl1BundleVersion).toBe('42');
+
+    data = mirrorVersion = 'earlier-hash';
+    bundle = '41';
+    await expect(sync()).rejects.toThrow(/older/);
+    expect(getUserCatalogSnapshot()).toBe(current);
+
+    data = 'later-hash';
+    bundle = '43';
+    await expect(sync()).rejects.toThrow(/mirror does not match/);
+    expect(getUserCatalogSnapshot()).toBe(current);
+  });
 
   it('restores only the removed GFL1 story on manual sync at the same version', async () => {
     const fetchImpl = gfl1Fetch();

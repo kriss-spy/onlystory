@@ -17,6 +17,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { isNetworkFailure } from '../download-status';
 import { useI18n } from '../i18n';
 import { Panel } from './Primitives';
 import { normalizeSearch } from '../search';
@@ -76,6 +77,9 @@ export function DynamicLibrarySettings() {
   const [localError, setLocalError] = useState('');
 
   const isSyncing = catalogSync.status === 'syncing';
+  const failedSyncs = (['pjsk', 'ba', 'gfl1'] as const).filter((game) =>
+    isNetworkFailure(catalogSync.games[game].error),
+  );
   const pjskBusy = catalogSync.games.pjsk.status === 'syncing';
   const baBusy = catalogSync.games.ba.status === 'syncing';
   const gfl1Busy = catalogSync.games.gfl1.status === 'syncing';
@@ -353,6 +357,28 @@ export function DynamicLibrarySettings() {
             })}
           </p>
         ) : null}
+        {failedSyncs.length > 0 && (
+          <div className="button-row">
+            <span className="field-note">
+              {t(
+                'Try another network or connect to a VPN, then retry the sync.',
+              )}
+            </span>
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={() =>
+                void checkForCatalogUpdates({
+                  games: failedSyncs,
+                  baRegion: configRegion,
+                })
+              }
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+              {t('Retry')}
+            </button>
+          </div>
+        )}
         {isBaSnapshot(baVersion) && (
           <p className="field-note">
             {t(

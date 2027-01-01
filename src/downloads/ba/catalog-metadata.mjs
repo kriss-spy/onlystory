@@ -5,6 +5,10 @@ import jp from '../../../scripts/ba-jp-schema-1.73.json' with { type: 'json' };
 const glInfo = 'https://nxm-eu-bagl.nexon.com/patch/server_info.json';
 export const glRoot =
   'https://ba.dn.nexoncdn.co.kr/com.nexon.bluearchive/14458de2094747e5/Preload';
+const glSnapshot = {
+  resourceBaseUrl: glRoot,
+  version: `Global snapshot ${gl.gameVersion}`,
+};
 const jpRoot =
   'https://prod-clientpatch.bluearchiveyostar.com/r96_nvji95owgkbcxlmkb8mi';
 // The client supplies a separate server-info filename. Patch directory
@@ -137,9 +141,37 @@ export function isMissingBaMetadata(error) {
   );
 }
 
+// Nexon's discovery host can stall while its CDN is reachable. Bound only
+// this lookup. Native IPC cannot cancel a single request, so ignore its late
+// response without interrupting other downloads.
+async function currentGlInfo(metadata, signal) {
+  signal?.throwIfAborted();
+  let timer, cancel;
+  try {
+    return await new Promise((resolve, reject) => {
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener('abort', cancel, { once: true });
+      timer = setTimeout(() => resolve(glSnapshot), 5000);
+      metadata(glInfo).then(resolve, reject);
+    });
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error?.name === 'AbortError' || error?.code === 'ABORTED') throw error;
+    return glSnapshot;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
 // Both transports enforce their own URL policies and response size limits.
 // Match only the bundled server-info addresses, never a custom endpoint.
-export async function readBaMetadata(url, readBytes, allowSnapshot = true) {
+export async function readBaMetadata(
+  url,
+  readBytes,
+  allowSnapshot = true,
+  signal,
+) {
   async function metadata(target) {
     const bytes = await readBytes(target);
     return target.endsWith('.bytes')
@@ -147,20 +179,12 @@ export async function readBaMetadata(url, readBytes, allowSnapshot = true) {
       : JSON.parse(new TextDecoder().decode(bytes));
   }
   if (!url.includes('/TableBundles/')) {
+    if (allowSnapshot && url === glInfo) return currentGlInfo(metadata, signal);
+    if (!allowSnapshot || url !== jpInfo) return metadata(url);
     try {
-      if (allowSnapshot && url === jpInfo)
-        return await currentJpInfo(metadata, readBytes);
-      return await metadata(url);
+      return await currentJpInfo(metadata, readBytes);
     } catch (error) {
-      // Server-info links can expire before the matching CDN data. Never
-      // silently replace a custom configuration with a bundled snapshot.
-      if (!allowSnapshot || error.name === 'AbortError') throw error;
-      if (url === glInfo)
-        return {
-          resourceBaseUrl: glRoot,
-          version: `Global snapshot ${gl.gameVersion}`,
-        };
-      if (url !== jpInfo || !isMissingBaMetadata(error)) throw error;
+      if (!isMissingBaMetadata(error)) throw error;
       return jpSnapshot;
     }
   }

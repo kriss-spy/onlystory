@@ -357,6 +357,10 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     await expect(
       checkBaCatalogVersion({ region: 'gl', desktopFetch }),
     ).rejects.toThrow('Cancelled');
+    importCustomBaEndpoint(DEFAULT_BA_ENDPOINTS.gl);
+    await expect(
+      checkBaCatalogVersion({ region: 'gl', desktopFetch }),
+    ).rejects.toThrow('HTTP 500');
     importCustomBaEndpoint({
       ...DEFAULT_BA_ENDPOINTS.jp,
       label: 'User configuration',
@@ -384,6 +388,70 @@ describe('Blue Archive Live Version Check, Discovery, Asset Planner & Local Impo
     );
     expect(desktopFetch).toHaveBeenCalledTimes(1);
     expect(getUserCatalogSnapshot().syncState.ba).toBeUndefined();
+  });
+
+  it('bounds a stalled Global version check independently of the verified database and reports a snapshot', async () => {
+    const db = await createMinimalExcelDb(990021, true);
+    const desktopFetch = vi.fn(() => new Promise<never>(() => {}));
+    const readCatalogAsset = vi.fn(async () => new Uint8Array(db));
+    vi.stubGlobal('window', {
+      onlystoryDesktop: {
+        platform: 'android',
+        fetchAllowlisted: desktopFetch,
+        readCatalogAsset,
+      },
+    });
+    resetCatalogSyncForTests();
+    vi.useFakeTimers();
+    try {
+      const sync = runCatalogMetadataSync({
+        games: ['ba'],
+        baRegion: 'gl',
+        isOnline: () => true,
+      });
+      expect(desktopFetch).toHaveBeenCalledWith(
+        DEFAULT_BA_ENDPOINTS.gl.serverInfoUrl,
+        expect.anything(),
+      );
+      expect(readCatalogAsset).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(readCatalogAsset).toHaveBeenCalledWith({
+        url: glRoot + '/TableBundles/ExcelDB.db',
+        bytes: 329715712,
+        crc: '3999106032',
+        sha256: DEFAULT_BA_SCHEMAS.gl.databaseSha256,
+        filename: 'ExcelDB.db',
+      });
+      const result = await sync;
+      expect(result.games.ba).toMatchObject({
+        status: 'snapshot',
+        version: 'Global snapshot ' + DEFAULT_BA_SCHEMAS.gl.gameVersion,
+        addedEpisodes: 1,
+      });
+      expect(getDynamicRecipe('ba-gl-990021')).toMatchObject({
+        region: 'gl',
+        resourceBaseUrl: glRoot,
+        mediaCatalogUrl: glRoot + '/MediaResources/Catalog/MediaCatalog.json',
+      });
+      expect(desktopFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      resetCatalogSyncForTests();
+    }
+  });
+
+  it('cancels a stalled Global check without starting a snapshot download', async () => {
+    const controller = new AbortController();
+    const readCatalogAsset = vi.fn();
+    const sync = syncBaLiveCatalog({
+      region: 'gl',
+      desktopFetch: () => new Promise<never>(() => {}),
+      readCatalogAsset,
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(sync).rejects.toMatchObject({ name: 'AbortError' });
+    expect(readCatalogAsset).not.toHaveBeenCalled();
   });
 
   it('skips unchanged JP data at startup and restores removed stories on manual sync', async () => {

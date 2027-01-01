@@ -28,6 +28,7 @@ import { DynamicLibrarySettings } from '../components/DynamicLibrarySettings';
 import { EmptyState, formatBytes } from '../components/Primitives';
 import { episodeById, eventForEpisode, gameById } from '../content';
 import {
+  downloadError,
   HISTORY_KEY,
   restoreTransfers,
   transferFraction,
@@ -411,7 +412,7 @@ function TransferRow({
         </>
       )}
       {job.error && job.status === 'failed' && (
-        <p className="error-text">{job.error}</p>
+        <p className="error-text">{downloadError(job.error, t)}</p>
       )}
       {job.status === 'complete' && !installed && (
         <small>

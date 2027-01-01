@@ -1,4 +1,16 @@
 {
+  "This story needs files from an overseas server. Try another network or connect to a VPN, then retry.": {
+    "zh-CN": "这个故事需要从海外服务器下载文件。请切换网络或连接 VPN 后重试。",
+    "ja": "このストーリーには海外のサーバーにあるファイルが必要です。別のネットワークに切り替えるか、VPN に接続してから再試行してください。"
+  },
+  "Try another network or connect to a VPN, then retry the sync.": {
+    "zh-CN": "请切换网络或连接 VPN 后重新同步。",
+    "ja": "別のネットワークに切り替えるか、VPN に接続してからもう一度同期してください。"
+  },
+  "If GitHub is unavailable, the app can use a verified copy from a mirror.": {
+    "zh-CN": "如果无法访问 GitHub，应用可以使用镜像站提供的已校验副本。",
+    "ja": "GitHub に接続できない場合は、ミラーから取得して検証したファイルを使用できます。"
+  },
   "Media by collection": {
     "zh-CN": "各合集的媒体大小",
     "ja": "コレクション別の容量"

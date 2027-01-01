@@ -57,6 +57,14 @@ async function runStoryTest(id, resume, fault) {
       const error = $('.acquisition-card [role=alert]')?.innerText;
       const retry = $('.acquisition-card button.primary-button');
       if (error && retry?.textContent.includes('Retry')) {
+        if (
+          fault === 'network' &&
+          (!error.includes('connect to a VPN') ||
+            !/Network error \([\w.-]+\)/.test(error))
+        )
+          throw Error('Missing host or network guidance: ' + error);
+        if (fault === 'storage' && error.includes('VPN'))
+          throw Error('Unexpected network guidance for a storage error');
         state.recoveredError = error;
         await checkpoint('restore');
         retry.click();
@@ -186,6 +194,15 @@ async function runStoryTest(id, resume, fault) {
       );
       if (fault === 'storage') await checkpoint('read-only');
       download.click();
+      if (id === 'ba-jp-11001') {
+        await wait('start original downloads', () =>
+          $('.acquisition-card [role=status] p')?.innerText.includes(
+            'Downloading original files',
+          ),
+        );
+        await checkpoint('background');
+        state.resumedDuringDownload = true;
+      }
       if (fault === 'network') {
         const stop = await wait(
           'wait for partial download',

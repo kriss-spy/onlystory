@@ -22,11 +22,16 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -37,6 +42,18 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class StoryPlaybackTest {
     private static final String TAG = "OnlystoryTest";
+
+    @Before public void blockTestHosts() {
+        String hosts = InstrumentationRegistry.getArguments().getString("blockHosts", "");
+        if (!hosts.isEmpty()) {
+            OnlystoryPlugin.blockedHostsForTests = new HashSet<>(Arrays.asList(hosts.split(",")));
+            Log.i(TAG, "Simulated unavailable hosts: " + hosts);
+        }
+    }
+
+    @After public void resetHosts() {
+        OnlystoryPlugin.blockedHostsForTests = Collections.emptySet();
+    }
 
     @Test public void projectSekai() throws Exception { exercise("pjsk-cn-event-1000065"); }
     @Test public void girlsFrontline() throws Exception { exercise("gfl1-1-1-1"); }

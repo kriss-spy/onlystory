@@ -9,6 +9,72 @@ Onlystory packages its web reader in a Capacitor WebView. It needs a current And
 3. Tap **Read story**. Installed stories remain under **Downloads → Installed**. The reader saves your passage locally. Use **Downloads → Storage** to check collection sizes or clear retained source files. Clearing originals preserves prepared chapters.
 4. Use **Settings → Library → App installation** to check GitHub for updates. Install the signed APK over the current installation to keep your data. Uninstalling clears the app-private library and reading progress.
 
+## Network recovery
+
+Keep Onlystory in the foreground during a transfer. If a required server is unreachable, the error identifies its host. Switch networks or connect to a VPN, then choose **Retry**. A failed sync leaves the last usable catalog in place. Retrying a story can reuse completed, verified originals and prepared files. A partially transferred file starts over. Avoid **Clear original files** between attempts.
+
+Large Android transfers can continue as long as data keeps arriving. Publisher databases, resource bundles and Project SEKAI media time out after 30 seconds without data. The large GFL1 manifests keep their shorter inactivity limits of eight seconds on GitHub and 15 seconds on a mirror. Small metadata requests still have total time limits so that a slow response cannot delay fallback indefinitely.
+
+- **Girls’ Frontline 1** uses the US story text. Android tries the US resource manifest and CDN first. If a transfer fails, it looks up remaining assets and audio cues in the CN manifest, then verifies the CN files against their own sizes and SHA-1 values. Releases may split bundles differently. Missing regional equivalents can still require US access.
+- **Blue Archive** keeps JP and Global media separate. If the bundled Global discovery request to `nxm-eu-bagl.nexon.com` stalls for five seconds, sync shows **Global snapshot** with its version. The snapshot can omit newer stories. Its database and media still require `ba.dn.nexoncdn.co.kr`. The CN translation database cannot replace them. Custom endpoints keep their own discovery behavior.
+- **Project SEKAI** can sync GitHub metadata while scenarios, Live2D or voices on `storage.sekai.best` remain unavailable. No compatible alternate media source has been verified.
+
+### GitHub mirrors
+
+The Android bridge tries direct GitHub first. For a stalled request, an HTTP error, or a file rejected by the importer, it can try a commit-pinned copy through [GH-Proxy](https://gh-proxy.com/terms), then [jsDelivr](https://github.com/jsdelivr/jsdelivr/blob/master/Terms%20of%20Use.md) for files up to 20 MB. This conservative cap follows [jsDelivr's file limit](https://github.com/jsdelivr/jsdelivr/issues/18268). The GFL1 manifests exceed it. Only reviewed public data files are eligible. Publisher hosts, credentials, custom URLs, and app updates never go through this route.
+
+Direct sync checks the live tables. Mirrors use the APK's reviewed revision, so they can lag upstream. The reader checks mirrored lengths and Git blob IDs, or the existing SHA-256 for packaged Blue Archive originals. It rejects known version regressions. If a new catalog needs files outside these pins, use direct access or a newer APK.
+
+Run `node scripts/pin-android-github.mjs` to refresh the GFL1 and Project SEKAI pins from GitHub before a release. Review the diff in `scripts/android-github-pins.tsv`. Each repository header records a commit and, for GFL1 US, a data version. The following rows contain the blob ID, byte count and encoded path. Normal builds reuse the checked-in pins. Blue Archive originals use `src/downloads/ba/sources.json`.
+
+### Verification for issue 117
+
+**Mainland Android phone playback is unverified.** The following tests measured server connectivity and replayed individual responses through the reader.
+
+#### Aliyun Hangzhou
+
+On 2027-01-01 a temporary private Function Compute job in `cn-hangzhou` made full HTTPS requests without a VPN. The test used the pins in the 0.4.6 debug APK (SHA-256 `85d88eeb16e07e437ccf99d6cc7486acdb0662a7a6ec1e82732cee5611d5fc77`). The comparison covered 25 Project SEKAI files across five regions, nine GFL1 files and two Blue Archive originals. Recorded responses from a separate replay run are excluded from these counts.
+
+| Source        | Verified | Observations                                                                               |
+| ------------- | -------- | ------------------------------------------------------------------------------------------ |
+| Direct GitHub | 3 of 36  | 29 connections reset and four requests timed out.                                          |
+| GH-Proxy      | 36 of 36 | Both regional GFL1 manifests passed, including the 28,499,550-byte US file in 45 seconds.  |
+| jsDelivr      | 31 of 34 | Three CN Project SEKAI requests reset. The app excludes the two GFL1 manifests over 20 MB. |
+
+The Aliyun gateway cut off two grouped requests after 60 seconds. The comparison uses the individual retries for the two manifests. The database results below also come from individual requests. Two extended JP attempts returned no measurements and are excluded. These figures describe one datacenter run. Carrier networks can behave differently.
+
+- **GFL1** — Both US and CN `asset_textes` and NPC-Kalin bundles for `gfl1-1-1-1` matched their respective publisher sizes and SHA-1 values. Both CDNs were reachable, so the test requested them separately. It did not force the Android app to switch regions.
+- **Project SEKAI** — The CN scenario, Live2D settings and model for `pjsk-cn-event-1000065` matched the recipe. Two spoken JP lines had different MD5 values at the original sizes. The reader verified the new files against the current directory listing in a local replay.
+- **Blue Archive Global** — EU discovery timed out. The reader selected `Global snapshot 1.93.454564` in replay. The release manifest, full 329,715,712-byte database and sample image passed verification. The 160,763,904-byte CN translation database also verified separately.
+- **Blue Archive JP** — Discovery returned JP 1.76. The JSON table index returned HTTP 403. The reader parsed the binary index in replay. The live database on `prod-clientpatch.bluearchiveyostar.com` reached 84,937,604 of 233,021,440 bytes at build 1's 180-second deadline. A 360-second diagnostic run stopped at 175,193,516 bytes. The separate JP 1.73 snapshot database timed out once, then downloaded in 77 seconds and matched its pinned SHA-256. The prologue image also verified.
+
+Locally, the Android Java verifier matched all 12 captured GH-Proxy URLs and file digests. Replaying the Hangzhou responses with a simulated native transport through the TypeScript bridge and importers added 1,541 US GFL1 episodes and 128 CN Project SEKAI episodes beyond the built-in catalog. No complete chapter was installed or played during these tests.
+
+#### Inactivity timeout in debug build 2
+
+The second 0.4.6 debug APK uses version code 2 and the same signing certificate as build 1. A local JVM test ran the compiled Android transfer loop against two HTTP streams. The stream that sent one byte every 12 seconds finished in 36 seconds. The stream that stopped after one byte timed out after 30 seconds. This test also backdated the start of both requests by six minutes to exercise the old deadline.
+
+A separate Aliyun Hangzhou retest on 2027-01-01 used the same 30-second read timeout without a total download deadline. The live JP 1.76 database reached 103,371,127 bytes at three minutes and 197,851,083 bytes at six minutes. It finished in 438.9 seconds with all 233,021,440 bytes and matched the binary table's CRC32 (`1931037718`). The longest gap between body reads was 892 ms. This was an HTTPS transfer on the server. Phone playback still needs verification.
+
+#### Development VPS and emulator
+
+On 2027-01-01 the following checks ran from the development VPS.
+
+| Game and region     | Source and result                                                                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GFL1 US and CN      | Direct US sync found 1,541 stories. Both regional metadata bundles matched their own sizes and SHA-1 values. GH-Proxy returned the full CN manifest and US `1-1-1.txt` with matching Git blob IDs.                                                                                          |
+| Blue Archive Global | EU discovery timed out. The reader selected the labeled 1.93.454564 snapshot after five seconds. The full 329,715,712-byte database matched its SHA-256. A background matched its MD5.                                                                                                      |
+| Blue Archive JP     | The notice index responded. Both pinned prologue JSON files from GH-Proxy matched the packaged SHA-256 values.                                                                                                                                                                              |
+| Project SEKAI       | The importer accepted mirrored tables for CN, JP, EN, KR and TC with a simulated direct timeout. Both mirrors returned the expected CN `events.json`. Separate scenario, Live2D model settings and JP voice requests for `pjsk-cn-event-1000065` returned HTTP 403 on `storage.sekai.best`. |
+
+In a separate Android 15 emulator check, the mirror verifier rejected same-size corruption in GFL1 `version.json` and Project SEKAI CN `eventStoryUnits.json` and accepted both intact files. The emulator received the files over ADB. This check did not exercise networking or playback.
+
+#### Phone verification
+
+For field testing, use a clean test profile per run. Start without a VPN and run foreground sync from **Downloads → Storage**. Test GFL1 `gfl1-1-1-1`, Project SEKAI `pjsk-cn-event-1000065`, and Blue Archive `ba-jp-11000`. Also select Global and test discovery and a Global story separately. Record the APK checksum, device, Wi-Fi or mobile carrier, VPN state, game, region, story, serving hosts, sync version or error, install result, rendered scene, audio and passage advancement. The debug APK logs host and received byte counts under `OnlystorySource`. Confirm actual playback before recording success.
+
+Background the app during a transfer and resume. For a blocked story, record the host and retry on a different connection without clearing downloads. After success, relaunch offline and advance a passage. Repeat the direct route outside mainland China. Keep simulated host failures, server probes and phone results separate.
+
 ## Build
 
 Use Node.js 22.12 or newer, JDK 21 and an Android SDK with platform 36 and build tools 35 and 36. Set ANDROID_HOME to the SDK root. The checked-in Gradle wrapper supplies Gradle.
@@ -40,6 +106,8 @@ gcloud firebase test android run --project="$PROJECT_ID" \
 The story tests drive the actual UI and check live downloads, rendered scenes, audio activity, passage advancement and saved progress. They stop and resume the Activity during reading. Blue Archive cancels a partial download, checks that originals remain, retries with native HTTP disabled, then restores access and retries again. Girls’ Frontline temporarily removes write permission from the prepared media directory and checks recovery. This tests write failure without filling the device. A timeout can trigger up to two taps on Retry. Look for `timeoutRetries` and `recoveredError` in the OnlystoryTest log.
 
 The offline phase creates a new Activity and WebView with external web and native download requests blocked. Project SEKAI reports five seconds of WebView animation callback intervals in `frameTiming`. These measure scheduling only. The native codec tests use generated silent samples and video frames.
+
+The Blue Archive 11001 test also backgrounds the app during the download. The interrupted 11000 test checks the blocked host and network guidance before retrying. To force a GFL1 regional fallback on a clean test device, add `--environment-variables blockHosts=gfus-cdn.sunborngame.com` to the instrumentation run. Use `blockHosts=raw.githubusercontent.com` in a separate run to exercise GitHub mirrors. These switches simulate host failures only in a debuggable APK.
 
 To exercise screen sleep and wake on a dedicated emulator without a lock credential, add `--environment-variables sleepScreen=true` to the command above. This replaces the Activity stop and resume step with display power events and checks Android's interactive state.
 

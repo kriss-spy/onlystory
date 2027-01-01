@@ -882,6 +882,26 @@ describe('direct BA media cache writes, rollback, and desktop skip-rehash', () =
     expect(cancelDownloads).not.toHaveBeenCalled();
   });
 
+  it('passes the blocked Android prologue host through to the download UI', async () => {
+    vi.stubGlobal('caches', createCachesMock().mock);
+    const { episode, inputs } = await import('./ba/recipe.json');
+    const host = new URL(inputs[0].url).hostname;
+    const error = Error(`Network error (${host}): Connection timed out`);
+    const prepareOriginal = vi.fn().mockRejectedValue(error);
+    vi.stubGlobal('window', {
+      onlystoryDesktop: { platform: 'android', prepareOriginal },
+    });
+    await expect(
+      importBaChapter(
+        episode as Episode,
+        undefined,
+        new AbortController().signal,
+        () => {},
+      ),
+    ).rejects.toBe(error);
+    expect(prepareOriginal).toHaveBeenCalledWith(inputs[0].id);
+  });
+
   it('exposes tuned BA concurrency constants and deduplicates in-flight Desktop downloads', async () => {
     expect(BA_DOWNLOAD_CONCURRENCY).toBeGreaterThanOrEqual(6);
     expect(BA_PIPELINE_CHAPTERS).toBeGreaterThanOrEqual(2);

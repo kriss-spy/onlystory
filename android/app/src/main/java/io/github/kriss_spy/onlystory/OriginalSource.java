@@ -79,6 +79,37 @@ final class OriginalSource {
         return uri.getHost().equals("ba.pokeguy.dev") || uri.getHost().equals("ba.zmkimu.com");
     }
 
+    enum RequestPolicy {
+        DISCOVERY(4, 4, 5), GITHUB(5, 8, 25), MIRROR(8, 15, 25),
+        METADATA(15, 30, 60), ORIGINAL(15, 30, 0);
+
+        final int connectMs, idleMs;
+        private final int totalSeconds;
+
+        RequestPolicy(int connect, int idle, int totalSeconds) {
+            this.connectMs = connect * 1000;
+            this.idleMs = idle * 1000;
+            this.totalSeconds = totalSeconds;
+        }
+
+        static RequestPolicy forUrl(URI uri, boolean original) {
+            if (uri.toString().equals("https://nxm-eu-bagl.nexon.com/patch/server_info.json")) return DISCOVERY;
+            if (GitHubFile.RAW.equals(uri.getHost())) return GITHUB;
+            if ("gh-proxy.com".equals(uri.getHost()) || "cdn.jsdelivr.net".equals(uri.getHost())) return MIRROR;
+            // Project SEKAI media uses fetchAllowlisted. Only bucket listings are metadata.
+            if ("storage.sekai.best".equals(uri.getHost()) && uri.getRawQuery() == null) return ORIGINAL;
+            return original ? ORIGINAL : METADATA;
+        }
+
+        // A zero deadline leaves the socket's per-read inactivity timeout in charge.
+        // Bound small lookups so a trickling response cannot hold up discovery or fallback.
+        long deadlineNanos(URI uri, long started) {
+            if (totalSeconds == 0 || ((this == GITHUB || this == MIRROR) &&
+                uri.getPath().endsWith("/resdata_no_hash.json"))) return 0;
+            return started + totalSeconds * 1_000_000_000L;
+        }
+    }
+
     static long size(JSONObject spec, String field, long fallback) throws IOException {
         if (!spec.has(field)) return fallback;
         Object n = spec.opt(field);

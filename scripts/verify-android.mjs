@@ -6,6 +6,7 @@ export const nativeAssets = {
   'sources.json': 'src/downloads/ba/sources.json',
   'native-transforms.json': 'src/downloads/ba/native-transforms.json',
   'cn-snapshot.json': 'desktop/cn-snapshot.json',
+  'github-pins.tsv': 'scripts/android-github-pins.tsv',
 };
 
 // Android's asset packager can rename or expand compressed inputs. Verify the

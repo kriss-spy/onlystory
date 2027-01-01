@@ -1,3 +1,4 @@
+import { downloadError } from '../download-status';
 import { referenceInput } from '../downloads/ba/reference-art';
 import { StoryLimitations } from '../components/StoryLimitations';
 import { useI18n } from '../i18n';
@@ -228,7 +229,7 @@ export default function DownloadPage() {
                 <>
                   {job?.status === 'failed' ? (
                     <p className="error-text" role="alert">
-                      {job.error}
+                      {downloadError(job.error, t)}
                     </p>
                   ) : null}
                   {job?.status === 'canceled' ? (
@@ -251,7 +252,9 @@ export default function DownloadPage() {
                       </button>
                       <p className="field-note">
                         {t(
-                          'Files come directly from the original sources. Downloads are verified before the story is installed.',
+                          window.onlystoryDesktop?.platform === 'android'
+                            ? 'If GitHub is unavailable, the app can use a verified copy from a mirror.'
+                            : 'Files come directly from the original sources. Downloads are verified before the story is installed.',
                         )}
                       </p>
                     </>
@@ -328,7 +331,7 @@ export default function DownloadPage() {
             <p role="status">{t(job.message || 'Downloading story')}</p>
           )}
           {installed && job?.status === 'failed' && (
-            <p role="alert">{job.error}</p>
+            <p role="alert">{downloadError(job.error, t)}</p>
           )}
         </section>
       )}

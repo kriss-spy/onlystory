@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   diffPjskCatalog,
   downloadDynamicPjskChapter,
+  pjskMasterBase,
   syncPjskLiveCatalog,
 } from './pjsk-live';
 import { runCatalogMetadataSync } from './startup-sync';
+import { downloadPjskChapter, recipe } from './pjsk';
+import type { Episode } from '../model';
 import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
@@ -17,6 +20,15 @@ import { loadEpisode } from '../content';
 import { startSave } from '../model';
 import { decodePjskText } from '../playback/pjsk/text';
 import { decodeScenario } from '../../scripts/pjsk-scenario-core.mjs';
+
+const androidPlugin = vi.hoisted(() => ({
+  fetchAllowlisted: vi.fn(),
+  release: vi.fn(),
+}));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { getPlatform: () => 'android' },
+  registerPlugin: () => androidPlugin,
+}));
 
 function createStorageMock() {
   const map = new Map<string, string>();
@@ -86,6 +98,7 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
 
   afterEach(async () => {
     await resetUserCatalogForTests();
+    vi.clearAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -328,6 +341,124 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
     expect(recipes[removed.id]?.kind).toBe('pjsk-live');
   });
 
+  it('keeps the last complete catalog and sync state when master tables are partial, stale or inconsistent', async () => {
+    const fetchImpl = concertFetch();
+    await syncPjskLiveCatalog({ fetchImpl });
+    const previous = getUserCatalogSnapshot();
+    const read = async (file: string) =>
+      (await fetchImpl(pjskMasterBase() + file)).json();
+    const [event] = await read('events.json');
+    const [story] = await read('eventStories.json');
+    for (const [name, body] of [
+      ['events.json', new Response('[{')],
+      ['events.json', Response.json([])],
+      ['events.json', Response.json([event], { status: 206 })],
+      ['events.json', Response.json([{ ...event, id: 950 }])],
+      ['events.json', Response.json([{ ...event, name: null }])],
+      ['eventStories.json', Response.json([{ ...story, eventId: 952 }])],
+      [
+        'eventStories.json',
+        Response.json([
+          {
+            ...story,
+            eventStoryEpisodes: story.eventStoryEpisodes.slice(0, 1),
+          },
+        ]),
+      ],
+    ] as const) {
+      await expect(
+        syncPjskLiveCatalog({
+          fetchImpl: async (url) =>
+            String(url).endsWith('/' + name) ? body : fetchImpl(url),
+        }),
+      ).rejects.toThrow();
+      expect(getUserCatalogSnapshot()).toBe(previous);
+    }
+  });
+
+  it('retries invalid Android master tables during sync and live import, keeping media on storage.sekai.best', async () => {
+    const fixture = concertFetch();
+    const local = new Map<string, Response>();
+    const mirrors: string[] = [];
+    androidPlugin.fetchAllowlisted.mockImplementation(
+      async ({ url, mirror }: { url: string; mirror: boolean }) => {
+        const { hostname, pathname } = new URL(url);
+        if (mirror) mirrors.push(hostname + pathname);
+        const github = hostname === 'raw.githubusercontent.com';
+        const response =
+          github && !mirror ? Response.json([{ id: 1 }]) : await fixture(url);
+        const token = 'https://localhost/file/' + local.size;
+        local.set(token, response);
+        return {
+          token,
+          url: token,
+          status: response.status,
+          contentType: 'application/octet-stream',
+        };
+      },
+    );
+    vi.stubGlobal('fetch', async (url: string) => local.get(url)!);
+    const result = await syncPjskLiveCatalog();
+    expect(result.discoveredEpisodes).toBe(2);
+    const [episode] = getUserCatalogSnapshot().episodes;
+    const { cache } = createCacheMock();
+    await downloadDynamicPjskChapter(
+      episode,
+      cache,
+      new AbortController().signal,
+      () => {},
+    );
+    expect(mirrors.sort()).toEqual(
+      [
+        'character2ds',
+        'eventStories',
+        'eventStoryUnits',
+        'events',
+        'unitStories',
+      ].map(
+        (table) =>
+          'raw.githubusercontent.com/Sekai-World/sekai-master-db-cn-diff/main/' +
+          table +
+          '.json',
+      ),
+    );
+    expect(androidPlugin.release).toHaveBeenCalledTimes(local.size);
+  });
+
+  it('still verifies pinned Android media after the browser deadline would have expired', async () => {
+    vi.stubGlobal('navigator', {});
+    const elapsed = new AbortController();
+    const timer = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(elapsed.signal);
+    androidPlugin.fetchAllowlisted.mockImplementationOnce(async () => {
+      elapsed.abort(new DOMException('Browser deadline', 'TimeoutError'));
+      return {
+        token: 'slow',
+        url: 'https://localhost/file/slow',
+        status: 200,
+        contentType: 'application/octet-stream',
+      };
+    });
+    const read = vi.fn(async () => new Response('invalid file'));
+    vi.stubGlobal('fetch', read);
+    try {
+      await expect(
+        downloadPjskChapter(
+          recipe.episode as Episode,
+          createCacheMock().cache,
+          new AbortController().signal,
+          () => {},
+          { maxConcurrentFiles: 1 },
+        ),
+      ).rejects.toThrow(/checksum/);
+      expect(read).toHaveBeenCalledOnce();
+      expect(androidPlugin.release).toHaveBeenCalledWith({ token: 'slow' });
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
   it('syncs PJSK live catalog and dynamically imports & compiles a discovered chapter in tolerant mode', async () => {
     const fetchImpl = concertFetch();
     const syncResult = await syncPjskLiveCatalog({
@@ -384,9 +515,12 @@ describe('PJSK Live Sync, Dynamic Importer & Tolerant Compiler', () => {
       expect(
         program.diagnostics.some((d: any) => d.code === 'unknown-effect'),
       ).toBe(true);
-      expect(
-        program.diagnostics.some((d: any) => d.code === 'missing-voice'),
-      ).toBe(true);
+      expect(program.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: 'missing-voice',
+          detail: expect.stringContaining('storage.sekai.best'),
+        }),
+      );
     }
   });
 

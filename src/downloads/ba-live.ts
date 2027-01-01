@@ -288,6 +288,7 @@ async function fetchAllowlistedJson(
         url,
         read,
         getActiveBaEndpoint(discoveryRegion).source === 'bundled',
+        signal,
       );
     return JSON.parse(new TextDecoder().decode(await read(url)));
   }

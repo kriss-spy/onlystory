@@ -15,14 +15,10 @@ import {
 import {
   getDynamicRecipe,
   getUserCatalogSnapshot,
-  setGameSyncState,
   upsertUserCatalog,
   type Gfl1LiveRecipe,
 } from './user-catalog';
-import type {
-  DesktopAllowlistedFetchResult,
-  DesktopCatalogAssetSpec,
-} from './providers';
+import type { DesktopCatalogAssetSpec, SourceFetchOptions } from './providers';
 import type { DownloadProgress } from './pjsk';
 
 export const GFL1_DATA_BASE =
@@ -137,6 +133,19 @@ function fixCollectionTitle(key: string, raw: string): string {
   }
   return raw;
 }
+
+const SCRIPT_FIELDS: [keyof RawGfl1StoryRow, string, boolean][] = [
+  ['start', 'opening', false],
+  ['scripts', 'replay', false],
+  ['first', 'first-clear', false],
+  ['mid', 'mid', false],
+  ['end', 'ending', false],
+  ['round', 'round', true],
+  ['point', 'map', true],
+  ['step_start_story', 'step-start', true],
+  ['step_end_story', 'step-end', true],
+  ['fail', 'failure', false],
+];
 
 function parseScriptRefs(
   value: string | undefined,
@@ -258,20 +267,7 @@ export function diffGfl1Catalog(input: Gfl1LiveDiffInput): Gfl1LiveDiffResult {
         rawPath: string;
         phase: string;
       }[] = [];
-      const fields: [keyof RawGfl1StoryRow, string, boolean][] = [
-        ['start', 'opening', false],
-        ['scripts', 'replay', false],
-        ['first', 'first-clear', false],
-        ['mid', 'mid', false],
-        ['end', 'ending', false],
-        ['round', 'round', true],
-        ['point', 'map', true],
-        ['step_start_story', 'step-start', true],
-        ['step_end_story', 'step-end', true],
-        ['fail', 'failure', false],
-      ];
-
-      for (const [field, phase, keyed] of fields) {
+      for (const [field, phase, keyed] of SCRIPT_FIELDS) {
         const parsed = parseScriptRefs(row[field] as string | undefined, keyed);
         for (const item of parsed) {
           if (
@@ -462,10 +458,12 @@ export function parseGfl1AudioTemplate(text: string): {
 // ---------- Fetching & Session Caches ----------
 
 type FetchFn = typeof fetch;
-type DesktopFetchFn = (
-  url: string,
-  options?: { maxBytes?: number },
-) => Promise<DesktopAllowlistedFetchResult>;
+type DesktopFetchFn = NonNullable<
+  NonNullable<Window['onlystoryDesktop']>['fetchAllowlisted']
+>;
+type ValidateFile = NonNullable<SourceFetchOptions['validate']>;
+const isAndroid = () =>
+  globalThis.window?.onlystoryDesktop?.platform === 'android';
 type ReadCatalogAssetFn = (
   spec: DesktopCatalogAssetSpec,
 ) => Promise<Uint8Array<ArrayBuffer>>;
@@ -483,6 +481,24 @@ class Gfl1TimeoutError extends Error {
   }
 }
 
+// Keep Android transfer failures separate from optional legacy decoding gaps.
+class Gfl1TransferError extends Error {}
+
+function cancelled(error: unknown) {
+  return (
+    (error as { code?: string })?.code === 'ABORTED' ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+function transferFailed(error: unknown) {
+  return (
+    cancelled(error) ||
+    error instanceof Gfl1TimeoutError ||
+    error instanceof Gfl1TransferError
+  );
+}
+
 async function fetchBytes(
   url: string,
   signal: AbortSignal | undefined,
@@ -490,10 +506,18 @@ async function fetchBytes(
   desktopFetch?: DesktopFetchFn,
   maxBytes?: number,
   progress?: ByteProgress,
+  validate?: ValidateFile,
 ): Promise<Uint8Array<ArrayBuffer>> {
   signal?.throwIfAborted();
   if (desktopFetch) {
-    const res = await desktopFetch(url, maxBytes ? { maxBytes } : undefined);
+    const options =
+      isAndroid() && validate
+        ? { maxBytes, signal, validate }
+        : maxBytes
+          ? { maxBytes }
+          : undefined;
+    const res = await desktopFetch(url, options);
+    signal?.throwIfAborted();
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`HTTP ${res.status} fetching ${url}`);
     }
@@ -538,18 +562,47 @@ async function fetchBytes(
   }
 }
 
-async function fetchText(
+// Run the importer itself on each Android candidate so even a 200 response
+// can fail over. Retain its result rather than parsing a 28 MB manifest twice.
+async function fetchGithub<T>(
   url: string,
   signal: AbortSignal | undefined,
   fetchImpl: FetchFn,
-  desktopFetch?: DesktopFetchFn,
-): Promise<string> {
-  const bytes = await fetchBytes(url, signal, fetchImpl, desktopFetch);
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return new TextDecoder('gb18030').decode(bytes);
-  }
+  desktopFetch: DesktopFetchFn | undefined,
+  parse: (text: string, isMirror: boolean) => T,
+  version?: string,
+  progress?: ByteProgress,
+): Promise<T> {
+  let result: T | undefined;
+  const validate = (
+    bytes: Uint8Array<ArrayBuffer>,
+    isMirror: boolean,
+    pinnedVersion?: string,
+  ) => {
+    if (isMirror && pinnedVersion && version && pinnedVersion !== version)
+      throw new Error(
+        'GFL1 mirror does not match the current catalog version.',
+      );
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (error) {
+      if (isAndroid()) throw error;
+      text = new TextDecoder('gb18030').decode(bytes);
+    }
+    result = parse(text, isMirror);
+  };
+  const bytes = await fetchBytes(
+    url,
+    signal,
+    fetchImpl,
+    desktopFetch,
+    undefined,
+    progress,
+    validate,
+  );
+  if (result === undefined) validate(bytes, false);
+  return result!;
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -589,14 +642,17 @@ interface Gfl1ResourceIndex {
   acbByLowerName: Map<string, ResdataBytesEntry>;
 }
 
+type Gfl1Region = 'us' | 'cn';
+type AudioTemplate = ReturnType<typeof parseGfl1AudioTemplate>;
+
 const GFL1_MAX_CONCURRENT_CHAPTERS = 3;
 
-const cachedResourceIndices = new Map<string, Promise<Gfl1ResourceIndex>>();
+const cachedResourceIndices = new Map<Gfl1Region, Promise<Gfl1ResourceIndex>>();
 let cachedProfiles: Promise<string[]> | null = null;
-let cachedAudioTemplate: Promise<{
-  bgm: Map<string, { stream: string; bank: string }>;
-  sfx: Map<string, { stream: string; bank: string }>;
-}> | null = null;
+let cachedAudioTemplates = new WeakMap<
+  Gfl1ResourceIndex,
+  Promise<AudioTemplate>
+>();
 
 const indexProgressListeners = new Set<
   (received: number, total: number) => void
@@ -719,7 +775,7 @@ function raceWithAbort<T>(
 export function clearGfl1SessionCaches(): void {
   cachedResourceIndices.clear();
   cachedProfiles = null;
-  cachedAudioTemplate = null;
+  cachedAudioTemplates = new WeakMap();
   clearTimeout(portraitIdleTimer);
   sessionBundleCache.clear();
   imageSession = newImageSession();
@@ -822,19 +878,61 @@ function buildResourceIndex(raw: Record<string, unknown>): Gfl1ResourceIndex {
   };
 }
 
+function transferHash(entry: ResdataFile) {
+  const hash =
+    entry.fileHashs?.length === 1
+      ? entry.fileHashs[0].replaceAll('-', '').toLowerCase()
+      : '';
+  if (!/^[0-9a-f]{40}$/.test(hash))
+    throw new Error(`Missing GFL1 transfer checksum for ${entry.resname}.`);
+  return hash;
+}
+
+function checkAndroidIndex(index: Gfl1ResourceIndex, region: Gfl1Region) {
+  const origin =
+    region === 'us'
+      ? 'https://gfus-cdn.sunborngame.com/'
+      : 'https://gf-cn.cdn.sunborngame.com/';
+  const files = new Set([
+    ...index.backgroundToBundle.values(),
+    ...index.prefabToBundle.values(),
+    ...index.acbByLowerName.values(),
+  ]);
+  if (index.assetTextes) files.add(index.assetTextes);
+  if (!index.cdnBase.startsWith(origin) || !files.size)
+    throw new Error(`Invalid GFL1 ${region} resource manifest.`);
+  if (
+    region === 'us' &&
+    olderVersion(
+      index.version,
+      getUserCatalogSnapshot().syncState.gfl1?.gfl1BundleVersion,
+    )
+  )
+    throw new Error('GFL1 resource manifest predates the current catalog.');
+  for (const file of files) {
+    if (
+      !/^[\w-]+$/.test(file.resname) ||
+      !Number.isSafeInteger(file.sizeCompress) ||
+      file.sizeCompress <= 0
+    )
+      throw new Error('Invalid GFL1 transfer entry.');
+    transferHash(file);
+  }
+}
+
 async function getResourceIndex(
   cache: Cache | undefined,
   signal: AbortSignal | undefined,
   fetchImpl: FetchFn,
   desktopFetch?: DesktopFetchFn,
   onProgress?: (received: number, total: number) => void,
-  useCorsFriendlyCdn = false,
+  regionKey: Gfl1Region = 'us',
 ): Promise<Gfl1ResourceIndex> {
-  const regionKey = useCorsFriendlyCdn ? 'cn' : 'us';
   const cacheUrl = `/private/gfl1/meta/resdata-index-${regionKey}.v3.json`;
-  const manifestUrl = useCorsFriendlyCdn
-    ? `${GFL1_CN_DATA_BASE}resdata_no_hash.json`
-    : `${GFL1_DATA_BASE}resdata_no_hash.json`;
+  const manifestUrl =
+    regionKey === 'cn'
+      ? `${GFL1_CN_DATA_BASE}resdata_no_hash.json`
+      : `${GFL1_DATA_BASE}resdata_no_hash.json`;
 
   let pending = cachedResourceIndices.get(regionKey);
   if (!pending) {
@@ -845,28 +943,32 @@ async function getResourceIndex(
           const parsed = deserializeResourceIndex(
             (await hit.json()) as SerializedResourceIndex,
           );
-          if (parsed) return parsed;
+          if (parsed) {
+            if (isAndroid()) checkAndroidIndex(parsed, regionKey);
+            return parsed;
+          }
         }
       } catch {
         // Rebuild from upstream
       }
-      const manifest = await fetchBytes(
+      const built = await fetchGithub(
         manifestUrl,
         undefined,
         fetchImpl,
         desktopFetch,
-        undefined,
+        (text) => {
+          const index = buildResourceIndex(JSON.parse(text));
+          if (isAndroid()) checkAndroidIndex(index, regionKey);
+          return index;
+        },
+        regionKey === 'us'
+          ? getUserCatalogSnapshot().syncState.gfl1?.version
+          : undefined,
         (received, total) => {
           for (const listener of indexProgressListeners) {
             listener(received, total);
           }
         },
-      );
-      const built = buildResourceIndex(
-        JSON.parse(new TextDecoder().decode(manifest)) as Record<
-          string,
-          unknown
-        >,
       );
       try {
         await cache?.put(
@@ -880,7 +982,8 @@ async function getResourceIndex(
       }
       return built;
     })().catch((err) => {
-      cachedResourceIndices.delete(regionKey);
+      if (cachedResourceIndices.get(regionKey) === pending)
+        cachedResourceIndices.delete(regionKey);
       throw err;
     });
     cachedResourceIndices.set(regionKey, pending);
@@ -899,15 +1002,18 @@ async function getProfiles(
   desktopFetch?: DesktopFetchFn,
 ): Promise<string[]> {
   if (!cachedProfiles) {
-    cachedProfiles = (async () => {
-      const text = await fetchText(
-        `${GFL1_DATA_BASE}asset/avgtxt/profiles.txt`,
-        undefined,
-        fetchImpl,
-        desktopFetch,
-      );
-      return text.replace(/^\ufeff/, '').split(/\r?\n/);
-    })().catch((err) => {
+    cachedProfiles = fetchGithub(
+      `${GFL1_DATA_BASE}asset/avgtxt/profiles.txt`,
+      undefined,
+      fetchImpl,
+      desktopFetch,
+      (text) => {
+        if (isAndroid() && (!/^black\s*$/im.test(text) || /[<>\0]/.test(text)))
+          throw new Error('Invalid GFL1 background profiles.');
+        return text.replace(/^\ufeff/, '').split(/\r?\n/);
+      },
+      getUserCatalogSnapshot().syncState.gfl1?.version,
+    ).catch((err) => {
       cachedProfiles = null;
       throw err;
     });
@@ -938,8 +1044,12 @@ async function readCdnBinary(
   desktopPortraitKey?: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
   signal?.throwIfAborted();
-  const { sizeCompress, fileHashs } = entry;
-  const key = desktopPortraitKey ?? url;
+  const { sizeCompress } = entry;
+  const key =
+    desktopPortraitKey ??
+    (readCatalogAsset
+      ? JSON.stringify([url, sizeCompress, entry.fileHashs])
+      : url);
   const cached = sessionBundleCache.get(key);
   if (cached) return cached.bytes;
   let pending = inFlightBundleLoads.get(key);
@@ -949,18 +1059,20 @@ async function readCdnBinary(
     const promise = (async () => {
       let bytes: Uint8Array<ArrayBuffer>;
       if (readCatalogAsset) {
-        const sha1 =
-          fileHashs?.length === 1
-            ? fileHashs[0].replaceAll('-', '').toLowerCase()
-            : '';
-        if (!/^[0-9a-f]{40}$/.test(sha1))
-          throw new Error(`Missing GFL1 transfer checksum for ${filename}.`);
-        bytes = await readCatalogAsset({
-          url,
-          bytes: sizeCompress,
-          sha1,
-          filename,
-        });
+        try {
+          bytes = await readCatalogAsset({
+            url,
+            bytes: sizeCompress,
+            sha1: transferHash(entry),
+            filename,
+          });
+        } catch (error) {
+          if (!isAndroid() || cancelled(error)) throw error;
+          throw new Gfl1TransferError(
+            error instanceof Error ? error.message : String(error),
+            { cause: error },
+          );
+        }
       } else {
         bytes = await fetchBytes(
           url,
@@ -1018,8 +1130,9 @@ async function getAudioTemplate(
   desktopFetch?: DesktopFetchFn,
   readCatalogAsset?: ReadCatalogAssetFn,
 ) {
-  if (!cachedAudioTemplate) {
-    cachedAudioTemplate = (async () => {
+  let pending = cachedAudioTemplates.get(index);
+  if (!pending) {
+    pending = (async () => {
       const entry = index.assetTextes;
       if (!entry) return { bgm: new Map(), sfx: new Map() };
       const url = `${index.cdnBase}${entry.resname}.ab`;
@@ -1050,12 +1163,13 @@ async function getAudioTemplate(
       }
       return { bgm: new Map(), sfx: new Map() };
     })().catch((err) => {
-      cachedAudioTemplate = null;
+      cachedAudioTemplates.delete(index);
       throw err;
     });
+    cachedAudioTemplates.set(index, pending);
   }
   // Cancel the caller's wait without breaking concurrent stories.
-  return raceWithAbort(cachedAudioTemplate, signal);
+  return raceWithAbort(pending, signal);
 }
 
 // ---------- Live Catalog Sync ----------
@@ -1075,6 +1189,64 @@ export interface Gfl1LiveSyncResult {
   skippedUnchanged: boolean;
 }
 
+function olderVersion(current: string, previous?: string) {
+  // Only compare ordered releases. data_version is usually an opaque hash.
+  const number = /^v?(\d{1,15})$/;
+  return (
+    Number(number.exec(current)?.[1]) < Number(number.exec(previous ?? '')?.[1])
+  );
+}
+
+function parsePlaybackRows(text: string): RawGfl1PlaybackRow[] {
+  const rows = JSON.parse(text);
+  if (
+    isAndroid() &&
+    (!Array.isArray(rows) ||
+      !rows.length ||
+      !rows.every(
+        (row) =>
+          Number.isSafeInteger(row?.id) &&
+          Number.isInteger(row.type) &&
+          typeof row.name === 'string' &&
+          row.name.startsWith('story_playback-') &&
+          /^-?\d+(,-?\d+)*$/.test(row.story_campaign_id),
+      ))
+  )
+    throw new Error('Invalid GFL1 playback table.');
+  return rows;
+}
+
+function parseStoryRows(text: string): RawGfl1StoryRow[] {
+  const rows = JSON.parse(text);
+  if (
+    isAndroid() &&
+    (!Array.isArray(rows) ||
+      !rows.length ||
+      !rows.every(
+        (row) =>
+          Number.isSafeInteger(row?.id) &&
+          Number.isInteger(row.campaign) &&
+          SCRIPT_FIELDS.every(
+            ([key]) => row[key] === undefined || typeof row[key] === 'string',
+          ),
+      ) ||
+      !rows.some((row) => SCRIPT_FIELDS.some(([key]) => row[key])))
+  )
+    throw new Error('Invalid GFL1 story table.');
+  return rows;
+}
+
+function parseLabels(text: string, prefix: RegExp) {
+  const labels = parseGfl1LabelTable(text);
+  if (
+    isAndroid() &&
+    (!Object.keys(labels).length ||
+      text.split(/\r?\n/).some((line) => line && !prefix.test(line)))
+  )
+    throw new Error('Invalid GFL1 label table.');
+  return labels;
+}
+
 export async function syncGfl1LiveCatalog(
   options: Gfl1LiveSyncOptions = {},
 ): Promise<Gfl1LiveSyncResult> {
@@ -1088,24 +1260,56 @@ export async function syncGfl1LiveCatalog(
 
   options.onProgress?.('Checking Girls\u2019 Frontline 1 catalog\u2026');
 
+  const existingSnapshot = getUserCatalogSnapshot();
+  const previousSync = existingSnapshot.syncState.gfl1;
   let remoteVersion = '';
+  let bundleVersion: string | undefined;
   try {
-    const versionText = await fetchText(
+    const version = await fetchGithub(
       `${GFL1_DATA_BASE}version.json`,
       signal,
       fetchImpl,
       desktopFetch,
+      (text, isMirror) => {
+        const parsed = JSON.parse(text);
+        const data =
+          parsed.data_version || parsed.client_version || parsed.version;
+        const bundle = parsed.ab_version
+          ? String(parsed.ab_version)
+          : undefined;
+        if (isAndroid()) {
+          if (
+            !data ||
+            !['string', 'number'].includes(typeof data) ||
+            (bundle && !/^\d+$/.test(bundle))
+          )
+            throw new Error('Invalid GFL1 catalog version.');
+          if (
+            (previousSync?.gfl1BundleVersion && !bundle) ||
+            olderVersion(String(data), previousSync?.version) ||
+            (bundle && olderVersion(bundle, previousSync?.gfl1BundleVersion)) ||
+            (isMirror &&
+              previousSync?.version &&
+              previousSync.version !== String(data) &&
+              (!bundle ||
+                !previousSync.gfl1BundleVersion ||
+                previousSync.gfl1BundleVersion === bundle))
+          )
+            throw new Error(
+              'GFL1 catalog version is older or cannot be verified.',
+            );
+        }
+        return { data: String(data || ''), bundle };
+      },
     );
-    const parsed = JSON.parse(versionText) as Record<string, unknown>;
-    remoteVersion = String(
-      parsed.data_version || parsed.client_version || parsed.version || '',
-    );
-  } catch {
-    // Non-fatal; fall back to playback count version.
+    remoteVersion = version.data;
+    bundleVersion = version.bundle;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isAndroid()) throw error;
+    // Existing desktop and browser imports allow playback-count versions.
   }
 
-  const existingSnapshot = getUserCatalogSnapshot();
-  const previousSync = existingSnapshot.syncState.gfl1;
   const existingGfl1UserEpisodes = existingSnapshot.episodes.filter(
     (e) => e.game === 'gfl1',
   ).length;
@@ -1125,40 +1329,27 @@ export async function syncGfl1LiveCatalog(
   }
 
   options.onProgress?.('Fetching Girls\u2019 Frontline 1 story tables\u2026');
-  const [playbackText, storyText, playbackLabelsText, storyLabelsText] =
+  const table = <T>(path: string, parse: (text: string) => T) =>
+    fetchGithub(
+      GFL1_DATA_BASE + path,
+      signal,
+      fetchImpl,
+      desktopFetch,
+      parse,
+      remoteVersion,
+    );
+  const [playbackRows, storyRows, playbackLabels, storyLabels] =
     await Promise.all([
-      fetchText(
-        `${GFL1_DATA_BASE}stc/story_playback.json`,
-        signal,
-        fetchImpl,
-        desktopFetch,
+      table('stc/story_playback.json', parsePlaybackRows),
+      table('stc/story_util.json', parseStoryRows),
+      table('asset/table/story_playback.txt', (text) =>
+        parseLabels(text, /^story_playback-\d+,/),
       ),
-      fetchText(
-        `${GFL1_DATA_BASE}stc/story_util.json`,
-        signal,
-        fetchImpl,
-        desktopFetch,
-      ),
-      fetchText(
-        `${GFL1_DATA_BASE}asset/table/story_playback.txt`,
-        signal,
-        fetchImpl,
-        desktopFetch,
-      ),
-      fetchText(
-        `${GFL1_DATA_BASE}asset/table/story_util.txt`,
-        signal,
-        fetchImpl,
-        desktopFetch,
+      table('asset/table/story_util.txt', (text) =>
+        parseLabels(text, /^story_util-\d+,/),
       ),
     ]);
-
-  const playbackRows = JSON.parse(playbackText) as RawGfl1PlaybackRow[];
-  const storyRows = JSON.parse(storyText) as RawGfl1StoryRow[];
-  const labels = {
-    ...parseGfl1LabelTable(playbackLabelsText),
-    ...parseGfl1LabelTable(storyLabelsText),
-  };
+  const labels = { ...playbackLabels, ...storyLabels };
 
   const existingIds = new Set<string>([
     ...builtInEpisodeIds,
@@ -1173,19 +1364,25 @@ export async function syncGfl1LiveCatalog(
     version: remoteVersion || undefined,
   });
 
-  if (diff.episodes.length > 0) {
-    await upsertUserCatalog({
-      episodes: diff.episodes,
-      recipes: diff.recipes,
-    });
-  }
-
-  await setGameSyncState('gfl1', {
-    lastSyncedAt: new Date().toISOString(),
-    version: diff.version,
-    catalogUrl: `${GFL1_DATA_BASE}stc/story_playback.json`,
-    discoveredCount: existingGfl1UserEpisodes + diff.episodes.length,
+  signal?.throwIfAborted();
+  await upsertUserCatalog({
+    episodes: diff.episodes,
+    recipes: diff.recipes,
+    syncState: {
+      gfl1: {
+        lastSyncedAt: new Date().toISOString(),
+        version: diff.version,
+        gfl1BundleVersion: bundleVersion,
+        catalogUrl: `${GFL1_DATA_BASE}stc/story_playback.json`,
+        discoveredCount: existingGfl1UserEpisodes + diff.episodes.length,
+      },
+    },
   });
+
+  if (isAndroid() && previousSync?.version !== diff.version) {
+    cachedResourceIndices.delete('us');
+    cachedProfiles = null;
+  }
 
   return {
     version: diff.version,
@@ -1220,14 +1417,20 @@ async function fetchGfl1ScriptText(
       .map((seg) => encodeURIComponent(seg))
       .join('/');
     try {
-      return await fetchText(
+      return await fetchGithub(
         `${GFL1_DATA_BASE}asset/avgtxt/${encoded}.txt`,
         signal,
         fetchImpl,
         desktopFetch,
+        (text) => {
+          if (isAndroid() && (!/\|\|.*[:：]/.test(text) || text.includes('\0')))
+            throw new Error('Invalid GFL1 story script.');
+          return text;
+        },
+        getUserCatalogSnapshot().syncState.gfl1?.version,
       );
     } catch (error) {
-      if (error instanceof Gfl1TimeoutError) throw error;
+      if (transferFailed(error)) throw error;
       lastError = error;
       signal?.throwIfAborted();
     }
@@ -1333,80 +1536,85 @@ export async function downloadDynamicGfl1Chapter(
 ): Promise<string[]> {
   // A reset detaches outstanding imports from the new session.
   const images = imageSession;
+  const fetchImpl = overrides?.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const desktopFetch =
+    overrides?.desktopFetch ??
+    (typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.fetchAllowlisted
+      : undefined);
+  const readCatalogAsset =
+    overrides?.readCatalogAsset ??
+    (typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.readCatalogAsset
+      : undefined);
+  const nativeAudio =
+    overrides?.convertAudio ??
+    (typeof window !== 'undefined'
+      ? window.onlystoryDesktop?.convertAudio
+      : undefined);
+  const nativeUrls = nativeAudio && nativeAudioUrlsFor(nativeAudio);
+
+  const recipe = getDynamicRecipe(episode.id);
+  const gfl1Recipe = recipe?.kind === 'gfl1-live' ? recipe : undefined;
+  const script = gfl1Recipe?.script ?? episode.id.replace(/^gfl1-/, '');
+  const contentUrl =
+    gfl1Recipe?.contentUrl ??
+    episode.content?.url ??
+    `/private/gfl1/stories/${encodeURIComponent(script)}.json`;
+
+  let done = 0;
+  let total = 2;
+  let bytesTransferred = 0;
+  let lastReport = -Infinity;
+  // The actual bundle count is unknown until the index and script arrive.
+  // Keep metadata in the first 10% so discovering more files never moves
+  // the indicator backwards. Leave part of each bundle step for decoding.
+  let reported = 0;
+  const report = (partial = 0, fraction = 0, message?: string) => {
+    reported = Math.max(
+      reported,
+      total === 2
+        ? fraction * 0.1
+        : 0.1 + (0.9 * (done - 2 + fraction)) / (total - 2),
+    );
+    onProgress?.({
+      bytes: bytesTransferred + partial,
+      total: 0,
+      filesDone: done,
+      filesTotal: total,
+      fraction: reported,
+      message,
+    });
+  };
+  const bundleProgress: ByteProgress = (received, expected) => {
+    const now = Date.now();
+    if (now - lastReport < 150) return;
+    lastReport = now;
+    report(
+      received,
+      expected ? Math.min(0.9, (received / expected) * 0.9) : 0,
+      'Downloading original files',
+    );
+  };
+  const cachedFiles = new Set<string>();
+  const backgrounds: Record<
+    string,
+    { name: string; url?: string; color?: string }
+  > = {};
+  const portraits: Record<string, PortraitList> = {};
+  const audio: Record<string, string> = {};
+  const sfx: Record<string, string> = {};
+
+  const requestedAudio = new Set<string>();
   return withGfl1ChapterSlot(signal, async () => {
-    const fetchImpl = overrides?.fetchImpl ?? globalThis.fetch.bind(globalThis);
-    const desktopFetch =
-      overrides?.desktopFetch ??
-      (typeof window !== 'undefined'
-        ? window.onlystoryDesktop?.fetchAllowlisted
-        : undefined);
-    const readCatalogAsset =
-      overrides?.readCatalogAsset ??
-      (typeof window !== 'undefined'
-        ? window.onlystoryDesktop?.readCatalogAsset
-        : undefined);
-    const nativeAudio =
-      overrides?.convertAudio ??
-      (typeof window !== 'undefined'
-        ? window.onlystoryDesktop?.convertAudio
-        : undefined);
-    const nativeUrls = nativeAudio && nativeAudioUrlsFor(nativeAudio);
-
-    const recipe = getDynamicRecipe(episode.id);
-    const gfl1Recipe = recipe?.kind === 'gfl1-live' ? recipe : undefined;
-    const script = gfl1Recipe?.script ?? episode.id.replace(/^gfl1-/, '');
-    const contentUrl =
-      gfl1Recipe?.contentUrl ??
-      episode.content?.url ??
-      `/private/gfl1/stories/${encodeURIComponent(script)}.json`;
-
-    let done = 0;
-    let total = 2;
-    let bytesTransferred = 0;
-    let lastReport = -Infinity;
-    // The actual bundle count is unknown until the index and script arrive.
-    // Keep metadata in the first 10% so discovering more files never moves
-    // the indicator backwards. Leave part of each bundle step for decoding.
-    const report = (partial = 0, fraction = 0, message?: string) => {
-      onProgress?.({
-        bytes: bytesTransferred + partial,
-        total: 0,
-        filesDone: done,
-        filesTotal: total,
-        fraction:
-          total === 2
-            ? fraction * 0.1
-            : 0.1 + (0.9 * (done - 2 + fraction)) / (total - 2),
-        message,
-      });
-    };
-    const bundleProgress: ByteProgress = (received, expected) => {
-      const now = Date.now();
-      if (now - lastReport < 150) return;
-      lastReport = now;
-      report(
-        received,
-        expected ? Math.min(0.9, (received / expected) * 0.9) : 0,
-        'Downloading original files',
-      );
-    };
     report();
 
     // Browser mode uses the CN CDN manifest because gf-cn.cdn.sunborngame.com
     // sends Access-Control-Allow-Origin: *, whereas gfus-cdn omits CORS headers.
-    const useCorsFriendlyCdn =
-      !desktopFetch && !readCatalogAsset && !overrides?.fetchImpl;
+    let useCn = !desktopFetch && !readCatalogAsset && !overrides?.fetchImpl;
     let lastIndexReport = -Infinity;
     let readingMetadata = true;
-    const [scriptText, profiles, index] = await Promise.all([
-      fetchGfl1ScriptText(
-        script,
-        gfl1Recipe?.rawPath,
-        signal,
-        fetchImpl,
-        desktopFetch,
-      ),
-      getProfiles(signal, fetchImpl, desktopFetch),
+    const readIndex = (region: Gfl1Region) =>
       getResourceIndex(
         cache,
         signal,
@@ -1423,8 +1631,23 @@ export async function downloadDynamicGfl1Chapter(
               : Math.min(0.95, received / (28 * 1024 * 1024));
           report(0, indexFraction);
         },
-        useCorsFriendlyCdn,
+        region,
+      );
+    const [scriptText, profiles, index] = await Promise.all([
+      fetchGfl1ScriptText(
+        script,
+        gfl1Recipe?.rawPath,
+        signal,
+        fetchImpl,
+        desktopFetch,
       ),
+      getProfiles(signal, fetchImpl, desktopFetch),
+      readIndex(useCn ? 'cn' : 'us').catch((error) => {
+        signal.throwIfAborted();
+        if (!isAndroid() || useCn || cancelled(error)) throw error;
+        useCn = true;
+        return readIndex('cn');
+      }),
     ]).finally(() => {
       // Another chapter may still be using this index after a script failure.
       readingMetadata = false;
@@ -1433,18 +1656,62 @@ export async function downloadDynamicGfl1Chapter(
     bytesTransferred += scriptText.length;
     report(0, 1);
 
+    try {
+      await importMedia(index, scriptText, profiles);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (useCn || !(error instanceof Gfl1TransferError)) throw error;
+      // The same assets may be split into entirely different bundles. Keep
+      // completed outputs, then resolve the remaining names from scratch.
+      try {
+        await importMedia(await readIndex('cn'), scriptText, profiles, {
+          index,
+          error,
+        });
+      } catch (cnError) {
+        signal.throwIfAborted();
+        if (cnError === error || cancelled(cnError)) throw cnError;
+        throw new Error(
+          `${error.message} ${cnError instanceof Error ? cnError.message : cnError}`,
+          { cause: cnError },
+        );
+      }
+    }
+
+    // 4. Compile GFL1 story program and save to Cache Storage
+    signal.throwIfAborted();
+    const compiled = compileScript(script, scriptText, {
+      backgrounds,
+      portraits,
+      audio,
+      sfx,
+    });
+    const encodedProgram = new TextEncoder().encode(JSON.stringify(compiled));
+    await cache.put(
+      contentUrl,
+      new Response(encodedProgram, {
+        headers: {
+          'content-type': 'application/json',
+          'content-length': String(encodedProgram.byteLength),
+        },
+      }),
+    );
+    cachedFiles.add(contentUrl);
+    done = total;
+    report();
+
+    return [...cachedFiles];
+  });
+
+  async function importMedia(
+    index: Gfl1ResourceIndex,
+    scriptText: string,
+    profiles: string[],
+    failedUs?: { index: Gfl1ResourceIndex; error: Gfl1TransferError },
+  ) {
     const bgIds = extractGfl1BackgroundIds(scriptText);
     const expressionMap = extractGfl1ExpressionRequests(scriptText);
     const audioCues = extractGfl1AudioCues(scriptText);
-
-    const cachedFiles = new Set<string>();
-    const backgrounds: Record<
-      string,
-      { name: string; url?: string; color?: string }
-    > = {};
-    const portraits: Record<string, PortraitList> = {};
-    const audio: Record<string, string> = {};
-    const sfx: Record<string, string> = {};
 
     // Group backgrounds by their .ab bundle so each bundle is fetched once
     const bgBundles = new Map<
@@ -1452,6 +1719,7 @@ export async function downloadDynamicGfl1Chapter(
       { entry: ResdataBundleEntry; targets: { id: number; name: string }[] }
     >();
     for (const id of bgIds) {
+      if (backgrounds[id]?.url) continue;
       const name = profiles[id];
       if (!name) continue;
       const lower = name.toLowerCase();
@@ -1464,6 +1732,7 @@ export async function downloadDynamicGfl1Chapter(
       }
       const entry = index.backgroundToBundle.get(lower);
       if (!entry) {
+        if (failedUs?.index.backgroundToBundle.has(lower)) throw failedUs.error;
         backgrounds[String(id)] = { name };
         continue;
       }
@@ -1482,8 +1751,13 @@ export async function downloadDynamicGfl1Chapter(
       }
     >();
     for (const [charName, expressions] of expressionMap) {
-      const entry = index.prefabToBundle.get(charName.toLowerCase());
-      if (!entry) continue;
+      if (portraits[charName]) continue;
+      const lower = charName.toLowerCase();
+      const entry = index.prefabToBundle.get(lower);
+      if (!entry) {
+        if (failedUs?.index.prefabToBundle.has(lower)) throw failedUs.error;
+        continue;
+      }
       const bucket = portraitBundles.get(entry.resname) ?? {
         entry,
         characters: [],
@@ -1492,16 +1766,18 @@ export async function downloadDynamicGfl1Chapter(
       portraitBundles.set(entry.resname, bucket);
     }
 
-    const audioTemplate =
-      audioCues.bgm.length > 0 || audioCues.sfx.length > 0
-        ? await getAudioTemplate(
-            index,
-            signal,
-            fetchImpl,
-            desktopFetch,
-            readCatalogAsset,
-          )
-        : { bgm: new Map(), sfx: new Map() };
+    const hasAudio = audioCues.bgm.length > 0 || audioCues.sfx.length > 0;
+    if (hasAudio && failedUs?.index.assetTextes && !index.assetTextes)
+      throw failedUs.error;
+    const audioTemplate = hasAudio
+      ? await getAudioTemplate(
+          index,
+          signal,
+          fetchImpl,
+          desktopFetch,
+          readCatalogAsset,
+        )
+      : { bgm: new Map(), sfx: new Map() };
 
     const audioJobs: {
       kind: 'bgm' | 'sfx';
@@ -1515,6 +1791,7 @@ export async function downloadDynamicGfl1Chapter(
     ] as const) {
       const map = kind === 'bgm' ? audioTemplate.bgm : audioTemplate.sfx;
       for (const cue of cueList) {
+        if ((kind === 'bgm' ? audio : sfx)[cue]) continue;
         const mapped = map.get(cue) ?? {
           stream: cue,
           bank: kind === 'sfx' ? 'AVG' : 'BGM',
@@ -1525,7 +1802,11 @@ export async function downloadDynamicGfl1Chapter(
           (kind === 'bgm'
             ? index.acbByLowerName.get(`${mapped.stream.toLowerCase()}.acb`)
             : undefined);
+        const key = `${kind}:${cue}`;
+        if (failedUs && !bankEntry && requestedAudio.has(key))
+          throw failedUs.error;
         if (bankEntry) {
+          requestedAudio.add(key);
           audioJobs.push({
             kind,
             cue,
@@ -1536,7 +1817,7 @@ export async function downloadDynamicGfl1Chapter(
       }
     }
 
-    total = 2 + bgBundles.size + portraitBundles.size + audioJobs.length + 1;
+    total = done + bgBundles.size + portraitBundles.size + audioJobs.length + 1;
     report();
 
     // 1. Extract backgrounds
@@ -1569,7 +1850,7 @@ export async function downloadDynamicGfl1Chapter(
             cache,
             images.textureUrls,
             asset,
-            entry.resname,
+            url,
             signal,
           );
           backgrounds[String(matched.id)] = {
@@ -1580,7 +1861,7 @@ export async function downloadDynamicGfl1Chapter(
         }
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof Gfl1TimeoutError) throw error;
+        if (transferFailed(error)) throw error;
         console.warn(
           'GFL1 background bundle failed:',
           entry.assetBundleName,
@@ -1734,7 +2015,7 @@ export async function downloadDynamicGfl1Chapter(
         }
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof Gfl1TimeoutError) throw error;
+        if (transferFailed(error)) throw error;
         // A failed parse must not poison a retry or evict a newer read.
         if (source && buf && sessionBundleCache.get(source)?.bytes === buf)
           sessionBundleCache.delete(source);
@@ -1814,36 +2095,12 @@ export async function downloadDynamicGfl1Chapter(
         }
       } catch (error) {
         signal.throwIfAborted();
-        if (error instanceof Gfl1TimeoutError || !nativeAudio) throw error;
+        if (transferFailed(error) || !nativeAudio) throw error;
         console.warn('GFL1 audio cue failed:', job.cue, error);
       }
       done++;
       lastReport = -Infinity;
       report();
     }
-
-    // 4. Compile GFL1 story program and save to Cache Storage
-    signal.throwIfAborted();
-    const compiled = compileScript(script, scriptText, {
-      backgrounds,
-      portraits,
-      audio,
-      sfx,
-    });
-    const encodedProgram = new TextEncoder().encode(JSON.stringify(compiled));
-    await cache.put(
-      contentUrl,
-      new Response(encodedProgram, {
-        headers: {
-          'content-type': 'application/json',
-          'content-length': String(encodedProgram.byteLength),
-        },
-      }),
-    );
-    cachedFiles.add(contentUrl);
-    done = total;
-    report();
-
-    return [...cachedFiles];
-  });
+  }
 }

@@ -2,6 +2,21 @@ import type { Transfer } from './store';
 
 export const HISTORY_KEY = 'onlystory.download-history.v1';
 
+export function isNetworkFailure(error?: string) {
+  return !!error && /Network error \([a-z0-9.-]+\):/i.test(error);
+}
+
+export function downloadError(
+  error: string | undefined,
+  t: (message: string) => string,
+) {
+  if (!isNetworkFailure(error)) return error;
+  const guidance = t(
+    'This story needs files from an overseas server. Try another network or connect to a VPN, then retry.',
+  );
+  return `${guidance} ${error}`;
+}
+
 export function transferFraction(transfer: Transfer) {
   if (transfer.status === 'complete') return 1;
   const fraction =

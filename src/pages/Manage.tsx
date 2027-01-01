@@ -13,7 +13,7 @@ import {
 } from '../model';
 import { EmptyState, formatBytes, IconButton } from '../components/Primitives';
 import { useDownloadSelection } from '../components/DownloadSelection';
-import { transferFraction } from '../download-status';
+import { downloadError, transferFraction } from '../download-status';
 import { episodeTitle } from '../localized-titles';
 import { downloadMatcher } from '../downloads/episode-search';
 import { hasOnlineSource, isBaImport } from '../downloads/providers';
@@ -406,7 +406,7 @@ const DownloadItem = memo(function DownloadItem({
             </>
           ) : job?.status === 'failed' ? (
             <span className="error-text" role="alert">
-              {job.error}
+              {downloadError(job.error, t)}
             </span>
           ) : job?.status === 'canceled' && !installed ? (
             <span>{t('Download canceled. Your progress is unchanged.')}</span>
