@@ -447,6 +447,7 @@ export async function run({
   preverifiedReused,
   unavailableInputs,
   parallelWorkers = 1,
+  lazyOriginals = false,
   tolerant: tolerantOption,
   onProgress,
   onWritten,
@@ -547,8 +548,13 @@ export async function run({
         `Select the original file ${spec.filename} (${spec.bytes} bytes)`,
       );
     }
-    const bytes = await resolveInputBytes(entry, spec, tolerant);
-    originals.set(spec.id, bytes);
+    // Keep verified Android files on disk until the decoder needs this input.
+    // In particular the JP and global databases need not coexist in the heap.
+    if (lazyOriginals && entry.verified && entry.url) {
+      originals.set(spec.id, () => resolveInputBytes(entry, spec, tolerant));
+    } else {
+      originals.set(spec.id, await resolveInputBytes(entry, spec, tolerant));
+    }
     checkedCount++;
     report(
       'Checking original files',
@@ -572,8 +578,13 @@ export async function run({
       ? (task, transfer) => dispatchPoolTask(task, transfer, jobId)
       : null);
 
+  async function loadOriginal(id) {
+    const value = originals.get(id);
+    return typeof value === 'function' ? value() : value;
+  }
+
   async function originalBytes(part) {
-    const raw = originals.get(part.input);
+    const raw = await loadOriginal(part.input);
     if (!raw) throw Error(`Missing original input ${part.input}`);
     if (!part.member) return raw.slice();
     const zip = openBundle(
@@ -655,7 +666,7 @@ export async function run({
       if (output.kind === 'copy' && !output.member)
         await putDirect(
           output,
-          originals.get(output.input),
+          await loadOriginal(output.input),
           /\.ogg$/.test(output.url)
             ? 'audio/ogg'
             : /\.png$/.test(output.url)
@@ -720,7 +731,7 @@ export async function run({
 
       for (const input of bundleInputs) {
         if (firstError) break;
-        const rawArchive = originals.get(input.id);
+        const rawArchive = await loadOriginal(input.id);
         if (!rawArchive) {
           if (tolerant) {
             diagnostics.push({
@@ -776,7 +787,7 @@ export async function run({
       if (firstError) throw firstError;
     } else {
       for (const input of bundleInputs) {
-        const rawArchive = originals.get(input.id);
+        const rawArchive = await loadOriginal(input.id);
         if (!rawArchive) {
           if (tolerant) {
             diagnostics.push({
@@ -855,16 +866,18 @@ export async function run({
       ? recipe.inlineSource
       : recipe.source
         ? await exportDatabaseChapter(
-            cachedSource ? null : originals.get(recipe.source.input),
+            cachedSource ? null : await loadOriginal(recipe.source.input),
             recipe.source,
             recipe.group,
             (done, total) =>
               report('Decoding original story database', done, total),
           )
         : {
-            source: JSON.parse(utf8Decoder.decode(originals.get(recipe.story))),
+            source: JSON.parse(
+              utf8Decoder.decode(await loadOriginal(recipe.story)),
+            ),
             names: JSON.parse(
-              utf8Decoder.decode(originals.get(recipe.characters)),
+              utf8Decoder.decode(await loadOriginal(recipe.characters)),
             ),
           };
     const chapter = compileStory(source, names, { tolerant });
@@ -969,7 +982,7 @@ export async function run({
       const english =
         cachedEnglish ??
         (await exportDatabaseChapter(
-          originals.get(recipe.localization.input),
+          await loadOriginal(recipe.localization.input),
           recipe.localization,
           recipe.group,
           (done, total) =>

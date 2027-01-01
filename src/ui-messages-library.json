@@ -1,4 +1,13 @@
 {
+  "Media by collection": {
+    "zh-CN": "各合集的媒体大小",
+    "ja": "コレクション別の容量"
+  },
+  "Shared files count once in each collection that uses them.": {
+    "zh-CN": "共享文件在使用该文件的每个合集中各计一次。",
+    "ja": "共有ファイルは使用する各コレクションで一度ずつ集計されます。"
+  },
+  "Clear original files": { "zh-CN": "清除原始文件", "ja": "元ファイルを削除" },
   "Unclassified": {
     "zh-CN": "未分类",
     "ja": "未分類"

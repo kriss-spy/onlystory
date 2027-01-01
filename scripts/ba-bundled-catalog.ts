@@ -9,13 +9,16 @@ import catalog from '../src/downloads/ba/catalog.json' with { type: 'json' };
 // A clean build has no private imports. The pinned download recipes contain
 // the same episode metadata, including the URLs used by older installations.
 // Fill gaps in memory so partial local imports remain authoritative on disk.
-export function baBundledCatalog(): Plugin {
+export function baBundledCatalog({ pinnedOnly = false } = {}): Plugin {
   return {
     name: 'onlystory-ba-bundled-catalog',
     enforce: 'pre',
     load(id) {
       if (!id.endsWith('/src/generated/ba-stories.json')) return;
-      const episodes: Episode[] = JSON.parse(readFileSync(id, 'utf8'));
+      // APKs must use pinned revisions even on machines with private imports.
+      const episodes: Episode[] = pinnedOnly
+        ? []
+        : JSON.parse(readFileSync(id, 'utf8'));
       const known = new Set(episodes.map((episode) => episode.id));
       for (const entry of catalog) {
         if (known.has(entry.id)) continue;

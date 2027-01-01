@@ -1,3 +1,4 @@
+import { openMediaCache } from './media-cache.mjs';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { withMediaLock } from './media-lock';
 import type { MovieStreams } from './model';
@@ -137,7 +138,7 @@ async function refreshMediaIndex() {
   if (online && !prepared) return;
 
   return withMediaLock('onlystory:media-library', undefined, async () => {
-    const cache = await caches.open(MEDIA_CACHE);
+    const cache = await openMediaCache();
     // Only a failed GET falls back, using the latest cache under the lock.
     const next = prepared ?? (await readMediaIndex(await cache.match(INDEX)));
     if (!next) return;

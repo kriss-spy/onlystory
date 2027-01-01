@@ -107,7 +107,10 @@ export async function checkDesktopUpdate(
   if (!latest) throw Error('No published release for this channel');
   return {
     ...latest,
-    available: compareVersions(latest.tag, current) > 0,
+    available:
+      compareVersions(latest.tag, current) > 0 &&
+      (globalThis.window?.onlystoryDesktop?.platform !== 'android' ||
+        latest.assets.includes(`Onlystory-${latest.version}-android.apk`)),
   };
 }
 

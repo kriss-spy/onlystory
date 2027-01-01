@@ -1,0 +1,5 @@
+// LGPL build. Includes libvorbis, CRI ADX/HCA decoding and MediaCodec AVC encoding.
+// The AAR ships its notices and source references in res/raw.
+dependencies {
+    implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9'
+}

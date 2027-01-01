@@ -1,3 +1,4 @@
+import { openMediaCache } from '../media-cache.mjs';
 import type { BaChinese } from '../../scripts/ba-localization.mjs';
 import type { BaCutsceneCaption } from '../playback/ba/cutscene';
 import { joinEventChapters, removeEmptyBaGroups } from './ba-event-chapters';
@@ -814,7 +815,7 @@ async function cleanupCachedAssets(
   }
   let deleted = 0;
   try {
-    const media = await caches.open('onlystory.media.v1');
+    const media = await openMediaCache();
     for (const url of urls) {
       if (keepUrls.has(url)) urls.delete(url);
     }

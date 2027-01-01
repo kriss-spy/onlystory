@@ -1,3 +1,4 @@
+import { openMediaCache } from './media-cache.mjs';
 import imported from './generated/gfl2-opening.json';
 import eventImport from './generated/gfl2-event.json';
 import ilionImport from './generated/gfl2-ilion.json';
@@ -312,9 +313,7 @@ export function loadEpisode(
   }
   const result = (async () => {
     const cache =
-      'caches' in window
-        ? await caches.open('onlystory.media.v1').catch(() => null)
-        : null;
+      'caches' in window ? await openMediaCache().catch(() => null) : null;
     const revision =
       cache && episode.content?.format === 'pjsk-text-v1'
         ? await readPjskRevision(cache, url)

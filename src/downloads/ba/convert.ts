@@ -59,7 +59,7 @@ export function convertBrowserAudio(
   signal: AbortSignal,
 ) {
   return convertBrowserMedia(
-    { kind: 'cri-audio', inputs: [{ bytes, name: 'input.' + format }] },
+    { kind: 'cri-audio', format, inputs: [{ bytes, name: 'input.' + format }] },
     signal,
   );
 }
@@ -68,6 +68,7 @@ type BrowserJob =
   | MediaConversion
   | {
       kind: 'cri-audio';
+      format: 'hca' | 'adx';
       inputs: MediaConversion['inputs'];
     };
 
@@ -90,6 +91,19 @@ async function runBrowserJob(
   copyVideo: boolean,
 ) {
   signal.throwIfAborted();
+  if (
+    typeof window !== 'undefined' &&
+    window.onlystoryDesktop?.platform === 'android'
+  ) {
+    const { convertAndroidMedia } = await import('../android-media');
+    return convertAndroidMedia(
+      job.kind === 'cri-audio' ? job.format : job.kind,
+      job.inputs,
+      job.kind === 'video' && !!job.visualOnly,
+      signal,
+      job.kind === 'cri-audio' ? undefined : job.output,
+    );
+  }
   const { FFmpeg } = await import('@ffmpeg/ffmpeg');
   const converter = (browserConverter ??= new FFmpeg());
   const abort = () => {

@@ -1,10 +1,7 @@
+import { openMediaCache } from './media-cache.mjs';
 import type { AppData } from './model';
 import { installationFiles } from './downloads/pjsk-inventory';
-import {
-  canonicalMediaPath,
-  MEDIA_CACHE,
-  responseBytes,
-} from './media-storage';
+import { canonicalMediaPath, responseBytes } from './media-storage';
 import { withMediaLock } from './media-lock';
 
 export const REMOVAL_RETENTION_MS = 30_000;
@@ -123,7 +120,7 @@ export async function reclaimRemovedMedia(
   { dryRun = true, now = Date.now() } = {},
 ): Promise<ReclamationReport> {
   return withMediaLock('onlystory:media-library', undefined, async () => {
-    const cache = await caches.open(MEDIA_CACHE);
+    const cache = await openMediaCache();
     const empty = { files: [], bytes: 0, blocked: false };
     // Without Web Locks a writer could race clearing the marker. Always
     // enumerate in that case, and for explicit dry-run audits.

@@ -1,10 +1,10 @@
-const CACHE = 'onlystory.media.v1';
+import { openMediaCache } from '../../media-cache.mjs';
 import { matchMedia } from '../../media-storage';
 
 export async function cachedResponse(url: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const cache =
-    'caches' in window ? await caches.open(CACHE).catch(() => null) : null;
+    'caches' in window ? await openMediaCache().catch(() => null) : null;
   const cached = await matchMedia(cache, url);
   const response = cached ?? (await fetch(url, { signal }));
   signal?.throwIfAborted();

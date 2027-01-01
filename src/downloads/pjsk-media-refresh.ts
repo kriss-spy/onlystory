@@ -1,3 +1,4 @@
+import { fetchPjsk } from '../android';
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { parseVoiceListing } from '../../scripts/pjsk-voice-listing.mjs';
@@ -61,7 +62,7 @@ async function listMedia(bucket: string, prefix: string, signal: AbortSignal) {
     url.searchParams.set('list-type', '2');
     url.searchParams.set('prefix', prefix);
     if (continuation) url.searchParams.set('continuation-token', continuation);
-    const response = await fetch(url.href, {
+    const response = await fetchPjsk(url.href, {
       credentials: 'omit',
       signal,
       cache: 'no-cache',

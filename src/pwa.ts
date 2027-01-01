@@ -36,6 +36,10 @@ export function subscribeApp(listener: () => void) {
   };
 }
 export async function prepareOfflineApp() {
+  if (window.onlystoryDesktop?.platform === 'android') {
+    publish({ offline: 'ready', message: '' });
+    return;
+  }
   if (
     !import.meta.env.PROD ||
     !window.isSecureContext ||
@@ -96,6 +100,7 @@ export async function prepareOfflineApp() {
 // Wait for control, and let canceling one story leave other imports running.
 export async function waitForOfflinePlayback(signal: AbortSignal) {
   signal.throwIfAborted();
+  if (window.onlystoryDesktop?.platform === 'android') return;
   if (!('serviceWorker' in navigator))
     throw Error('This browser cannot prepare offline playback.');
   const workers = navigator.serviceWorker;

@@ -1,4 +1,5 @@
 import { serializeProfile } from './profile-json';
+import { openMediaCache } from './media-cache.mjs';
 import {
   restoreRussianPack,
   russianPack,
@@ -96,7 +97,6 @@ import {
 } from './media-reclamation';
 
 export const STORAGE_KEY = 'onlystory.v1';
-const CACHE_NAME = 'onlystory.media.v1';
 export const isInstalled = (data: AppData, episode: Episode) => {
   const installation = data.installations?.[episode.id];
   const p = gamePreferences(data.preferences, episode.game);
@@ -342,7 +342,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         hydrateStartupCatalog(),
       ]);
       const verifiedBaSizes = new Map<string, number>();
-      const cache = await caches.open(CACHE_NAME);
+      const cache = await openMediaCache();
       const missing = new Map<string, boolean>();
       const checked = new Map<string, boolean>();
       const pjskFiles = new Map<string, string[]>();
@@ -556,7 +556,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               'Downloads need a secure browser context. Use localhost or HTTPS.',
             );
           releaseLibrary = await acquireLibraryLock(controller.signal);
-          const cache = await caches.open(CACHE_NAME);
+          const cache = await openMediaCache();
           let directFiles: string[] | undefined;
           let baIntegrity: 'verified' | 'warning' | undefined;
           if (isDynamicBa(episode)) {
@@ -1025,7 +1025,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const snapshot = latestData.current;
       for (const episode of items) controllers.get(episode.id)?.abort();
       void (async () => {
-        const cache = await caches.open(CACHE_NAME);
+        const cache = await openMediaCache();
         const removal = await withMediaLock(
           'onlystory:media-library',
           undefined,

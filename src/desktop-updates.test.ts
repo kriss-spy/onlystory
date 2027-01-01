@@ -304,3 +304,16 @@ it('schedules silent desktop update checks only when enabled and outside browser
   expect(desktopUpdateSnapshot().release?.tag).toBe('v99.0.0');
   stop();
 });
+
+it('only offers Android upgrades with a published APK for this version', async () => {
+  vi.stubGlobal('window', { onlystoryDesktop: { platform: 'android' } });
+  const assets = [
+    { state: 'uploaded', name: 'Onlystory-1.2.3-android-debug.apk' },
+  ];
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ tag_name: 'v1.2.3', assets }),
+  );
+  expect((await checkDesktopUpdate('1.0.0')).available).toBe(false);
+  assets.push({ state: 'uploaded', name: 'Onlystory-1.2.3-android.apk' });
+  expect((await checkDesktopUpdate('1.0.0')).available).toBe(true);
+});

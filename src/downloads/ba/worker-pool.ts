@@ -41,6 +41,7 @@ interface PendingTask {
 }
 
 function defaultMaxWorkers() {
+  if (globalThis.window?.onlystoryDesktop?.platform === 'android') return 1;
   const cores =
     typeof navigator !== 'undefined' && navigator.hardwareConcurrency
       ? navigator.hardwareConcurrency
@@ -467,7 +468,13 @@ export class BaWorkerPool {
         } else if (data.type === 'complete') {
           finish(() => {
             this.releaseWorker(slot);
-            resolve(data.result as T);
+            const library = globalThis.window?.onlystoryDesktop?.mediaCache;
+            if (!library) resolve(data.result as T);
+            else
+              void publishAndroidFiles(library, writtenKeys, signal).then(
+                () => resolve(data.result as T),
+                reject,
+              );
           });
         }
       };
@@ -478,6 +485,7 @@ export class BaWorkerPool {
             type: 'run',
             jobId,
             ...payload,
+            lazyOriginals: !!globalThis.window?.onlystoryDesktop?.mediaCache,
             parallelWorkers: helperWorkers > 0 ? helperWorkers + 1 : 1,
           },
           transfer,
@@ -544,4 +552,21 @@ export function getBaWorkerPool() {
 export function resetBaWorkerPool() {
   sharedPool?.dispose();
   sharedPool = null;
+}
+
+// The worker cannot call Capacitor. Keep its files staged until extraction
+// succeeds, then stream them one at a time into the app-private library.
+async function publishAndroidFiles(
+  library: Cache,
+  keys: Set<string>,
+  signal: AbortSignal,
+) {
+  const staging = await caches.open('onlystory.media.v1');
+  for (const key of keys) {
+    signal.throwIfAborted();
+    const file = await staging.match(key);
+    if (!file) throw Error('Missing prepared file: ' + key);
+    await library.put(key, file);
+    await staging.delete(key);
+  }
 }

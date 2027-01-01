@@ -1,3 +1,4 @@
+import { openMediaCache } from '../../media-cache.mjs';
 import type { Command, Opening } from './types';
 import { createAudioOutput } from '../audio-output';
 
@@ -68,7 +69,7 @@ export class Gfl2OpeningPlayer {
         try {
           const cache =
             'caches' in window
-              ? await caches.open('onlystory.media.v1').catch(() => null)
+              ? await openMediaCache().catch(() => null)
               : null;
           const response = (await cache?.match(url)) ?? (await fetch(url));
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -148,8 +149,7 @@ export class Gfl2OpeningPlayer {
   private async loadImage(image: HTMLImageElement, url: string, epoch: number) {
     let objectUrl: string | undefined;
     try {
-      const cache =
-        'caches' in window ? await caches.open('onlystory.media.v1') : null;
+      const cache = 'caches' in window ? await openMediaCache() : null;
       const response = await cache?.match(url);
       if (response) objectUrl = URL.createObjectURL(await response.blob());
     } catch {

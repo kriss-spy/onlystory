@@ -1,3 +1,4 @@
+import { fetchPjsk } from '../android';
 import type { CompilerDiagnostic, Episode, Locale } from '../model';
 import type { CoverArt } from '../covers';
 import type { Program } from '../playback/pjsk/types';
@@ -338,7 +339,7 @@ export async function syncPjskLiveCatalog(
 ): Promise<PjskLiveSyncResult> {
   const region = options.region ?? 'cn';
   const mediaRegion = options.mediaRegion ?? 'jp';
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = options.fetchImpl ?? fetchPjsk;
   const signal = options.signal;
   const base = pjskMasterBase(region);
 
@@ -494,7 +495,7 @@ export async function downloadDynamicPjskChapter(
   progress: (value: DownloadProgress) => void,
   options: DynamicPjskDownloadOptions = {},
 ): Promise<string[]> {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = options.fetchImpl ?? fetchPjsk;
   const concurrency = Math.max(
     1,
     options.maxConcurrentFiles ?? PJSK_MAX_CONCURRENT_FILES,

@@ -13,10 +13,16 @@ import { previewCompression } from './scripts/preview-compression.mjs';
 // allowance in config so a fresh shell after reboot can read the host library.
 const allowedHosts = ['wtb.tailf4ab12.ts.net'];
 
-export default defineConfig({
-  // Keep native color-scheme switching. Lowering light-dark() to a system-media
-  // query would ignore the user's explicit appearance preference.
-  css: { lightningcss: { exclude: Features.LightDark } },
+export default defineConfig(({ mode }) => ({
+  // Older Android WebViews discard light-dark(), leaving dialogue transparent.
+  // Explicit theme selectors in styles.css also tell Lightning CSS how to
+  // override the system preference when lowering the function.
+  css: {
+    lightningcss:
+      mode === 'android'
+        ? { include: Features.LightDark }
+        : { exclude: Features.LightDark },
+  },
   server: {
     host: '127.0.0.1',
     allowedHosts,
@@ -40,12 +46,26 @@ export default defineConfig({
   },
   build: {
     copyPublicDir: false,
+    // aapt transparently expands .gz and strips its suffix, invalidating
+    // recipe checksums. Keep the raw bytes under a neutral extension.
+    ...(mode === 'android'
+      ? {
+          rolldownOptions: {
+            output: {
+              assetFileNames: (asset: { names: string[] }) =>
+                asset.names[0]?.endsWith('.gz')
+                  ? 'assets/[name]-[hash].bin'
+                  : 'assets/[name]-[hash][extname]',
+            },
+          },
+        }
+      : {}),
     assetsInlineLimit: (file) =>
       file.endsWith('.json.gz') ? false : undefined,
   },
   plugins: [
     react(),
-    baBundledCatalog(),
+    baBundledCatalog({ pinnedOnly: mode === 'android' }),
     baEstimatePlugin(),
     {
       // Ship only the character index, not the multi-megabyte source manifests.
@@ -66,7 +86,7 @@ export default defineConfig({
       },
     },
     libraryPlugin(),
-    pwaPlugin(),
+    mode !== 'android' && pwaPlugin(),
     {
       name: 'onlystory-preview-compression',
       configurePreviewServer(server) {
@@ -74,4 +94,4 @@ export default defineConfig({
       },
     },
   ],
-});
+}));

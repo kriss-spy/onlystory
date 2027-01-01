@@ -1,3 +1,4 @@
+import { openMediaCache } from './media-cache.mjs';
 import type { MovieStreams, MovieTrack, VoiceLanguage } from './model';
 
 export function supportsMovieStreams(streams: MovieStreams, voice: string) {
@@ -21,7 +22,7 @@ export async function movieAudioCached(
 ) {
   const track = streams.audio[voice];
   if (!track || !('caches' in globalThis)) return false;
-  const cache = await caches.open('onlystory.media.v1');
+  const cache = await openMediaCache();
   for (const file of movieTrackFiles(track))
     if (!(await cache.match(file.url))) return false;
   return true;
@@ -49,10 +50,7 @@ export function attachMovieStreams(
   };
   const get = async (file: { url: string; bytes: number }) => {
     signal.throwIfAborted();
-    const cache =
-      'caches' in globalThis
-        ? await caches.open('onlystory.media.v1')
-        : undefined;
+    const cache = 'caches' in globalThis ? await openMediaCache() : undefined;
     const response =
       (await cache?.match(file.url)) ?? (await fetch(file.url, { signal }));
     if (!response.ok)

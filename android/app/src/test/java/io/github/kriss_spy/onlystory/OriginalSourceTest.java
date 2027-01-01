@@ -1,0 +1,47 @@
+package io.github.kriss_spy.onlystory;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
+import java.io.IOException;
+import java.net.URI;
+import org.junit.Test;
+
+public class OriginalSourceTest {
+    private static final String SNAPSHOT = "https://static-hs.bluearchive-cn.com/snapshot.db";
+
+    @Test public void acceptsReviewedSources() throws Exception {
+        for (String url : new String[] {
+            "https://storage.sekai.best/sekai-jp-assets/?prefix=bg%2F",
+            "https://raw.githubusercontent.com/Sekai-World/sekai-master-db-diff/main/events.json",
+            "https://raw.githubusercontent.com/gf-data-tools/gf-data-us/main/version.json",
+            "https://gfus-cdn.sunborngame.com/android/test",
+            "https://gf-cn.cdn.sunborngame.com/android/test",
+            "https://nxm-eu-bagl.nexon.com/patch/server_info.json",
+            "https://ba.pokeguy.dev/com.YostarJP.BlueArchive/1.2.3/GameMainConfig.json",
+            "https://ba.zmkimu.com/gl", SNAPSHOT
+        }) assertEquals(url, OriginalSource.allowed(url, SNAPSHOT).toString());
+    }
+
+    @Test public void rejectsUntrustedSourcesAndTraversal() {
+        for (String url : new String[] {
+            "http://storage.sekai.best/", "https://storage.sekai.best.other.test/",
+            "https://storage.sekai.best:444/", "https://user@storage.sekai.best/",
+            "https://127.0.0.1/", "https://raw.githubusercontent.com/other/path",
+            "https://raw.githubusercontent.com/Sekai-World/../other/path",
+            "https://raw.githubusercontent.com/Sekai-World/%2E%2e/other/path",
+            "https://raw.githubusercontent.com/gf-data-tools/a%2Fb",
+            "https://ba.zmkimu.com/cn", "https://ba.zmkimu.com/jp?extra=1",
+            "https://ba.pokeguy.dev/other", SNAPSHOT + "?extra=1"
+        }) assertThrows(url, IOException.class, () -> OriginalSource.allowed(url, SNAPSHOT));
+    }
+
+    @Test public void rechecksRedirectsBeforeFollowing() throws Exception {
+        URI from = URI.create("https://storage.sekai.best/one");
+        assertEquals("https://storage.sekai.best/two", OriginalSource.redirect(from, "/two", SNAPSHOT).toString());
+        for (String url : new String[] {
+            "https://example.com/", "//example.com/a", "../path", SNAPSHOT, "https://ba.zmkimu.com/jp"
+        }) assertThrows(url, IOException.class, () -> OriginalSource.redirect(from, url, SNAPSHOT));
+        assertThrows(IOException.class, () -> OriginalSource.redirect(URI.create(SNAPSHOT), from.toString(), SNAPSHOT));
+    }
+}

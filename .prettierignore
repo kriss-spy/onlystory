@@ -30,3 +30,7 @@ scripts/ba-library.json
 docs/UI-ANTI-PATTERNS.md
 docs/reader-design.md
 docs/story-reader-feasibility.md
+android/app/src/main/assets
+android/**/build/
+android/.gradle/
+android/capacitor-cordova-android-plugins/

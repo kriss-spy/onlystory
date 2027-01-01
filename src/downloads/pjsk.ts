@@ -1,3 +1,4 @@
+import { fetchPjsk } from '../android';
 import type { Episode } from '../model';
 import type { Program } from '../playback/pjsk/types';
 import {
@@ -430,14 +431,18 @@ async function fetchAndCachePjskFile(
               mediaLimit(file),
               file.alternate?.bytes ?? 0,
             );
-            const response = await fetch(file.sourceUrl!, {
-              credentials: 'omit',
-              redirect: 'error',
-              signal: AbortSignal.any([
-                controller.signal,
-                AbortSignal.timeout(60000),
-              ]),
-            });
+            const response = await fetchPjsk(
+              file.sourceUrl!,
+              {
+                credentials: 'omit',
+                redirect: 'error',
+                signal: AbortSignal.any([
+                  controller.signal,
+                  AbortSignal.timeout(60000),
+                ]),
+              },
+              limit,
+            );
             if (response.status !== 200 || !response.body)
               throw new Error(`Source returned ${response.status}.`);
             const reader = response.body.getReader();

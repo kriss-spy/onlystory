@@ -92,7 +92,8 @@ export interface DesktopBaCatalogExtractionResult {
 declare global {
   interface Window {
     onlystoryDesktop?: {
-      platform: 'win32' | 'darwin' | 'linux';
+      platform: 'win32' | 'darwin' | 'linux' | 'android';
+      mediaCache?: Cache;
       updater?: {
         kind: 'linux' | 'setup' | 'portable';
         download: (

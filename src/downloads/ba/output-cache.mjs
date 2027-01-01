@@ -1,3 +1,4 @@
+import { openMediaCache } from '../../media-cache.mjs';
 const receiptsName = 'onlystory.ba-output.v1';
 const utf8Encoder = new TextEncoder();
 
@@ -42,7 +43,7 @@ async function verifyOutput(
   const receipt = await receiptsCache.match(await receiptKey(descriptor));
   if (!receipt) return null;
   const expected = await receipt.json();
-  const mediaCache = media ?? (await caches.open('onlystory.media.v1'));
+  const mediaCache = media ?? (await openMediaCache());
   const response = await mediaCache.match(output.url);
   if (!response) return null;
   const bytes = verifyOnly
@@ -86,7 +87,7 @@ async function mapBounded(items, limit, fn) {
 export async function inspectBaOutputs(recipe, alreadyReused = [], estimate) {
   const [receipts, media] = await Promise.all([
     caches.open(receiptsName),
-    caches.open('onlystory.media.v1'),
+    openMediaCache(),
   ]);
   const knownByUrl = new Map(alreadyReused.map((file) => [file.url, file]));
   const required = new Set([recipe.story, recipe.characters]);

@@ -1,3 +1,6 @@
+import { installationFiles } from '../downloads/pjsk-inventory';
+import { android } from '../android';
+import { openMediaCache } from '../media-cache.mjs';
 import { StoryLimitations } from '../components/StoryLimitations';
 import {
   lazy,
@@ -36,7 +39,7 @@ import {
   titleSearchValues,
 } from '../localized-titles';
 import { normalizeSearch } from '../search';
-import { MEDIA_CACHE, responseBytes } from '../media-storage';
+import { responseBytes } from '../media-storage';
 import { gamePreferences, passageUrl, startSave, type Episode } from '../model';
 import { isInstalled, useStore, type Transfer } from '../store';
 import { ManagePage } from './Manage';
@@ -432,6 +435,8 @@ function StorageUsage() {
         }).format(bytes / 1e9);
   const [storage, setStorage] = useState<{
     bytes: number;
+    originals?: number;
+    collections?: [string, number][];
     quota?: number;
     usage?: number;
   } | null>();
@@ -485,7 +490,49 @@ function StorageUsage() {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const cache = await caches.open(MEDIA_CACHE);
+      if (android) {
+        // A single metadata scan avoids opening every movie to measure it.
+        const [{ sizes }, originals] = await Promise.all([
+          android.listMedia(),
+          android.storage(),
+        ]);
+        if (!active) return;
+        const groups = new Map<string, Set<string>>();
+        const library = await openMediaCache();
+        for (const [id, installation] of Object.entries(installations ?? {})) {
+          const episode = episodeById(id);
+          const event = episode && eventForEpisode(episode);
+          if (!event || !episode) continue;
+          const title =
+            gameById(event.game)?.shortName +
+            ' · ' +
+            collectionTitle(
+              event,
+              gamePreferences(data.preferences, episode.game).catalogLocale,
+            );
+          const paths = groups.get(title) ?? new Set<string>();
+          for (const path of await installationFiles(
+            library,
+            id,
+            installation.files,
+          ))
+            paths.add(new URL(path, location.href).href);
+          groups.set(title, paths);
+        }
+        const collections = [...groups]
+          .map(([title, paths]): [string, number] => [
+            title,
+            [...paths].reduce((n, key) => n + (sizes[key] ?? 0), 0),
+          ])
+          .sort((a, b) => b[1] - a[1]);
+        setStorage({
+          bytes: Object.values(sizes).reduce((a, b) => a + b, 0),
+          originals: originals.bytes,
+          collections,
+        });
+        return;
+      }
+      const cache = await openMediaCache();
       let bytes = 0;
       for (const key of await cache.keys()) {
         if (!active) return;
@@ -511,6 +558,36 @@ function StorageUsage() {
             <h2>
               {t('{size} cached media', { size: formatSize(storage.bytes) })}
             </h2>
+            {!!storage.collections?.length && (
+              <details>
+                <summary>{t('Media by collection')}</summary>
+                <p className="field-note">
+                  {t(
+                    'Shared files count once in each collection that uses them.',
+                  )}
+                </p>
+                {storage.collections.map(([title, bytes]) => (
+                  <p key={title}>
+                    {title} · {formatSize(bytes)}
+                  </p>
+                ))}
+              </details>
+            )}
+            {!!storage.originals && (
+              <button
+                disabled={downloading}
+                onClick={async () => {
+                  try {
+                    await android?.clearOriginals();
+                    setRevision((old) => old + 1);
+                  } catch {
+                    setStorage(null);
+                  }
+                }}
+              >
+                {t('Clear original files')} · {formatSize(storage.originals)}
+              </button>
+            )}
             {storage.quota !== undefined && storage.usage !== undefined && (
               <p className="field-note">
                 {t('{size} estimated browser space available', {

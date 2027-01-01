@@ -498,9 +498,11 @@ export async function runCatalogMetadataSync(
     const desktop = isDesktop();
     const prev = getUserCatalogSnapshot().syncState.ba;
     if (
-      !desktop &&
-      ((trigger === 'startup' && !prev?.tableCatalogUrl) ||
-        !(await hasBaLibraryServer()))
+      (trigger === 'startup' &&
+        !prev?.tableCatalogUrl &&
+        (!desktop ||
+          globalThis.window?.onlystoryDesktop?.platform === 'android')) ||
+      (!desktop && !(await hasBaLibraryServer()))
     ) {
       return {
         status: 'skipped',

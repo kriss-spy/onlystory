@@ -1,9 +1,9 @@
+import { openMediaCache } from '../media-cache.mjs';
 import { gamePreferences, type Episode, type Preferences } from '../model';
 import type { BaEstimate } from './ba/output-cache.mjs';
 import {
   canonicalMediaPath,
   matchMedia,
-  MEDIA_CACHE,
   responseBytes,
   selectedSceneFiles,
 } from '../media-storage';
@@ -112,7 +112,7 @@ export async function estimateDownloads(
   signal.throwIfAborted();
   if (uncached) return uncached;
   const baEstimate: BaEstimate = { signal, checks: new Map() };
-  const cache = await caches.open(MEDIA_CACHE);
+  const cache = await openMediaCache();
   const unique = new Map<string, { bytes?: number; reused: boolean }>();
   let pjskCacheEmpty: boolean | undefined;
   let originals = false;

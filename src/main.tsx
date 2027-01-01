@@ -1,3 +1,4 @@
+import { installAndroidBridge } from './android';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -7,6 +8,7 @@ import { startAppInstallation } from './pwa';
 import { I18nProvider } from './i18n';
 import './styles.css';
 
+installAndroidBridge();
 startAppInstallation();
 
 createRoot(document.getElementById('root')!).render(

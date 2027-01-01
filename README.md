@@ -15,6 +15,8 @@ Read stories from **Blue Archive**, **Project SEKAI** and **Girls' Frontline 1 &
 | Linux x64   | [tar.gz](https://github.com/kriss-spy/onlystory/releases/download/v0.4.6/Onlystory-0.4.6-linux-x64.tar.gz)        | Extract, then run `./onlystory-desktop`.                        |
 | Web         | [Web app .zip](https://github.com/kriss-spy/onlystory/releases/latest/download/Onlystory-web.zip)                 | Extract, then run `node serve.mjs` with Node.js 22.12 or newer. |
 
+**Android preview** · [Build the APK and read offline](docs/android.md).
+
 Windows builds are unsigned. Linux requires a graphical desktop and Electron's system libraries. [SHA-256 checksums](https://github.com/kriss-spy/onlystory/releases/download/v0.4.6/Onlystory-0.4.6-SHA256SUMS.txt) · [Web setup guide](docs/standalone-app.md#using-the-web-app)
 
 Already installed? Open **Settings → Library → App installation → Check for updates**, then choose **Download update**. If your version lacks that option, close Onlystory and install the new version under the same OS account to keep your library and progress.

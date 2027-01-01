@@ -1,3 +1,4 @@
+import { openMediaCache } from './media-cache.mjs';
 import { useEffect, useState } from 'react';
 import { matchMedia as matchCachedMedia } from './media-storage';
 
@@ -69,8 +70,7 @@ export function useMediaUrl(path: string | undefined) {
     }
     void (async () => {
       try {
-        const cache =
-          'caches' in window ? await caches.open('onlystory.media.v1') : null;
+        const cache = 'caches' in window ? await openMediaCache() : null;
         const response = await matchCachedMedia(cache, path);
         if (response) objectUrl = URL.createObjectURL(await response.blob());
       } catch {

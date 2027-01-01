@@ -1,3 +1,4 @@
+import { openMediaCache } from '../../media-cache.mjs';
 import type { AudioCue, EventProgram, SceneState } from './event-types';
 import type { Sound } from './types';
 import { createAudioOutput } from '../audio-output';
@@ -86,7 +87,7 @@ export class EventAudio {
     this.audioBlocked(this.context.state !== 'running');
     this.cache =
       'caches' in globalThis
-        ? caches.open('onlystory.media.v1').catch(() => null)
+        ? openMediaCache().catch(() => null)
         : Promise.resolve(null);
   }
 

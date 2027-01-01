@@ -1,7 +1,7 @@
+import { openMediaCache } from '../media-cache.mjs';
 import { StoryLimitations } from '../components/StoryLimitations';
 import { canRepairBa } from '../downloads/ba/repair';
 import { verifyBaReader } from '../downloads/ba/completeness';
-import { MEDIA_CACHE } from '../media-storage';
 import { transferFraction } from '../download-status';
 import { eventArtwork } from '../covers';
 import { EventCover } from '../components/EventCover';
@@ -241,7 +241,7 @@ function EpisodeReader({
         return;
       }
       let warnings: string[] = [];
-      const cache = installed ? await caches.open(MEDIA_CACHE) : null;
+      const cache = installed ? await openMediaCache() : null;
       await verifyBaReader(
         cache,
         installed ? episode : chapter,
