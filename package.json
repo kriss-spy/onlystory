@@ -61,6 +61,7 @@
     "test:ba-download": "node --test scripts/ba-download-database.test.mjs scripts/ba-download-cache.test.mjs scripts/ba-download-audio.test.mjs scripts/ba-download-library.test.mjs scripts/ba-localization.test.mjs",
     "verify:ba-downloads": "node scripts/verify-ba-downloads.mjs",
     "android:build": "node scripts/build-android.mjs",
+    "verify:android": "python3 scripts/test-android.py",
     "android:release": "node scripts/build-android.mjs --release"
   },
   "dependencies": {

@@ -42,6 +42,10 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class StoryPlaybackTest {
     private static final String TAG = "OnlystoryTest";
+    // An unaccelerated SDK emulator can take minutes just to create Chromium's
+    // renderer. Keep the original deadlines on hardware and live story runs.
+    private final long webViewTimeout = Long.parseLong(InstrumentationRegistry.getArguments()
+            .getString("webViewTimeoutMillis", "60000"));
 
     @Before public void blockTestHosts() {
         String hosts = InstrumentationRegistry.getArguments().getString("blockHosts", "");
@@ -69,7 +73,7 @@ public class StoryPlaybackTest {
             script = reader.lines().collect(Collectors.joining("\n"));
         }
         String fault = id.equals("ba-jp-11000") ? "network" : id.startsWith("gfl1-") ? "storage" : "";
-        JSONObject online = launch(id, script, null, fault);
+        JSONObject online = launch(id, script, null, fault, false);
         try {
             // A new Activity and WebView cannot reuse the original JS heap, blobs or audio buffers.
             // Block external traffic in both transports without changing the lab device's radios.
@@ -83,10 +87,11 @@ public class StoryPlaybackTest {
     }
 
     JSONObject launch(String id, String script, String resume) throws Exception {
-        return launch(id, script, resume, "");
+        return launch(id, script, resume, "", false);
     }
 
-    private JSONObject launch(String id, String script, String resume, String fault) throws Exception {
+    JSONObject launch(String id, String script, String resume, String fault,
+            boolean simulateConnectivity) throws Exception {
         File files = InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir();
         File media = new File(files, "onlystory-media");
         int mode = -1;
@@ -98,7 +103,6 @@ public class StoryPlaybackTest {
                 scenario.onActivity(activity -> {
                     Bridge bridge = activity.getBridge();
                     WebView view = bridge.getWebView();
-                    view.setNetworkAvailable(false);
                     view.setWebViewClient(new MainActivity.MediaClient(bridge) {
                         @Override public WebResourceResponse shouldInterceptRequest(
                                 WebView view, WebResourceRequest request) {
@@ -111,11 +115,14 @@ public class StoryPlaybackTest {
                             return super.shouldInterceptRequest(view, request);
                         }
                     });
+                    // The local sync fixture needs navigator.onLine. Both HTTP
+                    // transports stay blocked, even while simulating connectivity.
+                    view.setNetworkAvailable(simulateConnectivity);
                 });
             }
             long start = SystemClock.elapsedRealtime();
             while (!"true".equals(eval(scenario, "!!document.querySelector('.app-header')"))) {
-                if (SystemClock.elapsedRealtime() - start > 60000)
+                if (SystemClock.elapsedRealtime() - start > webViewTimeout)
                     fail(phase + " startup failed: " + eval(scenario, "document.body?.innerText.slice(0,500)"));
                 SystemClock.sleep(300);
             }
@@ -123,7 +130,8 @@ public class StoryPlaybackTest {
                     + (offline ? JSONObject.quote(resume) : "null") + "," + JSONObject.quote(fault) + ")";
             eval(scenario, begin);
             String last = "";
-            long timeout = offline ? 150000 : (id.startsWith("ba-") ? 720000 : 360000);
+            long timeout = offline ? 90000 + webViewTimeout : (id.startsWith("ba-") ? 720000 : 360000);
+            if (webViewTimeout > 60000) start = SystemClock.elapsedRealtime();
             while (SystemClock.elapsedRealtime() - start < timeout) {
                 String result = eval(scenario, "window.storyTest");
                 if (!result.equals(last)) {
@@ -204,14 +212,14 @@ public class StoryPlaybackTest {
         }
     }
 
-    private static String eval(ActivityScenario<MainActivity> scenario, String expression) throws Exception {
+    private String eval(ActivityScenario<MainActivity> scenario, String expression) throws Exception {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<String> result = new AtomicReference<>();
         scenario.onActivity(activity -> activity.getBridge().getWebView().evaluateJavascript(expression, value -> {
             result.set(value);
             done.countDown();
         }));
-        assertTrue("WebView stopped responding", done.await(60, TimeUnit.SECONDS));
+        assertTrue("WebView stopped responding", done.await(webViewTimeout, TimeUnit.MILLISECONDS));
         return String.valueOf(result.get());
     }
 }

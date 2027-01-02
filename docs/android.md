@@ -1,6 +1,6 @@
 # Android
 
-Onlystory packages its web reader in a Capacitor WebView. It needs a current Android System WebView, a 64-bit ARM or x86 device, and Android 7.0 (API 24) or later. The minimum SDK is an installation floor. Device testing so far uses Android 15.
+Onlystory packages its web reader in a Capacitor WebView. It needs a current Android System WebView, a 64-bit ARM or x86 device, and Android 7.0 (API 24) or later. The minimum SDK is an installation floor. Emulator testing covers Android 15 and 16.
 
 ## Reading offline
 
@@ -80,6 +80,14 @@ On 2027-01-01 the following checks ran from the development VPS.
 
 In a separate Android 15 emulator check, the mirror verifier rejected same-size corruption in GFL1 `version.json` and Project SEKAI CN `eventStoryUnits.json` and accepted both intact files. The emulator received the files over ADB. This check did not exercise networking or playback.
 
+On 2027-01-02 the [automated checks](#check-a-debug-apk-without-a-phone) detected seven changed Project SEKAI motion files with debug build 2. Build 3 verified all 14 selected files from Hangzhou. The GFL1 and Blue Archive JP script requests both recovered from direct connection resets through GH-Proxy. The installed build passed all three Android 15 native checks. The reader checks passed separately in Chromium with the APK’s web assets and a simulated bridge.
+
+#### Android 16 WebView
+
+On 2027-01-02 an accelerated Android 16 emulator running WebView 133.0.6943.137 reproduced a media read error in build 3. Requesting bytes 1–3 from a numbered test file returned bytes 2–4. Reads near the end failed. The app and WebView both applied the starting offset. The app now bounds the stream at the requested end and lets [WebView seek to the start](https://github.com/chromium/chromium/blob/133.0.6943.137/components/embedder_support/android/util/input_stream_reader.cc#L17-L30) and [set the response length](https://github.com/chromium/chromium/blob/133.0.6943.137/components/embedder_support/android/util/android_stream_reader_url_loader.cc#L294-L309).
+
+The private build 4 candidate passed all four instrumentation tests on that emulator, including six byte ranges, the Project SEKAI retry prompts, the GFL2 notice and recovery from an interrupted GFL1 save through the next passage. The test used a synthetic GFL1 chapter and blocked external downloads. All 14 selected files also passed a separate Hangzhou check. The original GFL1 phone failure remains unconfirmed.
+
 #### Phone verification
 
 For field testing, use a clean test profile per run. Start without a VPN and run foreground sync from **Downloads → Storage**. Test GFL1 `gfl1-1-1-1`, Project SEKAI `pjsk-cn-event-1000065`, and Blue Archive `ba-jp-11000`. Also select Global and test discovery and a Global story separately. Record the APK checksum, device, Wi-Fi or mobile carrier, VPN state, game, region, story, serving hosts, sync version or error, install result, rendered scene, audio and passage advancement. The debug APK logs host and received byte counts under `OnlystorySource`. Confirm actual playback before recording success.
@@ -101,6 +109,45 @@ The build generates missing empty catalogs, builds the Android bundle under `.ca
 The native bridge restricts remote downloads to reviewed HTTPS sources and checks publisher digests and lengths where available. Originals and prepared media live under the app's private files directory. WebView serves media through its local HTTPS origin, including byte ranges. No TCP port is opened. The BA worker stages output in Cache Storage during extraction, then moves the completed files to native storage. The profile and dynamic catalog still use WebView local storage and IndexedDB.
 
 Android media conversion uses the FFmpegKit audio distribution and Android MediaCodec. Keep the bundled third-party notices and source references with the package. Review the native library licenses before distributing releases.
+
+## Check a debug APK without a phone
+
+Use Python 3.10+, the Android build tools above and an English Android SDK emulator. For development, run the app and its tests together on a host with hardware acceleration. The following Linux example assumes the SDK is installed under `$HOME/Android/Sdk`. Substitute an AVD from `emulator -list-avds` if needed.
+
+```sh
+export ANDROID_HOME="$HOME/Android/Sdk"
+export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+emulator -accel-check
+emulator -list-avds
+npm run verify:android -- --avd Medium_Phone_API_36.0
+```
+
+When the build and emulator run on different machines, keep the signing key on the build host. Run `node scripts/build-android.mjs --candidate` there. Transfer the app and test APKs from `android/app/build/outputs/apk/{debug/app-debug.apk,androidTest/debug/app-debug-androidTest.apk}` to the device host through a private connection. Check their SHA-256 values against the build host. On the device host, use a disposable copy of an existing accelerated AVD.
+
+```sh
+python3 scripts/test-android.py --avd Medium_Phone_API_36.0 \
+  --apk app-debug.apk --test-apk app-debug-androidTest.apk
+```
+
+Supplying both APKs skips the build and JVM unit tests on the device host. Run `./gradlew :app:testDebugUnitTest` in `android/` on the build host. For mainland checks there, run `python3 scripts/verify-android-cn.py <apk> --run` on the same app APK. The runner uses `-gpu swangle` with KVM on Linux because direct SwiftShader crashed during startup on the test host.
+
+The runner leaves files in `release/` unchanged. It checks the package name, debug flag and matching signing keys before installing the app and test APK. Use a dedicated test profile with no existing installation of Project SEKAI's opening chapter. The disposable AVD inherits the selected AVD's data and discards changes on exit. On Linux without KVM, software emulation can take many minutes to start. On a disposable AOSP userdebug image with `su`, the runner allows extra time for Android services by setting `ro.hw_timeout_multiplier` to 20 when unset. Software rendering uses a 400 × 780 surface at 160 dpi. This only affects the temporary guest. See `.cache/android-lab/emulator.log` for startup diagnostics.
+
+For T3 Code’s device panel, enable **Use devices** and **Agents can use devices** in **Settings → Integrations → Devices**, then start a new agent session. For an emulator already open in T3 Code, use `adb devices` on the same device host, then replace the `--avd` option and its name with `--serial emulator-5554` using the displayed serial. This mode installs both APKs in place and leaves the emulator open. Set `ONLYSTORY_VERSION_CODE` to at least the installed build number when rebuilding. The runner rejects physical devices.
+
+On an emulator with a working WebView, omit `--split` to run the following checks together in the installed app with external story downloads disabled.
+
+- Check plugin shutdown, convert a generated silent ADX sample to Vorbis, interrupt a native write, retry it and read across the chunk boundary from a new storage instance.
+- In the installed WebView, check the GFL2 availability notice. Open Project SEKAI `pjsk-cn-unit-4`, simulate an interruption and a changed file, then tap Retry and check the actual native offline error.
+- On a disposable AVD, sync a synthetic GFL1 chapter. The test reports connectivity to the catalog while blocking external traffic in WebView and the native bridge. Remove the temporary file during the final write, verify that the partial story remains hidden, retry, open the saved story and advance to the second passage. This fixture would change the test catalog, so the runner skips it with `--serial`.
+
+Use `npm run verify:android -- --avd onlystory35 --split` if Android WebView cannot start. WebView crashed during startup under software emulation on the development VPS with Android 15 (WebView 124 and 133) and Android 16 (WebView 133). In this mode, the native checks run on Android and Playwright runs the same reader tests against the web bundle extracted directly from the APK in memory. The Chromium test uses a simulated Capacitor bridge and blocks external requests. It always uses an isolated profile and includes the GFL1 fixture. Install the Playwright browser once with `npx playwright install chromium` if needed. A passing split run leaves the Android WebView integration unverified.
+
+The optional `--cn` check uses the configured Aliyun CLI profile and may incur Function Compute fees. It creates a private function in `cn-hangzhou`, checks selected non-audio opening-story files for GFL1, Blue Archive JP and Project SEKAI CN, then deletes the function and verifies removal. It sends the check code, URLs and expected hashes. The APK stays local. Direct and fallback requests are reported separately. The command fails if either the emulator or mainland checks fail.
+
+Use `python3 scripts/verify-android-cn.py <apk>` to list the checks locally or append `--run` to execute just the Hangzhou checks. To test the runner itself without a device or credentials, run `python3 scripts/test-android.test.py` and `python3 scripts/verify-android-cn.test.py`.
+
+These checks cover selected transfers and offline recovery. They do not confirm a full live chapter download, playback on real hardware or connectivity through a specific mobile carrier.
 
 ## Firebase Test Lab
 

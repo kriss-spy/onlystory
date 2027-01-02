@@ -18,6 +18,10 @@ Always keep the live development server running in psmux during development so c
 
 ## Checks
 
+For Android development, use the T3 Code environment named by `git config --local --get onlystory.androidHost` when configured. Prefer a host with KVM for a full WebView run. Test download fixes on a disposable emulator before requesting a phone install.
+
+Run `npm run verify:android -- --avd Medium_Phone_API_36.0` on the accelerated host. To test a pair built elsewhere, supply both `--apk <path>` and `--test-apk <path>` so the device host needs no signing key. On a VPS without KVM, use `npm run verify:android -- --avd onlystory35 --split` to check Android native code and the packaged reader separately. Use `--cn` for authorized Aliyun Hangzhou checks. See [Android testing](docs/android.md#check-a-debug-apk-without-a-phone) for commands and coverage. Report mainland source checks, emulator behavior and physical playback separately.
+
 Run `npm run check` before committing (format, unit tests, import tests, type-check/build). The `.githooks/pre-commit` hook runs it automatically and `scripts/setup-hooks.mjs` enables it on `npm ci`. `npm run verify` adds the browser suite, which needs Chrome.
 
 For repeated Playwright runs against the same UI, build once with `npm run build -- --mode browser-test --outDir .cache/browser-dist`, then run `ONLYSTORY_BROWSER_DIST=.cache/browser-dist npm run test:browser -- startup.spec.ts` with the desired specs. This reuses the built UI while source-module probes still read the checkout. Rebuild after app changes and leave the variable unset for fresh verification.

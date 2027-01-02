@@ -49,6 +49,9 @@ const apk = resolve(
   'android/app/build/outputs/apk/' + output + '/app-' + output + '.apk',
 );
 await verifyAndroid(apk);
+// Emulator checks use Gradle's output directly. Never overwrite a retryable
+// release artifact while iterating on the next candidate.
+if (process.argv.includes('--candidate') && !release) process.exit(0);
 mkdirSync('release', { recursive: true });
 const destination =
   'release/Onlystory-' +

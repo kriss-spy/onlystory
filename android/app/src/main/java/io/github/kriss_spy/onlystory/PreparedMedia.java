@@ -172,14 +172,14 @@ final class PreparedMedia {
                 }
                 headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
             }
-            long length = end - start + 1;
-            headers.put("Content-Length", Long.toString(length));
+            // WebView computes Content-Length from available() and the request
+            // range, then calls skip(start) itself. Give it a stream starting
+            // at zero, bounded at the requested end so reads stop there.
             FileInputStream file = new FileInputStream(entry.body);
             try {
-                if (partial) file.getChannel().position(start);
                 return new WebResourceResponse(entry.type.split(";", 2)[0], null, partial ? 206 : 200,
-                    partial ? "Partial Content" : "OK", headers, partial ? new Slice(file, length) : file);
-            } catch (IOException | RuntimeException e) {
+                    partial ? "Partial Content" : "OK", headers, partial ? new Slice(file, end + 1) : file);
+            } catch (RuntimeException e) {
                 file.close();
                 throw e;
             }
@@ -192,6 +192,12 @@ final class PreparedMedia {
             super(file);
             left = length;
         }
+        @Override public long skip(long count) throws IOException {
+            if (count <= 0 || left == 0) return 0;
+            long skipped = in.skip(Math.min(count, left));
+            left -= skipped;
+            return skipped;
+        }
         @Override public int read() throws IOException {
             if (left == 0) return -1;
             int b = in.read();
@@ -199,6 +205,7 @@ final class PreparedMedia {
             return b;
         }
         @Override public int read(byte[] data, int off, int len) throws IOException {
+            if (len == 0) return 0;
             if (left == 0) return -1;
             int n = in.read(data, off, (int) Math.min(len, left));
             if (n > 0) left -= n;
